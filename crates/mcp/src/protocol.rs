@@ -211,7 +211,8 @@ impl Server {
             let result = self.link.connect().map(|connection| changes::list(connection));
             let is_error = result.is_err();
             let content = result.unwrap_or_else(|error| json!({ "error": error }));
-            let report = Report { content: with_news(&mut self.link, content), is_error };
+            let report =
+                Report { content: with_news(&mut self.link, content), picture: None, is_error };
             send_result(&wait.request, tool_result(&report))?;
         }
         Ok(())
@@ -222,8 +223,12 @@ fn server_info() -> Value {
     json!({ "name": "qlcrs", "version": env!("CARGO_PKG_VERSION") })
 }
 
-fn tool_result(Report { content, is_error }: &Report) -> Value {
-    json!({ "content": [{ "type": "text", "text": content.to_string() }], "isError": is_error })
+fn tool_result(Report { content, picture, is_error }: &Report) -> Value {
+    let mut all = vec![json!({ "type": "text", "text": content.to_string() })];
+    all.extend(
+        picture.iter().map(|it| json!({ "type": "image", "data": it, "mimeType": "image/jpeg" })),
+    );
+    json!({ "content": all, "isError": is_error })
 }
 
 fn send_result(id: &Value, mut result: Value) -> io::Result<()> {

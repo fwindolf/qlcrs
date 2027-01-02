@@ -15,8 +15,8 @@ const FAINTEST: f32 = 1.0 / 255.0;
 const EDGE: f32 = 3.0;
 /// Nobody scans a room with more, and each needs memory.
 const MOST: usize = 20_000_000;
-/// A scan has a few spots in the air, which would cover the picture of a camera that stands beside them.
-const TOO_NEAR: f32 = 0.4;
+/// In metres, nothing nearer is drawn. A scan has a few spots in the air, which would cover the picture of a camera that stands beside them.
+pub const TOO_NEAR: f32 = 0.4;
 /// Farther away than this part of the longest side of a scan, a soft spot can be a piece of a wall.
 const FOG: f32 = 0.15;
 /// Spots that hide more than this are things.
@@ -195,6 +195,14 @@ impl Scan {
     pub(crate) fn reach(&self, axes: [Vector; 3]) -> Option<[Range<f32>; 3]> {
         let [x, y, z] = axes.map(|axis| self.span(axis));
         Some([x?, y?, z?])
+    }
+
+    /// The two opposite corners that nearly all of it is between, in metres of the stage.
+    pub fn room(&self, fit: &Fit) -> Option<[Vector; 2]> {
+        let [x, y, z] = self.reach(fit.axes)?;
+        let [across, up, deep] = fit.axes;
+        let corner = |x, y, z| fit.to_stage(across * x + up * y + deep * z);
+        Some([corner(x.start, y.start, z.start), corner(x.end, y.end, z.end)])
     }
 
     /// The walls and the ceiling between the camera and the room, as directions of the file and from where on along

@@ -1,3 +1,4 @@
+use crate::scan::Room;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
@@ -40,6 +41,8 @@ pub struct Link {
     connections: u64,
     /// What the agent has to know with the next answer.
     news: Option<&'static str>,
+    /// What the agent has seen of the scan.
+    pub room: Room,
 }
 
 pub struct Connection {
@@ -68,7 +71,8 @@ impl Connection {
 impl Link {
     pub fn new(socket: String, sender: SyncSender<Incoming>, incoming: Receiver<Incoming>) -> Self {
         let later = VecDeque::new();
-        Self { socket, sender, incoming, later, connection: None, connections: 0, news: None }
+        let room = Room::default();
+        Self { socket, sender, incoming, later, connection: None, connections: 0, news: None, room }
     }
 
     /// Waits for the next message of the agent. `None` after something from the engine, or at `until`.

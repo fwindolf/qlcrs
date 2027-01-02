@@ -129,6 +129,102 @@
     }
   },
   {
+    "name": "look_at_scan",
+    "title": "Look at the scan of the room",
+    "description": "A picture of the scanned room, from anywhere in it. All places are in metres from the corner of the stage at the back on the left, on the floor; `from_back` grows towards the audience. Without `from` and `at`, it is seen from the audience. Dark pictures are made brighter. `room` is two opposite corners of the scanned room. `fixtures` tells at which pixel each fixture of the show that has a place would be, also if something hides it. To see something better, go closer to it. Mark what you find with `locate`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "object",
+          "properties": {
+            "from_left": { "type": "number" },
+            "from_back": { "type": "number" },
+            "height": { "type": "number" }
+          },
+          "required": ["from_left", "from_back", "height"],
+          "additionalProperties": false,
+          "description": "Where the camera stands."
+        },
+        "at": {
+          "type": "object",
+          "properties": {
+            "from_left": { "type": "number" },
+            "from_back": { "type": "number" },
+            "height": { "type": "number" }
+          },
+          "required": ["from_left", "from_back", "height"],
+          "additionalProperties": false,
+          "description": "What it looks at."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "locate",
+    "title": "Locate something in the scan",
+    "description": "The place of something that you mark in two or more pictures of `look_at_scan`, which have to be from clearly different places. `missed_by` tells in metres how far the lines of sight miss each other: more than 0.05 is a sign that a mark is not exact. With a `fixture`, `place` is what `edit` takes to put its middle there.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "marks": {
+          "type": "array",
+          "minItems": 2,
+          "description": "The middle of the same thing in each picture.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "picture": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number of the picture."
+              },
+              "x": {
+                "type": "number",
+                "description": "Pixels from the left."
+              },
+              "y": {
+                "type": "number",
+                "description": "Pixels from the top."
+              }
+            },
+            "required": ["picture", "x", "y"],
+            "additionalProperties": false
+          }
+        },
+        "fixture": {
+          "type": "string",
+          "description": "The fixture that is there, by name, or by a reference such as fixture:12."
+        },
+        "points_at": {
+          "type": "object",
+          "properties": {
+            "from_left": { "type": "number" },
+            "from_back": { "type": "number" },
+            "height": { "type": "number" }
+          },
+          "required": ["from_left", "from_back", "height"],
+          "additionalProperties": false,
+          "description": "For a fixture that does not move: a place in its light. Then `place` also tells how it is turned, tilted and rolled."
+        }
+      },
+      "required": ["marks"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "describe",
     "title": "Describe a kind",
     "description": "The fields of a kind of item for `edit`, with an example. Without a kind, it lists the kinds and what is the same for all.",

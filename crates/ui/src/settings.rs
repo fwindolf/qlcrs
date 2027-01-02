@@ -49,6 +49,8 @@ pub struct Settings {
     pub has_low_tracks: bool,
     /// Whether what is dragged in a show goes to the edges of other items and to the cursor.
     pub snaps_to_items: bool,
+    /// Whether fixtures are connected by dragging a line from one to the other when they are remapped.
+    pub drags_remap_lines: bool,
     /// The function that was chosen last, and its project, so that the next choice starts near it.
     pub last_choice: Option<(PathBuf, FunctionId)>,
     /// The lights of all pads as they were set last, for the first pad of another project.

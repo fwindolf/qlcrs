@@ -1,5 +1,7 @@
 //! What the lists with folders have in common.
 
+use std::time::Duration;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::list::ListItem;
@@ -8,6 +10,12 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::*;
 
 use crate::theme::{colours, sizes};
+
+/// How long something that is dragged stays on a closed row until it opens.
+pub const OPENS_AFTER: Duration = Duration::from_millis(500);
+const SCROLLS_EVERY: Duration = Duration::from_millis(80);
+/// In rems, how near to an edge the list scrolls while something is dragged, and how far each time.
+const EDGE: f32 = 1.5;
 
 /// The row of something in the show, by its number. Every other row is a folder.
 pub fn item_of(id: u32) -> SharedString {
@@ -60,4 +68,34 @@ pub fn scroll_by(tree: &Entity<TreeState>, step: Pixels, cx: &App) {
     let offset = list.offset();
     let y = (offset.y + step).clamp(-list.max_offset().y, px(0.0));
     list.set_offset(point(offset.x, y));
+}
+
+/// How far the list goes each time if something is dragged near its edge. Nothing elsewhere.
+pub fn step_at_edge(list: Bounds<Pixels>, at: Point<Pixels>, window: &Window) -> Option<Pixels> {
+    let edge = rems(EDGE).to_pixels(window.rem_size());
+    match list.contains(&at) {
+        true if at.y < list.top() + edge => Some(edge),
+        true if at.y > list.bottom() - edge => Some(-edge),
+        _ => None,
+    }
+}
+
+/// Moves the list again and again, until nothing is dragged or the task is dropped.
+pub fn keep_scrolling(tree: &Entity<TreeState>, step: Pixels, cx: &App) -> Task<()> {
+    let tree = tree.downgrade();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(SCROLLS_EVERY).await;
+            // The window may be closed by now.
+            let Some(tree) = tree.upgrade() else { return };
+            let goes_on = cx.update(|cx| {
+                scroll_by(&tree, step, cx);
+                tree.update(cx, |_, cx| cx.notify());
+                cx.has_active_drag()
+            });
+            if !goes_on {
+                return;
+            }
+        }
+    })
 }

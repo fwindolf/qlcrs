@@ -444,6 +444,7 @@
 "Configuration" = "Konfiguration"
 "Configure {kind}" = "{kind} konfigurieren"
 "Configure" = "Konfigurieren"
+"Connect by dragging" = "Durch Ziehen verbinden"
 "Connect fixtures with the same name?" = "Geräte mit gleichem Namen verbinden?"
 "Connect {role} of {universe}" = "{universe}: {role} verbinden"
 "Connect" = "Verbinden"

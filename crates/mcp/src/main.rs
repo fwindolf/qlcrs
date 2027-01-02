@@ -15,6 +15,7 @@ mod names;
 mod output;
 mod overview;
 mod protocol;
+mod scan;
 mod tools;
 mod values;
 

@@ -91,7 +91,7 @@
       "mode": "One of the type.",
       "universe": "From 1. Without it, a new fixture goes to the first free place.",
       "address": "From 1. Without it, a new fixture goes to the first free place of the universe.",
-      "place": "Where it stands, in the 2D and 3D view: {from_left, from_back, height, turned, tilted}. The first three are metres from the corner of the stage at the back on the left, on the floor, to the same corner of the fixture. `turned` and `tilted` are degrees; with 0 it hangs with its light downwards. A height that is not there is unknown. Empty text: not on the stage."
+      "place": "Where it stands, in the 2D and 3D view: {from_left, from_back, height, turned, tilted, rolled}. The first three are metres from the corner of the stage at the back on the left, on the floor, to the same corner of the fixture. `turned` (around its height), `tilted` (around its width) and `rolled` (around its depth) are degrees; with 0 it hangs with its light downwards. A height that is not there is unknown. Empty text: not on the stage."
     },
     "example": [
       {
