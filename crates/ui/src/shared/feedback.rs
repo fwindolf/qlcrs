@@ -131,6 +131,32 @@ impl Render for LightFields {
     }
 }
 
+/// A light that a controller can show, to choose it.
+pub fn light_square(
+    value: u8,
+    name: &str,
+    colour: u32,
+    is_chosen: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let title = SharedString::from(format!("{value}: {name}"));
+    div()
+        .id(("light-colour", usize::from(value)))
+        .role(Role::Button)
+        .size_5()
+        .rounded_sm()
+        .border_1()
+        .border_color(if is_chosen { colours(cx).ink } else { colours(cx).edge })
+        .bg(rgb(colour))
+        .tab_index(0)
+        .cursor_pointer()
+        .aria_label(title.clone())
+        .focus_visible(|style| style.shadow(focus_ring(cx)))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+        })
+}
+
 struct FeedbackForm {
     states: States,
     values: Vec<Entity<NumberField>>,
@@ -193,21 +219,11 @@ impl Render for FeedbackForm {
         let names_lights = self.is_own && self.colours.len() <= 8;
         let known = self.colours.iter().map(|light| {
             let (value, name) = (light.value, &light.name);
-            let title = SharedString::from(format!("{value}: {name}"));
             let text = names_lights.then(|| div().text_sm().child(name.clone()));
-            let light = square(Some(light.colour.0))
-                .id(("light-colour", usize::from(value)))
+            let square = light_square(value, name, light.colour.0, now == value, cx)
                 .test_support()
-                .tab_index(0)
-                .cursor_pointer()
-                .aria_label(title.clone())
-                .focus_visible(|style| style.shadow(focus_ring(cx)))
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-                })
-                .border_color(if now == value { colours(cx).ink } else { line_colour })
                 .on_click(cx.listener(move |this, _, window, cx| this.put(value, window, cx)));
-            h_flex().gap_2().child(light).children(text)
+            h_flex().gap_2().child(square).children(text)
         });
         v_flex()
             .gap_3()

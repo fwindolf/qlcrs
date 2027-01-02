@@ -11,10 +11,11 @@ use gpui_kit::{
     TestAppContext, VisualTestContext, point, px, size,
 };
 use qlcrs_core::{
-    Area, Button, ButtonAction, ButtonState, ClickAndGo, Command, DeskAction, DialPart, DialPreset,
-    Fixture, FixtureId, Frame, Function, FunctionId, FunctionKind, GrandMaster, Level, Likeness,
-    LiveAction, Page, Pages, Scene, Show, Slider, SliderDrives, SpeedDial, Style, Trigger, Widget,
-    WidgetId, WidgetKind, WidgetState,
+    Area, Button, ButtonAction, ButtonState, ClickAndGo, Command, Control, DeskAction, DialPart,
+    DialPreset, Feedback, Fixture, FixtureId, Frame, Function, FunctionId, FunctionKind,
+    GrandMaster, InputProfile, Level, Likeness, LiveAction, Page, Pages, Scene, Show, Signal,
+    Slider, SliderDrives, SpeedDial, Style, Trigger, Universe, Widget, WidgetId, WidgetKind,
+    WidgetState,
 };
 
 use qlcrs_api::{Client, Event, FromEngine, Proposal, Request, Right};
@@ -1075,4 +1076,70 @@ fn two_lamps_change_places_in_one_step(cx: &mut TestAppContext) {
         assert!(window.try_find("console-before").is_none());
     })
     .unwrap();
+}
+
+/// Buttons for two functions, on pads that the controller lights differently.
+#[gpui_kit::test]
+fn one_value_is_given_to_all_selected_buttons(cx: &mut TestAppContext) {
+    let pad = |x, function, channel, on: u8, variant| {
+        let mut widget = widget((x, 40), channel, button(function, "F9"));
+        if let WidgetKind::Button(button) = &mut widget.kind {
+            let on = Signal { value: on, variant: Some(variant) };
+            let feedback = Feedback { on, ..Feedback::default() };
+            button.trigger.control = Some(Control { universe: 1, channel, feedback });
+        }
+        widget
+    };
+    let widgets = vec![(A, pad(20, WARM, 7, 5, 0)), (B, pad(140, PALETTES, 8, 21, 6))];
+    let screen = design("many", widgets, cx);
+    let profile = InputProfile {
+        manufacturer: "Test".into(),
+        model: "Pads".into(),
+        colours: [(5, ("Red".into(), 0xff_0000)), (21, ("Green".into(), 0x00_ff00))].into(),
+        ..InputProfile::default()
+    };
+    let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+    let commands = vec![Command::PutProfile(profile.into()), Command::PutUniverse(1, universe)];
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+    screen.settle(cx);
+    screen.show_modern(cx);
+    let fades = |session: &Session| {
+        [WARM, PALETTES].map(|id| session.now().show.functions[&id].speed.fade_in)
+    };
+    let lit = |session: &Session| {
+        [A, B].map(|id| match &session.now().show.console[&id].kind {
+            WidgetKind::Button(button) => button.trigger.control.unwrap().feedback.on,
+            _ => unreachable!(),
+        })
+    };
+    let before = screen.session.read_with(cx, |session, _| (fades(session), lit(session)));
+
+    screen.click(on(A), cx);
+    screen.press(&["main-a"], cx);
+    screen.click("fade-in", cx);
+    screen.press(&["main-a"], cx);
+    screen.write("1s250ms", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| fades(session) == [1250; 2]);
+
+    screen.click("pad-on", cx);
+    screen.click(("light-colour", 21_usize), cx);
+    // Each keeps how it shines.
+    screen.wait(cx, |session| {
+        lit(session).map(|it| (it.value, it.variant)) == [(21, Some(0)), (21, Some(6))]
+    });
+    // One step each.
+    for _ in 0..2 {
+        screen.click("undo", cx);
+        screen.settle(cx);
+    }
+    screen.wait(cx, |session| (fades(session), lit(session)) == before);
+
+    // A text that is no time changes nothing.
+    screen.click("fade-in", cx);
+    screen.press(&["main-a"], cx);
+    screen.write("soon", cx);
+    screen.click(on(A), cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert_eq!(fades(session), before.0));
 }

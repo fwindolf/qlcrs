@@ -18,6 +18,7 @@ mod fade;
 mod frame;
 mod go;
 mod looks;
+mod many;
 mod master;
 mod matrix;
 mod modern;
@@ -61,6 +62,7 @@ use self::dial::{Stepped, Turning, Typing};
 use self::editing::Editing;
 pub use self::editing::{kind_name, names};
 use self::fade::{Fader, SHORTEST};
+use self::many::Many;
 use self::pad::{Nudged, Pulling};
 pub use self::pads::{Changed, Settings};
 pub use self::picture::compare_consoles;
@@ -143,6 +145,7 @@ pub struct Console {
     /// The name of the selected widgets beside the console, and which widgets it is about.
     caption: TypedField,
     captioned: Vec<WidgetId>,
+    many: Many,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -241,13 +244,16 @@ impl Console {
             active,
             cx.subscribe_in(&caption, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    this.take_caption(cx);
+                    this.keep_typed(cx);
                 }
             }),
             cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
                 this.show_caption(window, cx);
+                this.follow_many(window, cx);
             }),
         ];
+        let (many, taken) = Many::new(window, cx);
+        subscriptions.extend(taken);
         subscriptions.extend(watch_room(window, cx, Self::arrange));
         let mut this = Self {
             session,
@@ -284,6 +290,7 @@ impl Console {
             is_menu_open: false,
             caption: TypedField::new(caption),
             captioned: Vec::new(),
+            many,
             _subscriptions: subscriptions,
         };
         this.follow(window, cx);

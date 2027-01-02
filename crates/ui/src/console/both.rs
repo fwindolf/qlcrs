@@ -194,7 +194,7 @@ impl Consoles {
     }
 
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
-        self.shown().clone().update(cx, |console, cx| console.take_caption(cx));
+        self.shown().clone().update(cx, |console, cx| console.keep_typed(cx));
     }
 
     pub fn key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {

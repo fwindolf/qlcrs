@@ -56,7 +56,7 @@ impl Console {
     pub(super) fn show_caption(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing.selected != self.captioned {
             // It was typed for those that were selected before.
-            self.take_caption(cx);
+            self.keep_typed(cx);
             self.captioned.clone_from(&self.editing.selected);
         }
         let console = &self.session.read(cx).ahead().console;
@@ -65,9 +65,10 @@ impl Console {
         self.caption.show(caption.unwrap_or_default(), window, cx);
     }
 
-    pub(super) fn take_caption(&mut self, cx: &mut Context<Self>) {
-        let Some(typed) = self.caption.take(cx) else { return };
+    pub(super) fn keep_typed(&mut self, cx: &mut Context<Self>) {
         let ids = self.captioned.clone();
+        self.take_fades(&ids, cx);
+        let Some(typed) = self.caption.take(cx) else { return };
         if self.is_designing() && !ids.is_empty() {
             let set = |widget: &mut Widget| widget.caption.clone_from(&typed);
             self.change_all(tr!("Rename"), &ids, set, cx);
@@ -167,9 +168,12 @@ impl Console {
                 _ => None,
             })
             .collect();
+        let caption = caption.children(self.alike_row(cx));
         let mut parts = vec![caption.into_any_element()];
         if let Some(buttons) = buttons {
             parts.extend(self.about_buttons(&buttons, &ids, cx));
+            parts.extend(self.fade_rows(&show, cx).map(IntoElement::into_any_element));
+            parts.extend(self.light_rows(&show, cx).map(IntoElement::into_any_element));
         }
         let background = common(widgets.iter().map(|widget| widget.style.background));
         let mixed = background.is_none().then(|| label(tr!("Mixed"), cx));
@@ -190,6 +194,7 @@ impl Console {
         let [cut, copy, paste] = CLIPBOARD;
         let [front, back] = STACKING;
         parts.push(tools(&[cut, copy, paste, front, back, DELETE], cx).into_any_element());
+        parts.extend(self.swap_row(cx).map(IntoElement::into_any_element));
         let more = Button::new("properties")
             .outline()
             .label(tr!("All properties…"))
