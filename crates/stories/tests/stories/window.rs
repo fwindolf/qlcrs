@@ -1006,17 +1006,21 @@ fn scene_add_fixtures() {
 
 fn scene_remove_fixtures() {
     in_editor("story-remove-fixtures", |screen, cx| {
+        let left = |session: &Session| {
+            let scene = session.now().show.functions[&PALETTES].scene().unwrap();
+            scene.values.keys().copied().collect::<Vec<_>>()
+        };
         view(screen, 0, cx);
         screen.click(("scene-fixture", FRONT.0 as usize), cx);
         screen.click("remove-fixtures", cx);
-        screen.wait(cx, |session| value(session, (FRONT, 1)).is_none());
+        screen.wait(cx, |session| left(session) == [DIMMERS, TWIN]);
         assert!(!is_there(screen, ("scene-fixture", FRONT.0 as usize), cx));
         assert!(is_there(screen, ("scene-fixture", DIMMERS.0 as usize), cx));
         // Both that are left, with the keys.
         screen.click(("scene-fixture", DIMMERS.0 as usize), cx);
         screen.press(&["home", "shift-down"], cx);
         screen.click("remove-fixtures", cx);
-        screen.wait(cx, |session| value(session, (DIMMERS, 0)).is_none());
+        screen.wait(cx, |session| left(session).is_empty());
         for id in [DIMMERS, TWIN] {
             assert!(!is_there(screen, ("scene-fixture", id.0 as usize), cx), "{id:?}");
         }
