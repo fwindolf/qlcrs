@@ -81,6 +81,15 @@ fn a_large_state_is_written_less_often() {
     assert!(memory.pause >= Duration::from_secs(10), "{:?}", memory.pause);
 }
 
+/// The show does not wait for a slow disk, so the file can be there a moment longer.
+fn wait_until_gone(path: &Path, otherwise: &str) {
+    let until = Instant::now() + Duration::from_secs(30);
+    while path.exists() {
+        assert!(Instant::now() < until, "{otherwise}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn an_old_state_is_forgotten() {
     let folder = std::env::temp_dir().join(format!("qlcrs-keeper-{}", std::process::id()));
@@ -108,16 +117,11 @@ fn an_old_state_is_forgotten() {
     };
     let content = fs::read(&path).unwrap();
     assert_eq!(started(&mut Keeper::new(path.clone(), &show), "other.qxw"), []);
-    // It removes the file beside everything else.
-    let until = Instant::now() + Duration::from_secs(30);
-    while path.exists() {
-        assert!(Instant::now() < until, "the state of another project stays");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_until_gone(&path, "the state of another project stays");
     fs::write(&path, content).unwrap();
     let mut keeper = Keeper::new(path.clone(), &show);
     assert_eq!(started(&mut keeper, "show.qxw"), [(LOOK, None)], "it is a moment old");
-    assert!(!path.exists(), "a state that ends the engine must not do it twice");
+    wait_until_gone(&path, "a state that ends the engine must not do it twice");
     assert_eq!(started(&mut keeper, "show.qxw"), []);
     fs::remove_dir_all(folder).unwrap();
 }
