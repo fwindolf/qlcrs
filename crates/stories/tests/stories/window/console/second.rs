@@ -221,6 +221,7 @@ fn second_console_change_over() {
         screen.press(&["shift-tab", "enter"], cx);
         screen.wait(cx, |session| spare(session).unwrap().is_first);
         settle(screen, cx);
+        screen.settle(cx);
         screen.session.read_with(cx, |session, _| {
             assert!(session.is_active(WARM), "functions go on");
             assert!(!session.now().show.console.contains_key(&B));

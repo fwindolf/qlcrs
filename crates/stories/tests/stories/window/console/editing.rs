@@ -418,7 +418,7 @@ fn console_picture() {
         cx.run_until_parked();
         let path = other.join("Show.qxw");
         cx.simulate_new_path_selection(move |_| Some(path));
-        screen.wait(cx, |session| !session.has_unsaved());
+        until_saved(screen, cx);
         let far = other.join("far.png");
         let near = first.join("near.png");
         for (chosen, kept) in

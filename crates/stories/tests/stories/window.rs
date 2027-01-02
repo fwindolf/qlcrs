@@ -470,6 +470,7 @@ fn grand_master_hidden() {
         screen.click("Virtual Console", cx);
         pull_master(screen, 0.99, 0.5, cx);
         screen.wait(cx, |session| session.now().live.grand_master < 200);
+        screen.settle(cx);
         let value = screen.session.read_with(cx, |session, _| session.now().live.grand_master);
         set_master(screen, |cx| screen.click("master-shown", cx), cx);
         screen.wait(cx, |session| session.now().show.grand_master.hidden);
@@ -520,13 +521,18 @@ fn see_running_functions() {
     });
 }
 
+/// The show counts as saved a little earlier than the answer comes, which tells what was lost.
+pub fn until_saved(screen: &Screen, cx: &mut TestAppContext) {
+    screen.wait(cx, |session| !session.has_unsaved() && !session.is_saving());
+}
+
 /// Saves the project there, and waits for it.
 fn save_as(screen: &Screen, path: &Path, cx: &mut TestAppContext) {
     screen.click("save-as", cx);
     cx.run_until_parked();
     let path = path.to_owned();
     cx.simulate_new_path_selection(move |_| Some(path));
-    screen.wait(cx, |session| !session.has_unsaved());
+    until_saved(screen, cx);
 }
 
 /// Opens a project in the same window.
@@ -578,7 +584,7 @@ fn save_project() {
             apply(screen, vec![Command::RemoveFunction(id)], cx);
             screen.wait(cx, |session| session.has_unsaved());
             screen.press(&["main-s"], cx);
-            screen.wait(cx, |session| !session.has_unsaved());
+            until_saved(screen, cx);
         }
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("Sweep"), "{saved}");
@@ -598,7 +604,7 @@ fn save_project() {
         let other = folder.join("Other.qxw");
         let chosen = other.clone();
         cx.simulate_new_path_selection(move |_| Some(chosen));
-        screen.wait(cx, |session| !session.has_unsaved());
+        until_saved(screen, cx);
         assert!(other.exists() && !is_there(screen, "save-elsewhere", cx));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "from QLC+");
         std::fs::remove_dir_all(folder).unwrap();
@@ -623,7 +629,7 @@ fn save_project_as() {
         apply(screen, vec![Command::SetStartup(Some(LOOP))], cx);
         screen.wait(cx, |session| session.has_unsaved());
         screen.press(&["main-s"], cx);
-        screen.wait(cx, |session| !session.has_unsaved());
+        until_saved(screen, cx);
         assert_eq!(told(cx), "");
         assert!(std::fs::read_to_string(&path).unwrap().contains("Autostart=\"6\""));
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();

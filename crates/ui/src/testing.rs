@@ -239,7 +239,8 @@ pub fn open_as(
         Root::new(view, window, cx)
     });
     let screen = Screen { window: window.into(), app: app.unwrap(), session };
-    screen.wait(cx, |session| !session.now().show.functions.is_empty());
+    // What was lost is only told afterwards, and nothing else can be opened before.
+    screen.wait(cx, |session| !session.now().show.functions.is_empty() && !session.is_opening());
     // Almost every test uses one of them.
     screen.app.update(cx, |app, cx| app.open_types(cx));
     (screen, socket)

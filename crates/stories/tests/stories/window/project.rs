@@ -340,7 +340,7 @@ fn detach_area() {
             thread::sleep(Duration::from_millis(5));
         }
         cx.simulate_new_path_selection(move |_| Some(path));
-        screen.wait(cx, |session| !session.has_unsaved());
+        until_saved(screen, cx);
         fs::remove_dir_all(folder).unwrap();
 
         // What is selected and typed there is not lost when it closes.
