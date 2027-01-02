@@ -16,7 +16,7 @@ use qlcrs_core::{
     SliderDrives, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, WidgetState,
 };
 
-use qlcrs_api::{Client, Proposal, Request, Right};
+use qlcrs_api::{Client, Event, FromEngine, Proposal, Request, Right};
 
 use super::edits::{self, New, Place};
 use crate::arguments;
@@ -237,6 +237,22 @@ fn only_one_page_of_the_console_is_there(cx: &mut TestAppContext) {
         session.ask(Request::Operate(DeskAction::OpenPage(A)), cx);
     });
     screen.wait(cx, |session| is_open(A, session));
+    assert_eq!(there(cx), [true, false]);
+
+    // The engine tells about the first of two clicks when the second one has been made.
+    screen.settle(cx);
+    let told = |open| {
+        let page = |id| (id, WidgetState::Frame { enabled: true, page: 0, open: id == open });
+        FromEngine::Event(Event::Desk([A, B].map(page).into()))
+    };
+    cx.update_window(screen.window, |_, window, cx| {
+        for tab in [2_usize, 1] {
+            window.render_frame(cx);
+            window.within("console-pages").click(tab, cx);
+        }
+    })
+    .unwrap();
+    screen.session.update(cx, |session, cx| session.take(vec![told(B)], cx)).unwrap();
     assert_eq!(there(cx), [true, false]);
 }
 

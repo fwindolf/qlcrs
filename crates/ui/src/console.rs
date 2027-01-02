@@ -100,6 +100,8 @@ pub struct Console {
     pub close_button: Option<Bounds<Pixels>>,
     /// The page that the engine had open last. A controller can open another one.
     engine_page: Option<WidgetId>,
+    /// While the engine has not answered which page the user opened last.
+    opening_page: Option<Task<()>>,
     focus: FocusHandle,
     /// What is being typed into the console.
     typing: Option<Typing>,
@@ -232,6 +234,7 @@ impl Console {
             collapsed: BTreeMap::new(),
             close_button: None,
             engine_page: None,
+            opening_page: None,
             focus: cx.focus_handle(),
             typing: None,
             fitted: None,
@@ -429,7 +432,17 @@ impl Console {
     fn open(&mut self, page: WidgetId, cx: &mut Context<Self>) {
         if self.page != Some(page) {
             self.show_page(page, cx);
-            self.operate(DeskAction::OpenPage(page), cx);
+            let request = Request::Operate(DeskAction::OpenPage(page));
+            let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+            self.opening_page = Some(cx.spawn(async move |this, cx| {
+                // The user was told if the engine refused it or is gone.
+                _ = answer.await;
+                _ = this.update(cx, |this, cx| {
+                    this.opening_page = None;
+                    this.follow_page(cx);
+                    cx.notify();
+                });
+            }));
         }
     }
 
@@ -451,9 +464,12 @@ impl Console {
         cx.notify();
     }
 
-    /// Shows the page that a controller or another window has opened. An answer of the engine that is older
-    /// than the last click changes nothing.
+    /// Shows the page that a controller or another window has opened. What the engine tells before it knows the
+    /// last click changes nothing, or a button that is held on the new page would be let go.
     fn follow_page(&mut self, cx: &mut Context<Self>) {
+        if self.opening_page.is_some() {
+            return;
+        }
         let desk = &self.session.read(cx).now().desk;
         let is_open =
             |id: &&WidgetId| matches!(desk.get(id), Some(WidgetState::Frame { open: true, .. }));
