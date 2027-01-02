@@ -87,7 +87,12 @@ impl SceneEditor {
     pub(super) fn central_tool(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         offers_central_colours(self.show(cx), cx).then(|| {
             let follows = self.any_follows(&self.followable(cx), cx);
-            let (name, can) = (tr!("Follow a central color"), self.can_follow(cx));
+            let can = self.can_follow(cx);
+            let has_none = self.followable(cx).is_empty() && !self.fixtures(cx).is_empty();
+            let name = match has_none {
+                true => tr!("Follow a central color: no fixture here has colors"),
+                false => tr!("Follow a central color"),
+            };
             switch("follow-colour", QlcIcon::CentralColours, name, can, follows, cx)
                 .dropdown_menu(self.central_menu(cx))
         })
@@ -217,13 +222,24 @@ impl SceneEditor {
         self.send(label, commands, cx);
     }
 
-    /// The central colours that the scene changes while it runs, for a scene that does or has nothing else yet.
+    pub(super) fn sets_colours(&self, cx: &App) -> bool {
+        self.scene(cx).is_some_and(|scene| !scene.sets_colours.is_empty())
+    }
+
+    /// What stands in the place of the fixtures if there are none.
+    pub(super) fn without_fixtures(&self, cx: &App) -> &'static str {
+        match self.sets_colours(cx) {
+            true => tr!("Changes only central colors"),
+            false => tr!("No fixtures"),
+        }
+    }
+
+    /// The central colours that the scene changes while it runs.
     pub(super) fn sets_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let Edited::Scene(_) = self.edited else { return None };
         let show = self.show(cx).clone();
         let scene = self.scene(cx)?;
-        let is_new = scene.values.is_empty() && scene.palettes.is_empty();
-        if scene.sets_colours.is_empty() && (!is_new || show.central_colours.is_empty()) {
+        if scene.sets_colours.is_empty() {
             return None;
         }
         let others = show.central_colours.iter();

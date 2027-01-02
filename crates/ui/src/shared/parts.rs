@@ -158,6 +158,15 @@ pub fn empty(title: &'static str, text: Option<&'static str>, cx: &App) -> Div {
         }))
 }
 
+/// Names on one line, where more would not fit.
+pub fn shortened(names: &[String]) -> String {
+    const MOST: usize = 6;
+    match names.len().checked_sub(MOST) {
+        Some(more @ 1..) => tr!("{names} and {more} more", names = names[..MOST].join(", "), more),
+        _ => names.join(", "),
+    }
+}
+
 /// How wide the labels before the fields of a form are.
 pub const FORM_LABEL: Rems = rems(5.0);
 

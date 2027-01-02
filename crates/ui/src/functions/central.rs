@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::{
@@ -23,7 +24,7 @@ use crate::shared::colour_dialog::pick_colour;
 use crate::shared::dialog;
 use crate::shared::function_tree::name_of;
 use crate::shared::name_field::{NameField, Named};
-use crate::shared::parts::{empty, focus_ring, stays_on, tool};
+use crate::shared::parts::{empty, focus_ring, shortened, stays_on, tool};
 use crate::shared::swatches::name_of_colour;
 use crate::theme::{Colours, colours, sizes};
 
@@ -248,13 +249,15 @@ fn setters(show: &Show, id: CentralColourId) -> Vec<(FunctionId, u32)> {
     show.functions.iter().filter_map(set).collect()
 }
 
-fn followed_in(show: &Show, id: CentralColourId) -> usize {
-    let follows = |function: &&Function| {
+/// The names of the functions in which something follows this colour.
+fn followed_in(show: &Show, id: CentralColourId) -> Vec<String> {
+    let follows = |(_, function): &(&FunctionId, &Function)| {
         let mut all = function.followers().into_iter();
         let paints = function.matrix().is_some_and(|it| it.followed.values().any(|own| *own == id));
         paints || all.any(|(_, followers)| followers.values().any(|own| *own == id))
     };
-    show.functions.values().filter(follows).count()
+    let all = show.functions.iter().filter(follows);
+    all.map(|(id, function)| name_of(*id, function)).collect()
 }
 
 impl CentralColours {
@@ -396,7 +399,8 @@ impl CentralColours {
             })))
         });
         let scenes: Vec<_> = scenes.collect();
-        let used = match followed_in(show, id) {
+        let users = followed_in(show, id);
+        let used = match users.len() {
             0 => tr!("Not used").into(),
             used => count!(used, "in {count} function", "in {count} functions"),
         };
@@ -418,10 +422,17 @@ impl CentralColours {
             )
             .child(
                 div()
+                    .id(("used-in", key))
                     .w(rems(7.0))
                     .flex_shrink_0()
                     .text_sm()
                     .text_color(colours(cx).ink_muted)
+                    .when(!users.is_empty(), |used| {
+                        let users = SharedString::from(shortened(&users));
+                        used.tooltip(move |window, cx| {
+                            Tooltip::new(users.clone()).build(window, cx)
+                        })
+                    })
                     .child(used),
             )
             .child(h_flex().flex_1().min_w_0().flex_wrap().gap_1().children(scenes).child(
@@ -481,8 +492,14 @@ impl Render for CentralColours {
             .child(div().w(NAME).child(tr!("Name")))
             .child(div().w(rems(7.0)).child(tr!("Used")))
             .child(div().flex_1().child(tr!("Scenes that change it")));
-        let list = match rows.is_empty() {
-            true => empty(tr!("No central colors"), None, cx).py_6().into_any_element(),
+        let is_empty = rows.is_empty();
+        let list = match is_empty {
+            true => {
+                let purpose = tr!(
+                    "Change a color in one place for all scenes and RGB matrices that follow it."
+                );
+                empty(tr!("No central colors"), Some(purpose), cx).py_6().into_any_element()
+            }
             false => v_flex()
                 .child(head)
                 .child(
@@ -498,6 +515,7 @@ impl Render for CentralColours {
         };
         let add = Button::new("add-colour")
             .label(tr!("New central color…"))
+            .when(is_empty, Button::primary)
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         v_flex()
             .key_context(CONTEXT)

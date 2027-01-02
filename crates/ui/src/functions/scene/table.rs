@@ -152,7 +152,7 @@ impl SceneEditor {
     fn rows(&self, cx: &mut Context<Self>) -> AnyElement {
         let fixtures = self.fixtures(cx);
         if fixtures.is_empty() {
-            return empty(tr!("No fixtures"), None, cx).into_any_element();
+            return empty(self.without_fixtures(cx), None, cx).into_any_element();
         }
         let show = self.show(cx).clone();
         let look = colours(cx);

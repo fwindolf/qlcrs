@@ -16,8 +16,7 @@ use crate::console::names;
 use crate::icons::QlcIcon;
 use crate::shared::function_tree::kind_of;
 use crate::shared::look::Look;
-
-const MOST_NAMES: usize = 6;
+use crate::shared::parts::shortened;
 
 /// A part of a waiting change.
 pub type Key = (u64, Part);
@@ -270,13 +269,7 @@ pub fn name_of_scope(show: &Show, scope: &Scope) -> String {
 
 pub fn names_of_scopes<'a>(show: &Show, scopes: impl IntoIterator<Item = &'a Scope>) -> String {
     let names: Vec<_> = scopes.into_iter().map(|scope| name_of_scope(show, scope)).collect();
-    // A line with more would not fit.
-    match names.len().checked_sub(MOST_NAMES) {
-        Some(more @ 1..) => {
-            tr!("{names} and {more} more", names = names[..MOST_NAMES].join(", "), more)
-        }
-        _ => names.join(", "),
-    }
+    shortened(&names)
 }
 
 pub fn names_of_parts(show: &Show, parts: &BTreeSet<Part>) -> String {

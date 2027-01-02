@@ -1308,7 +1308,7 @@ impl SceneEditor {
         });
         let rows: Vec<_> = rows.collect();
         let list = match rows.is_empty() {
-            true => empty(tr!("No fixtures"), None, cx).into_any_element(),
+            true => empty(self.without_fixtures(cx), None, cx).into_any_element(),
             false => v_flex()
                 .id("scene-fixtures")
                 .role(Role::ListBox)
@@ -1359,12 +1359,12 @@ impl SceneEditor {
         let fixtures = self.tab(cx).map_or_else(|| self.fixtures(cx), |id| vec![id]);
         let fixtures = Rc::new(fixtures);
         if fixtures.is_empty() {
-            return empty(tr!("No fixtures"), None, cx)
+            return empty(self.without_fixtures(cx), None, cx)
                 .size_full()
                 .child(
                     Button::new("add-first-fixtures")
                         .label(tr!("Add fixtures"))
-                        .primary()
+                        .when(!self.sets_colours(cx), Button::primary)
                         .mt_2()
                         .on_click(cx.listener(|this, _, window, cx| this.add_fixtures(window, cx))),
                 )
