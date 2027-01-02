@@ -1,5 +1,6 @@
 //! Small pictures of the console that nobody can operate: of how it is, and of how it would be after a change.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -11,7 +12,9 @@ use gpui_kit::*;
 use qlcrs_core::{Area, Show, Widget, WidgetId, WidgetKind};
 use qlcrs_language::tr;
 
-use super::widgets::{Around, OFF, caption_within, is_page, place, rim, size_of, with_font};
+use super::widgets::{
+    Around, OFF, button_look, caption_within, face_above, is_page, place, rim, size_of, with_font,
+};
 use crate::shared::dialog::show;
 use crate::shared::scaled::{scaled, unit};
 use crate::theme::{colours, sizes};
@@ -281,7 +284,14 @@ impl Picture<'_> {
         is_bright: bool,
         cx: &App,
     ) -> AnyElement {
-        let own = around.inside(&widget.style, true);
+        let (drawn, own, edge) = match &widget.kind {
+            WidgetKind::Button(_) => button_look(widget, around, cx),
+            _ => {
+                let own = around.below(widget, cx).inside(&widget.style, true);
+                (Cow::Borrowed(widget), own, None)
+            }
+        };
+        let widget = drawn.as_ref();
         let ink = crate::theme::readable_on(own.background);
         let ink = widget.style.foreground.map_or(ink, rgb);
         let element = place(widget.area, size_of(widget))
@@ -348,7 +358,19 @@ impl Picture<'_> {
             .when(matches!(widget.kind, WidgetKind::Slider(_)), |element| {
                 element.items_end().pb(unit(4.0)).child(track(cx))
             })
-            .child(caption_within(widget, &own, 0.0))
+            .when(matches!(widget.kind, WidgetKind::Button(_)), |element| {
+                element.rounded(sizes(cx).radius_pad)
+            })
+            .when_some(edge, |element, (colour, height)| {
+                let element = element.pb(unit(height));
+                if is_bright {
+                    return element.bg(colour).child(face_above(height, &own, cx));
+                }
+                // The colour would shine through what is above it.
+                let edge = div().absolute().bottom_0().left_0().w_full().h(unit(height));
+                element.child(edge.rounded_b(sizes(cx).radius_pad).bg(colour))
+            })
+            .child(caption_within(widget, &own, edge.map_or(0.0, |(_, height)| height)))
             .map(|element| match widget.kind {
                 WidgetKind::Label => element.children(rim(widget, &own)),
                 _ => element.border_1().border_color(colours(cx).console_off),

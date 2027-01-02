@@ -110,6 +110,15 @@ impl Around {
         }
     }
 
+    /// What a widget is drawn on. In the modern look, what is no button is a card on the console.
+    pub(super) fn below(&self, widget: &Widget, cx: &App) -> Self {
+        let is_flat =
+            is_page(widget) || matches!(widget.kind, WidgetKind::Button(_) | WidgetKind::Label);
+        let is_card = skin(cx) == Skin::Modern && !self.is_coloured && !is_flat;
+        let background = if is_card { colours(cx).surface } else { self.background };
+        Self { background, ..self.clone() }
+    }
+
     /// The colours of the track of a slider, of what is filled of it, and of its edge.
     pub fn track(&self, cx: &App) -> [Rgba; 3] {
         let colours = colours(cx);
@@ -214,12 +223,7 @@ impl Console {
         around: &Around,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let lifted = Around { background: colours(cx).surface, ..around.clone() };
-        let is_flat =
-            matches!(widget.kind, WidgetKind::Frame(_) | WidgetKind::Button(_) | WidgetKind::Label);
-        // In the modern look, what is no button is a card on the console.
-        let is_card = skin(cx) == Skin::Modern && !around.is_coloured && !is_flat;
-        let around = if is_card { &lifted } else { around };
+        let around = &around.below(widget, cx);
         match &widget.kind {
             WidgetKind::Frame(frame) => self.draw_frame(id, widget, frame, around, cx),
             WidgetKind::Button(button) => self.draw_button(id, widget, button, around, cx),
@@ -298,9 +302,6 @@ impl Console {
             Some(&WidgetState::Frame { enabled, .. }) => enabled,
             _ => frame.enabled,
         };
-        let card = Around { background: colours(cx).surface, ..around.clone() };
-        let is_card = skin(cx) == Skin::Modern && !around.is_coloured && !is_page(widget);
-        let around = if is_card { &card } else { around };
         // The header stays readable, because it turns the frame on again.
         let own = around.inside(&widget.style, true);
         // Like in QLC+, a frame that is off only looks different where it matters.
@@ -517,22 +518,8 @@ impl Console {
             Some(WidgetState::Button(state)) => *state,
             _ => ButtonState::Off,
         };
-        // A button does not take over the colour of its frame.
-        let plain = Around { background: colours(cx).raised, ..around.clone() };
-        let edge = self.edge_of(widget, cx);
-        let drawn = match edge {
-            Some(_) => {
-                let mut drawn = widget.clone();
-                drawn.style.background = None;
-                // It was chosen to be read on the colour.
-                let ink = legible(drawn.style.foreground.map(rgb), plain.background);
-                drawn.style.foreground = drawn.style.foreground.filter(|_| ink.is_some());
-                Cow::Owned(drawn)
-            }
-            None => Cow::Borrowed(widget),
-        };
+        let (drawn, mut own, edge) = button_look(widget, around, cx);
         let widget = drawn.as_ref();
-        let mut own = plain.inside(&widget.style, true);
         let is_bare = widget.style.background.is_none() && widget.style.picture.is_none();
         if skin(cx) == Skin::Modern && is_bare && state == ButtonState::On {
             own.background = colours(cx).live_soft;
@@ -570,11 +557,7 @@ impl Console {
             .aria_toggled((state != ButtonState::Off).into())
             .rounded(sizes(cx).radius_pad)
             .when_some(edge, |element, (colour, height)| {
-                let face = div().absolute().top_0().left_0().w_full().bottom(unit(height));
-                // Without the line, a white edge cannot be told from a light button.
-                let face = face.rounded(sizes(cx).radius_pad).bg(own.background);
-                let face = face.border_b_1().border_color(colours(cx).line);
-                element.bg(colour).child(face).pb(unit(height))
+                element.bg(colour).child(face_above(height, &own, cx)).pb(unit(height))
             })
             .flex()
             .flex_col()
@@ -605,15 +588,6 @@ impl Console {
                 element.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             })
             .into_any_element()
-    }
-
-    /// The colour of a button as an edge at its bottom, and how high that is in pixels. Without one, the
-    /// colour fills the button.
-    fn edge_of(&self, widget: &Widget, cx: &App) -> Option<(Rgba, f32)> {
-        let fills = skin(cx) == Skin::Classic || settings(cx).fills_buttons;
-        let colour = widget.style.background.filter(|_| !fills && widget.style.picture.is_none());
-        let height = (widget.area.height as f32 * EDGE).clamp(LEAST_EDGE, MOST_EDGE);
-        colour.map(|colour| (rgb(colour), height))
     }
 
     fn name_of(&self, id: FunctionId, cx: &App) -> Option<SharedString> {
@@ -956,6 +930,38 @@ pub(super) fn caption_within(widget: &Widget, own: &Around, other: f32) -> Div {
     let room = widget.area.height as f32 - other;
     let lines = (room / (size * LINE_HEIGHT)).floor().max(1.0);
     caption(widget).line_clamp(lines as usize).text_ellipsis()
+}
+
+/// A button as it is drawn, what it is drawn on, and its colour if that is only an edge at the bottom, with the height
+/// of it in pixels. Without one, the colour fills the button.
+pub(super) fn button_look<'a>(
+    widget: &'a Widget,
+    around: &Around,
+    cx: &App,
+) -> (Cow<'a, Widget>, Around, Option<(Rgba, f32)>) {
+    // It does not take over the colour of its frame.
+    let plain = Around { background: colours(cx).raised, ..around.clone() };
+    let fills = skin(cx) == Skin::Classic || settings(cx).fills_buttons;
+    let colour = widget.style.background.filter(|_| !fills && widget.style.picture.is_none());
+    let Some(colour) = colour else {
+        return (Cow::Borrowed(widget), plain.inside(&widget.style, true), None);
+    };
+    let mut drawn = widget.clone();
+    drawn.style.background = None;
+    // It was chosen to be read on the colour.
+    let ink = legible(drawn.style.foreground.map(rgb), plain.background);
+    drawn.style.foreground = drawn.style.foreground.filter(|_| ink.is_some());
+    let own = plain.inside(&drawn.style, true);
+    let height = (widget.area.height as f32 * EDGE).clamp(LEAST_EDGE, MOST_EDGE);
+    (Cow::Owned(drawn), own, Some((rgb(colour), height)))
+}
+
+/// What is above the coloured edge of a button.
+pub(super) fn face_above(edge: f32, own: &Around, cx: &App) -> Div {
+    let face = div().absolute().top_0().left_0().w_full().bottom(unit(edge));
+    // Without the line, a white edge cannot be told from a light button.
+    let face = face.rounded(sizes(cx).radius_pad).bg(own.background);
+    face.border_b_1().border_color(colours(cx).line)
 }
 
 /// The border that the user chose. As in QLC+, it is a little darker than the background, so that nobody sees
