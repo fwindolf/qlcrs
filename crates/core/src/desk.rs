@@ -114,6 +114,44 @@ impl WidgetState {
     }
 }
 
+/// Lets the console open as it was left, like QLC+ does when it saves. A file of QLC+ 5 would lose what QLCrs does
+/// not know of its speed dials and XY pads, so these stay as they are there.
+pub fn leave_console(console: &mut Console, desk: &DeskState, for_qlc5: bool) {
+    for (id, widget) in console {
+        match (&mut widget.kind, desk.get(id)) {
+            (WidgetKind::Slider(slider), Some(&WidgetState::Slider { value: now, .. })) => {
+                match &mut slider.drives {
+                    // One that follows its channels would hold them when QLC+ 5 opens the file.
+                    SliderDrives::Level(level) if level.follows.is_none() => level.value = now,
+                    SliderDrives::Submaster { value } => *value = now,
+                    _ => {}
+                }
+            }
+            (WidgetKind::XyPad(pad), Some(WidgetState::XyPad(now))) if !for_qlc5 => {
+                // The file only has whole numbers.
+                pad.position.x = now.position.x.trunc();
+                pad.position.y = now.position.y.trunc();
+                pad.range = now.range;
+            }
+            (WidgetKind::Frame(frame), Some(&WidgetState::Frame { enabled, page, .. })) => {
+                frame.enabled = enabled;
+                if let Some(pages) = &mut frame.pages {
+                    pages.first = page;
+                }
+            }
+            (WidgetKind::SpeedDial(dial), Some(&WidgetState::SpeedDial { time, .. }))
+                if !for_qlc5 =>
+            {
+                dial.time = time;
+            }
+            (WidgetKind::Clock(clock), Some(WidgetState::Clock(now))) => {
+                clock.enabled = now.enabled
+            }
+            _ => {}
+        }
+    }
+}
+
 /// What the widgets of the console that is not in use will show as soon as it is. `fresh` is what they show in a
 /// show that was just opened, `left` how those were left that are only in that one, and `plays` tells which
 /// functions run.

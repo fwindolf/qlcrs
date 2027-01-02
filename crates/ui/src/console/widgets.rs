@@ -350,7 +350,6 @@ impl Console {
             linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0));
         let name = SharedString::from(widget.caption.clone());
         let runs_inside = frame.collapsed && self.runs_inside(id, &|_| true, cx);
-        let is_paged = frame.pages.is_some() && !frame.collapsed;
         let label = h_flex()
             .id(key("frame-name"))
             .flex_1()
@@ -387,7 +386,6 @@ impl Console {
                     this.operate(DeskAction::Enable(id, !enabled), cx);
                 }))
         });
-        let pages = frame.pages.as_ref().filter(|_| is_paged);
         h_flex()
             .absolute()
             .top_0()
@@ -401,7 +399,9 @@ impl Console {
             .child(collapse)
             .child(label)
             .children(enable)
-            .children(pages.map(|pages| self.pages(id, pages, page, cx)))
+            .children(
+                frame.pages.as_ref().map(|pages| self.pages(id, pages, page, frame.collapsed, cx)),
+            )
     }
 
     fn pages(
@@ -409,6 +409,7 @@ impl Console {
         id: WidgetId,
         pages: &Pages,
         page: u16,
+        collapsed: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let key = |part: &'static str| (part, id.0 as usize);
@@ -423,7 +424,9 @@ impl Console {
             ))
         };
         let name = pages.pages.get(usize::from(page)).map_or(String::new(), |it| it.name.clone());
-        let runs_elsewhere = self.runs_inside(id, &|other| other != page, cx);
+        // The open page shows itself what runs on it, unless the frame is collapsed.
+        let runs = self.runs_inside(id, &|other| (other == page) == collapsed, cx);
+        let tooltip = if collapsed { name.clone().into() } else { SharedString::from(tr!("Page")) };
         let names: Vec<_> = (0..)
             .zip(&pages.pages)
             .map(|(number, page)| (page.name.clone(), self.runs_inside(id, &|it| it == number, cx)))
@@ -432,16 +435,19 @@ impl Console {
         let list = Button::new(key("pages"))
             .outline()
             .h(HEADER_BUTTON)
-            .w(unit(84.0))
+            // The name of a collapsed frame needs all that is left.
+            .map(|list| if collapsed { list.max_w(unit(84.0)) } else { list.w(unit(84.0)) })
             .px_1()
             .child(
                 h_flex()
                     .gap_1()
                     .min_w_0()
-                    .children(runs_elsewhere.then(|| play_sign(colours(cx))))
+                    .children(runs.then(|| {
+                        div().id(key("page-runs")).test_support().child(play_sign(colours(cx)))
+                    }))
                     .child(div().min_w_0().truncate().child(name)),
             )
-            .tooltip(tr!("Page"))
+            .tooltip(tooltip)
             .dropdown_menu(move |menu, _, _| {
                 (0..).zip(&names).fold(menu, |menu, (number, (name, runs))| {
                     let this = this.clone();
@@ -455,17 +461,12 @@ impl Console {
                     }))
                 })
             });
-        h_flex()
-            .gap(unit(2.0))
-            .flex_shrink_0()
-            .child(step(
-                "page-back",
-                IconName::ChevronLeft,
-                tr!("Previous page"),
-                pages.before(page),
-            ))
-            .child(list)
-            .child(step("page-on", IconName::ChevronRight, tr!("Next page"), pages.after(page)))
+        let back = ("page-back", IconName::ChevronLeft, tr!("Previous page"), pages.before(page));
+        let on = ("page-on", IconName::ChevronRight, tr!("Next page"), pages.after(page));
+        // As in QLC+, a collapsed frame only has room for the list.
+        let [back, on] = [back, on]
+            .map(|(part, icon, name, to)| (!collapsed).then(|| step(part, icon, name, to)));
+        h_flex().gap(unit(2.0)).flex_shrink_0().children(back).child(list).children(on)
     }
 
     /// Whether something runs that has a widget in the frame, on a page that `counts`.

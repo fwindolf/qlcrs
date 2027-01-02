@@ -426,6 +426,7 @@ and a control turns the plan on or off. These and other parts of QLC+ 5 are diff
 | A control that turns audio triggers on only does so while it is held. | Every press changes it. |
 | Bars of audio triggers that were set up in version 4 react differently, because the bars show decibels. | Audio triggers of version 4 files measure like version 4. |
 | A reset stops a stopwatch or countdown, and so does the end of a countdown. | They go on, like in QLC+ 4. |
+| Saving keeps where an XY pad is and the time that a speed dial shows. | In files of version 5, they stay as in the file, because QLCrs would drop what it does not know of them. In files of version 4, they are kept. |
 
 Matrix widgets do what QLC+ 4 does, also in files of version 5. In QLC+ 5.4.0, each widget has its own colours and
 pattern, which count while its fader is above 0. In QLCrs, they change the matrix itself, whoever has started it.

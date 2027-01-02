@@ -581,6 +581,20 @@ fn frame_page_names() {
         cx.run_until_parked();
         screen.press(&["end", "enter"], cx);
         screen.wait(cx, is_on_page(1));
+        let runs = |cx: &mut TestAppContext| is_there(screen, part("page-runs", FRAME), cx);
+        screen.click(on(B), cx);
+        screen.wait(cx, running(PALETTES));
+        assert!(!runs(cx), "the button shows it");
+        // The list stays in a collapsed frame, without the buttons beside it.
+        screen.click(part("collapse", FRAME), cx);
+        screen.wait(cx, |session| session.now().show.console[&FRAME].frame().unwrap().collapsed);
+        assert!(!is_there(screen, part("page-on", FRAME), cx));
+        assert!(runs(cx), "nothing else shows it");
+        screen.click(part("pages", FRAME), cx);
+        cx.run_until_parked();
+        screen.press(&["home", "enter"], cx);
+        screen.wait(cx, is_on_page(0));
+        assert!(!runs(cx), "it runs on the other page");
     });
 }
 

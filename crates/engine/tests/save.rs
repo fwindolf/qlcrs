@@ -320,6 +320,85 @@ fn sliders_without_numbers_keep_their_places_after_a_restart() {
     assert_eq!(engine.frames()[0][..3], [0, 200, 0]);
 }
 
+/// Saves a console with one of each after it was used, and returns what it opens with.
+fn console_as_left(test: &str, creator: &str) -> [WidgetState; 8] {
+    let folder = Folder::new(test);
+    let level = |more: &str| {
+        format!(
+            "{more}Level</SliderMode><Level LowLimit=\"10\" HighLimit=\"220\" Value=\"20\"><Channel Fixture=\"0\">0</Channel></Level></Slider>"
+        )
+    };
+    let widgets = [
+        level("<Slider Caption=\"Level\">PLACE<SliderMode>"),
+        level("<Slider Caption=\"Follows\">PLACE<SliderMode Monitor=\"true\">"),
+        "<Slider Caption=\"Submaster\">PLACE<SliderMode>Submaster</SliderMode><Level Value=\"255\"/></Slider>".into(),
+        "<XYPad Caption=\"Pad\">PLACE<Pan Position=\"0\"/><Tilt Position=\"0\"/></XYPad>".into(),
+        "<Frame Caption=\"Pages\">PLACE<Multipage PagesNum=\"3\" CurrentPage=\"0\"/></Frame>".into(),
+        "<Frame Caption=\"Off\">PLACE<Disabled>False</Disabled></Frame>".into(),
+        "<SpeedDial Caption=\"Dial\">PLACE<Time>500</Time></SpeedDial>".into(),
+        "<Clock Caption=\"Clock\" Type=\"Clock\" Enable=\"True\">PLACE</Clock>".into(),
+    ];
+    let widgets = widgets.concat().replace("PLACE", "<WindowState Width=\"9\" Height=\"9\"/>");
+    let file = SHOW.replacen("</Frame>", &format!("{widgets}</Frame>"), 1);
+    let file = file.replacen("<Engine>", &format!("{creator}<Engine>"), 1);
+    fs::write(folder.0.join("old/show.qxw"), file).unwrap();
+    let mut engine = folder.engine();
+    let ids = |engine: &Engine| {
+        let console = engine.show().console.clone();
+        ["Level", "Follows", "Submaster", "Pad", "Pages", "Off", "Dial", "Clock"]
+            .map(|caption| *console.iter().find(|(_, widget)| widget.caption == caption).unwrap().0)
+    };
+    let [level, follows, submaster, pad, pages, off, dial, clock] = ids(&engine);
+    for action in [
+        DeskAction::Move(level, 150),
+        DeskAction::Move(follows, 150),
+        DeskAction::Move(submaster, 90),
+        DeskAction::Pad(pad, PadAction::Move(PadPoint { x: 100.75, y: 30.25 })),
+        DeskAction::Pad(pad, PadAction::Narrow(PadRange { x: (10, 60), y: (20, 70) })),
+        DeskAction::Turn(pages, 2),
+        DeskAction::Enable(off, false),
+        DeskAction::Dial(dial, DialAction::Time(1200)),
+        DeskAction::Clock(clock, ClockAction::Toggle),
+    ] {
+        engine.operate(None, action);
+    }
+    let before = engine.show().clone();
+    let saved = folder.save(&mut engine, "new.qxw").unwrap();
+    assert_eq!(saved.changed, Vec::<String>::new(), "{test}");
+    assert!(is_saved(&engine));
+    assert!(*engine.show() == before, "saving is no edit");
+    folder.open(&mut engine, "new.qxw");
+    let desk = engine.snapshot().desk;
+    ids(&engine).map(|id| desk[&id].clone())
+}
+
+#[test]
+fn the_console_opens_as_it_was_left() {
+    let qlc5 = "<Creator><Name>Q Light Controller Plus</Name><Version>5.4.0</Version></Creator>";
+    // Of pads and dials, QLCrs does not know all that QLC+ 5 writes.
+    let whole = PadRange::default();
+    let narrow = PadRange { x: (10, 60), y: (20, 70) };
+    for (test, creator, place, range, time) in [
+        ("left-4", "", PadPoint { x: 100.0, y: 30.0 }, narrow, 1200),
+        ("left-5", qlc5, PadPoint::default(), whole, 500),
+    ] {
+        let [level, follows, submaster, pad, pages, off, dial, clock] =
+            console_as_left(test, creator);
+        let value = |state| match state {
+            WidgetState::Slider { value, .. } => value,
+            other => panic!("{other:?}"),
+        };
+        // QLC+ 5 would hold the channels of the second one.
+        assert_eq!([level, follows, submaster].map(value), [150, 20, 90], "{test}");
+        let WidgetState::XyPad(pad) = pad else { panic!("{pad:?}") };
+        assert_eq!((pad.position, pad.range), (place, range), "{test}");
+        assert!(matches!(pages, WidgetState::Frame { page: 2, enabled: true, .. }), "{test}");
+        assert!(matches!(off, WidgetState::Frame { enabled: false, .. }), "{test}");
+        assert!(matches!(dial, WidgetState::SpeedDial { time: it, .. } if it == time), "{test}");
+        assert!(matches!(clock, WidgetState::Clock(clock) if !clock.enabled), "{test}");
+    }
+}
+
 fn name(engine: &Engine) -> &str {
     &engine.show().functions[&CHASER].name
 }

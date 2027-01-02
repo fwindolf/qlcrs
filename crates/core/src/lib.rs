@@ -62,7 +62,8 @@ pub use definition::{
     capability_presets, channel_presets,
 };
 pub use desk::{
-    ButtonState, DeskAction, DeskLight, DeskState, WidgetState, desk_after_change_over, level_shade,
+    ButtonState, DeskAction, DeskLight, DeskState, WidgetState, desk_after_change_over,
+    leave_console, level_shade,
 };
 pub use dial::{DialAction, Tapping};
 pub use dump::Dump;

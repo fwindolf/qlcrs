@@ -31,7 +31,7 @@ use qlcrs_core::{
     Command, CommandError, CueProgress, DayTime, DeskAction, Function, FunctionId, FunctionKind,
     History, ListenerId, LiveAction, LiveState, Part, Plan, Playback, Purpose, RdmAnswer,
     RdmQuestion, Revision, Show, SimpleDeskAction, SimpleDeskState, SoundDevices, SoundInfo,
-    Staged, UNIVERSE_SIZE, UndoError, Values, VideoInfo, Waveform, is_address,
+    Staged, UNIVERSE_SIZE, UndoError, Values, VideoInfo, Waveform, is_address, leave_console,
 };
 use qlcrs_device::LineId;
 use qlcrs_patterns::Patterns;
@@ -628,7 +628,8 @@ impl Engine {
         }
         let (original, from) = self.original.clone();
         let own = self.own.clone().filter(|_| self.project.as_ref() == Some(&path));
-        let show = self.show().clone();
+        let mut show = self.show().clone();
+        leave_console(&mut show.console, self.playback.desk(), original.is_qlc5());
         Ok(Saving { path, show, number: self.number, original, from, own })
     }
 
