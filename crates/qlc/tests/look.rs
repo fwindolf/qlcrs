@@ -5,7 +5,7 @@ use qlcrs_qlc::{Library, read_look, write_look};
 
 /// The examples of the description.
 fn examples() -> Vec<&'static str> {
-    let parts = include_str!("../looks.md").split("```json\n").skip(1);
+    let parts = include_str!("../looks.md").split("```json").skip(1);
     parts.map(|part| part.split("```").next().unwrap()).collect()
 }
 
@@ -24,6 +24,8 @@ fn a_mistake_says_where_it_is() {
     let typo = error(&examples()[0].replace("arms", "amrs"));
     assert!(typo.contains("`amrs`") && typo.contains("line"), "{typo}");
     assert!(read_look(&format!("\u{feff}{}", examples()[0])).is_ok());
+    // As editors on Windows end lines.
+    assert!(read_look(&examples()[0].replace("\r\n", "\n").replace('\n', "\r\n")).is_ok());
     assert!(read_look(&" ".repeat(2 << 20)).is_err());
 }
 
