@@ -28,15 +28,16 @@ jobs:
         with:
           # Empty for the commit that started this.
           ref: ${{ inputs.commit }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The next try is then faster.
+          cache-on-failure: true
+      # After the cache, which empties target/ when it fits only in part.
       - uses: actions/checkout@v7
         with:
           repository: mcallegari/qlcplus
           ref: ${{ env.QLC }}
           path: target/qlcplus
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # The next try is then faster.
-          cache-on-failure: true
       # What an earlier run made comes back with the cache.
       - run: rm -rf target/package target/pictures
         shell: bash
