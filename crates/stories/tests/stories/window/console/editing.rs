@@ -306,6 +306,11 @@ fn console_resize() {
         let corner = in_frame(screen, 157.0, 267.0, cx);
         drag_by(screen, corner, (-100.0, -70.0), cx);
         screen.wait(cx, |session| area(session, NEW) == (0, 0, 50, 50));
+
+        // It does not grow beyond that frame again.
+        let corner = in_frame(screen, 57.0, 197.0, cx);
+        drag_by(screen, corner, (100.0, 100.0), cx);
+        screen.wait(cx, |session| area(session, NEW) == (0, 0, 60, 60));
     });
 }
 

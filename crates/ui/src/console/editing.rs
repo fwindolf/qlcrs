@@ -284,11 +284,7 @@ impl Console {
         self.editing.areas = match what {
             Dragged::Widgets { grabbed } => edits::moved(show, selected, grabbed, by, grid),
             Dragged::Corner(id) => {
-                let widget = show.console.get(&id);
-                widget
-                    .map(|widget| (id, edits::resized(widget.area, by, grid)))
-                    .into_iter()
-                    .collect()
+                edits::resized(show, id, by, grid).map(|area| (id, area)).into_iter().collect()
             }
             Dragged::Selection => BTreeMap::new(),
         };

@@ -20,7 +20,7 @@ In QLC+ 5: `qmlui/qml/virtualconsole/`, `VCRightPanel.qml`, `VCWidgetProperties.
 | --- | --- | --- | --- |
 | console-select-several | 4 5 | selects widgets with Shift and a click, or with a frame drawn by the mouse | commands apply to all of them |
 | console-move | 4 5 | drags a widget | it is there, on the grid if snapping is on |
-| console-resize | 4 5 | drags the corner of a widget | it has that size, unless its frame forbids it; the corner can be reached outside of a smaller frame, too |
+| console-resize | 4 5 | drags the corner of a widget | it has that size, up to the edge of its frame, unless the frame forbids it; the corner can be reached outside of a smaller frame, too |
 | console-copy-paste | 4 5 | copies widgets and pastes them into a frame | the copies are where the frame was clicked, with all settings |
 | console-cut-paste | 4 5 | cuts widgets and pastes them into another frame | they are there, and only there |
 | console-delete | 4 5 | deletes widgets, after a question | a frame takes everything in it along |

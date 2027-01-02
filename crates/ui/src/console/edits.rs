@@ -303,9 +303,22 @@ pub fn moved(
     widgets().map(|(id, widget)| (id, area(widget))).collect()
 }
 
-pub fn resized(area: Area, (dx, dy): (i32, i32), grid: i32) -> Area {
-    let new = |length: u32, by: i32| snap(length as i32 + by, grid).max(LEAST) as u32;
-    Area { width: new(area.width, dx), height: new(area.height, dy), ..area }
+/// The area of a widget whose corner is dragged. It stops at the edge of its frame. One that already
+/// reaches beyond it, as QLC+ allows, can only become smaller. A side that the mouse hardly follows stays
+/// as it is, or a widget that fills a frame beside the grid would come off its edge.
+pub fn resized(show: &Show, id: WidgetId, (dx, dy): (i32, i32), grid: i32) -> Option<Area> {
+    let Widget { parent, area, .. } = *show.console.get(&id)?;
+    let (right, bottom) = room(show, parent).unwrap_or((i32::MAX, i32::MAX));
+    let new = |length: u32, by: i32, start: i32, edge: i32| {
+        if snap(by, grid) == 0 {
+            return length;
+        }
+        let most = edge.saturating_sub(start).max(length as i32);
+        snap(length as i32 + by, grid).max(LEAST).min(most) as u32
+    };
+    let (width, height) =
+        (new(area.width, dx, area.x, right), new(area.height, dy, area.y, bottom));
+    Some(Area { width, height, ..area })
 }
 
 /// Changes several widgets in the same way. Those that stay as they are do not count.
@@ -655,8 +668,33 @@ mod tests {
 
     #[test]
     fn a_widget_stays_large_enough_to_grab() {
+        let (mut show, first, _) = show();
         let area = Area { x: 0, y: 0, width: 50, height: 50 };
-        assert_eq!(resized(area, (13, -500), GRID), Area { width: 60, height: 10, ..area });
+        show.console.get_mut(&first).unwrap().area = area;
+        let smaller = resized(&show, first, (13, -500), GRID);
+        assert_eq!(smaller, Some(Area { width: 60, height: 10, ..area }));
+    }
+
+    #[test]
+    fn a_widget_grows_up_to_the_edge_of_its_frame() {
+        let (mut show, first, _) = show();
+        let Area { width, height, .. } = show.console[&FRAME].area;
+        let mut size = |area: Area, by| {
+            show.console.get_mut(&first).unwrap().area = area;
+            let area = resized(&show, first, by, GRID).unwrap();
+            (area.width, area.height)
+        };
+        let inside = Area { x: 10, y: 20, width: 50, height: 50 };
+        assert_eq!(size(inside, (5000, 5000)), (width - 10, height - 20));
+        // From QLC+, where nothing stops it.
+        let larger = Area { x: 10, y: 20, width: width + 100, height: height + 100 };
+        assert_eq!(size(larger, (50, 50)), (larger.width, larger.height));
+        assert_eq!(size(larger, (-20, 0)), (larger.width - 20, larger.height));
+        let beside_grid = Area { width: width - 13, ..inside };
+        assert_eq!(size(beside_grid, (1, -10)), (width - 13, 40));
+        // Without a frame around it, nothing stops it here either.
+        let free = resized(&show, FRAME, (5000, 0), GRID).unwrap();
+        assert!(free.width >= width + 5000 - GRID as u32);
     }
 
     #[test]
