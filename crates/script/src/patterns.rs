@@ -353,9 +353,10 @@ impl JavaScript {
         Self { hosts, count: Arc::default(), starter, stuck, slow, time_left, lane }
     }
 
-    /// A tick of the playback begins, which can wait for pictures again.
+    /// A tick of the playback begins, which can wait for pictures again. Without [`Self::for_playback`], it waits
+    /// for all of them, however long that takes.
     pub fn begin_tick(&self) {
-        *self.time_left.tick() = Some(LONGEST_TICK);
+        *self.time_left.tick() = self.lane.as_ref().map(|_| LONGEST_TICK);
     }
 
     pub fn end_tick(&self) {

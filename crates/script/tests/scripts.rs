@@ -350,6 +350,10 @@ fn who_needs_all_pictures_waits_for_them() {
     for step in [0, 1, 2, 1] {
         assert_eq!(script.draw(1, 1, 5, step), Some(vec![vec![5 + step as u32]]));
     }
+    // Also in ticks that do not follow the clock.
+    engine.begin_tick();
+    assert_eq!(script.draw(1, 1, 5, 1), Some(vec![vec![6]]));
+    engine.end_tick();
 }
 
 /// Ticks for a while. Returns the longest time that one of these had no new picture, and the longest tick.
