@@ -603,6 +603,11 @@ fn show_item_colour() {
         assert!(is_there(screen, "take", cx));
         screen.click("take", cx);
         screen.wait(cx, |session| tracks(session)[0].items[0].colour.is_some());
+        // In a wide window of the modern look, without a dialog.
+        screen.show_modern(cx);
+        screen.click(on(0, 0), cx);
+        screen.click(("colour", 4_usize), cx);
+        screen.wait(cx, |session| tracks(session)[0].items[0].colour == Some(0xff_0000));
     });
 }
 

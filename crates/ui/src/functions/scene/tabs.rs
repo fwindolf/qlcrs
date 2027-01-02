@@ -13,7 +13,7 @@ use gpui_kit::*;
 use qlcrs_core::FixtureId;
 use qlcrs_language::{count, tr};
 
-use super::{SceneEditor, View};
+use super::{SceneEditor, View, has_table};
 use crate::icons::QlcIcon;
 use crate::shared::parts::switch;
 use crate::theme::{colours, sizes};
@@ -64,7 +64,12 @@ impl SceneEditor {
         let fixtures = if self.has_tabs(cx) { tr!("Fixtures") } else { tr!("All fixtures") };
         let groups =
             (!self.group_ids(cx).is_empty()).then_some((View::Groups, tr!("Channels Groups")));
-        let first = [(View::General, tr!("General"))].into_iter();
+        let (first, fixtures) = match has_table(cx) {
+            true if self.has_tabs(cx) => (tr!("Table"), fixtures),
+            true => (tr!("Table"), tr!("Faders")),
+            false => (tr!("General"), fixtures),
+        };
+        let first = [(View::General, first)].into_iter();
         first.chain(groups).chain([(View::Fixtures, fixtures)]).collect()
     }
 
@@ -77,6 +82,11 @@ impl SceneEditor {
         self.take_typed(None, cx);
         let before = self.tab(cx);
         self.view = view;
+        if has_table(cx) {
+            self.session.update(cx, |session, _| {
+                session.scene_tools.shows_faders = view == View::Fixtures;
+            });
+        }
         if fixture.is_some() {
             self.session.update(cx, |session, _| session.scene_tools.open = fixture);
         }
@@ -159,7 +169,8 @@ impl SceneEditor {
             .px_2()
             .pt_2()
             .gap_3()
-            .child(self.aspects(cx))
+            // The table has the same beside it, with the values.
+            .children((!self.is_table(cx)).then(|| self.aspects(cx)))
             .child(bar)
             .children(selected)
             .children(title)

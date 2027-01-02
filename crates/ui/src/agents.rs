@@ -25,7 +25,7 @@ pub use self::changes::{bindings, open};
 pub use self::ledger::{Does, Ledger, Mark, waiting_count};
 pub use self::locks::{folder_scope, lock_item, lock_sign, locks_moved, switch_lock};
 pub use self::rows::names_of_parts;
-pub use self::settings::{ask_about_agents, name_of_mode};
+pub use self::settings::{AgentForm, ask_about_agents, name_of_mode};
 use crate::session::Session;
 use crate::shared::parts::number;
 use crate::theme::colours;

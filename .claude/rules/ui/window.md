@@ -26,3 +26,5 @@ The window is one client of the engine. It shows what the engine says and asks f
 - Rules about lights, addresses, names and values are plain Rust without GPUI, so they are tested without a window.
   A test of the window drives the real one with a real engine: it does what the user does and checks what the engine
   did.
+- A form that stays open and sends its changes at once remembers after each of them what it shows now, not what the
+  show makes of it. Otherwise closing it, or an undo, sends something that nobody asked for.

@@ -2,6 +2,7 @@
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_language::tr;
 
@@ -115,16 +116,28 @@ impl Console {
             .border_r_1()
             .border_color(colours(cx).line)
             .children(shows_master.then(|| self.draw_master(low, cx)))
-            .child(Self::zoom_bar(low, cx))
-            .children(self.add_button(cx))
+            .when(!self.has_inspector, |side| {
+                side.child(Self::zoom_bar(low, cx)).children(self.add_button(cx))
+            })
     }
 
     fn zoom_bar(low: bool, cx: &mut Context<Self>) -> Div {
+        let bar = v_flex().w_full().gap_1();
+        let [smaller, percent, larger, fit, original] = Self::zoom_parts(cx);
+        match low {
+            true => bar
+                .child(h_flex().gap_1().children([smaller, larger].map(|it| it.flex_1().min_w_0())))
+                .child(percent)
+                .child(h_flex().gap_1().children([fit, original].map(|it| it.flex_1().min_w_0()))),
+            false => bar.children([larger, percent, smaller, fit, original]),
+        }
+    }
+
+    pub(super) fn zoom_parts(cx: &mut Context<Self>) -> [Div; 5] {
         let zoom = Self::zoom(cx);
         let fits = settings(cx).console_fits;
         let button = |id: &'static str, label: &'static str, name: &'static str| {
-            let button = Button::new(id).outline().small().px_0().label(label).tooltip(name);
-            if low { button.flex_1().min_w_0() } else { button.w_full() }
+            Button::new(id).outline().small().w_full().px_0().label(label).tooltip(name)
         };
         let larger = button("zoom-in", "+", tr!("Zoom in (Ctrl+Shift+wheel)"))
             .on_click(cx.listener(|this, _, _, cx| this.zoom_to(Self::zoom(cx) * STEP, cx)));
@@ -140,13 +153,12 @@ impl Console {
             .test_support()
             .text_xs()
             .text_center();
-        let bar = v_flex().w_full().gap_1();
-        match low {
-            true => bar
-                .child(h_flex().gap_1().child(smaller).child(larger))
-                .child(percent)
-                .child(h_flex().gap_1().child(fit).child(original)),
-            false => bar.child(larger).child(percent).child(smaller).child(fit).child(original),
-        }
+        [
+            div().child(smaller),
+            div().child(percent),
+            div().child(larger),
+            div().child(fit),
+            div().child(original),
+        ]
     }
 }

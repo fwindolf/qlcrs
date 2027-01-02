@@ -1,6 +1,6 @@
 # The modern look
 
-The same places, names, order and steps as the classic look, in other colours, shapes and icons.
+The same functions and names as the classic look, in other colours, shapes and icons, and partly in other places. Those are in [Layout](../README.md#layout-of-the-modern-look).
 
 - `tokens.json` holds only what differs from `../tokens.json`. The app reads that one first.
 - `icons` has one picture for each icon of QLC+ that the app uses. Most are from [Lucide](../LICENSE-LUCIDE), with

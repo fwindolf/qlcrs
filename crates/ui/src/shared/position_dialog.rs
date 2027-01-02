@@ -60,13 +60,29 @@ fn turned(angle: u32, degrees: u16) -> u16 {
 }
 
 /// Where a place on a pad is.
-fn turned_at(place: Point<Pixels>, pad: Bounds<Pixels>) -> Turned {
+pub fn turned_at(place: Point<Pixels>, pad: Bounds<Pixels>) -> Turned {
     let way = place - pad.origin;
     let part = |way: Pixels, all: Pixels| {
         // The cast keeps what is outside at the edge.
         (way / all.max(px(1.0)) * 65535.0).round() as u16
     };
     [part(way.x, pad.size.width), part(way.y, pad.size.height)]
+}
+
+/// Where a key moves a position. The same steps as on a pad of the console.
+pub fn nudged(at: Turned, key: &Keystroke, cx: &App) -> Option<Moved> {
+    let (axis, way) = match &key.key[..] {
+        "left" => (0, -1),
+        "right" => (0, 1),
+        "up" => (1, -1),
+        "down" => (1, 1),
+        _ => return None,
+    };
+    let faster = if key.modifiers.secondary(cx) { 10 } else { 1 };
+    let step = if key.modifiers.shift { faster } else { faster * STEP as i32 };
+    let mut moved = [None, None];
+    moved[axis] = Some((i32::from(at[axis]) + way * step).clamp(0, u16::MAX.into()) as u16);
+    Some(moved)
 }
 
 type Tried = Rc<dyn Fn(Option<Moved>, bool, &mut App)>;
@@ -170,19 +186,9 @@ impl PositionChoice {
         tried(chosen, chosen.is_some(), cx);
     }
 
-    /// The same steps as on a pad of the console.
     fn nudge(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (axis, way) = match &key.key[..] {
-            "left" => (0, -1),
-            "right" => (0, 1),
-            "up" => (1, -1),
-            "down" => (1, 1),
-            _ => return false,
-        };
-        let faster = if key.modifiers.secondary(cx) { 10 } else { 1 };
-        let step = if key.modifiers.shift { faster } else { faster * STEP as i32 };
-        let to = (i32::from(self.at[axis]) + way * step).clamp(0, u16::MAX.into()) as u16;
-        self.turn_axis(axis, to, window, cx);
+        let Some(moved) = nudged(self.at, key, cx) else { return false };
+        self.turn(moved, window, cx);
         true
     }
 

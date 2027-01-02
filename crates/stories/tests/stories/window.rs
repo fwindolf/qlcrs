@@ -679,7 +679,8 @@ fn new_project() {
         });
         // What was wrong in the other one is not wrong here.
         assert!(!is_there(screen, "details", cx));
-        assert!(is_there(screen, "new-scene", cx), "there is something to work on");
+        let can_add = ["new-scene", "new-item"].into_iter().any(|id| is_there(screen, id, cx));
+        assert!(can_add, "there is something to work on");
         screen.press(&["main-1"], cx);
         screen.wait(cx, |session| session.now().show.functions.len() == 1 && session.has_unsaved());
         // It is asked for before the next one.
@@ -1074,7 +1075,8 @@ fn scene_value_for_same_type() {
         let fader = center(screen, SharedString::from(channel("fader", (FRONT, 2))), cx);
         let up = |by: f32| fader - point(px(0.0), px(by));
         pull(screen, fader, &[up(50.0)], CTRL, cx);
-        screen.wait(cx, all(|value| value > 30));
+        // A fader can be high, and then this is a small part of it.
+        screen.wait(cx, all(|value| value > 10));
         // The fader that was pulled has the keys.
         screen.press(&["main-home"], cx);
         screen.wait(cx, all(|value| value == 255));

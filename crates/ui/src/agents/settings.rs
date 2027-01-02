@@ -39,10 +39,11 @@ pub fn name_of_mode(mode: AgentMode) -> Option<&'static str> {
     found.map(|(_, name, _)| translate(name))
 }
 
-struct AgentForm {
+pub struct AgentForm {
     session: Entity<Session>,
-    mode: AgentMode,
-    /// What the user has taken off the lists, until the dialog is closed.
+    /// Nothing until the user chooses another one.
+    mode: Option<AgentMode>,
+    /// What the user has taken off the lists, until it is sent.
     removed: BTreeSet<(List, Scope)>,
 }
 
@@ -53,12 +54,17 @@ enum List {
 }
 
 impl AgentForm {
+    pub fn new(session: Entity<Session>) -> Self {
+        Self { session, mode: None, removed: BTreeSet::new() }
+    }
+
     /// Without what the user has taken off.
     fn all(&self, list: List, cx: &App) -> BTreeSet<Scope> {
-        let now = self.session.read(cx).now();
+        let session = self.session.read(cx);
+        let show = session.ahead();
         let all = match list {
-            List::Released => &now.agents.released,
-            List::Locks => &now.show.locks,
+            List::Released => &session.now().agents.released,
+            List::Locks => &show.locks,
         };
         all.iter()
             .filter(|scope| !self.removed.contains(&(list, (*scope).clone())))
@@ -108,14 +114,15 @@ impl AgentForm {
             })))
     }
 
-    /// Sends only what the user has changed.
-    fn take(&self, cx: &mut App) {
-        let now = self.session.read(cx).now();
-        let mode = (self.mode != now.agents.mode).then_some(Request::SetAgentMode(self.mode));
+    /// Sends only what the user has changed, and only once.
+    pub fn take(&mut self, cx: &mut App) {
+        let now = self.session.read(cx).now().agents.mode;
+        let mode = self.mode.take().filter(|mode| *mode != now).map(Request::SetAgentMode);
         let is_changed = |list| self.removed.iter().any(|(other, _)| *other == list);
         let released =
             is_changed(List::Released).then(|| Request::SetReleased(self.all(List::Released, cx)));
         let locks = is_changed(List::Locks).then(|| self.all(List::Locks, cx));
+        self.removed.clear();
         self.session.update(cx, |session, cx| {
             for request in mode.into_iter().chain(released) {
                 session.ask(request, cx);
@@ -131,6 +138,7 @@ impl AgentForm {
 impl Render for AgentForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = colours(cx).ink_muted;
+        let now = self.mode.unwrap_or(self.session.read(cx).now().agents.mode);
         let modes = MODES.into_iter().map(|(_, name, about)| {
             Radio::new(name)
                 .label(translate(name))
@@ -138,9 +146,9 @@ impl Render for AgentForm {
         });
         let modes = RadioGroup::vertical("agent-mode")
             .children(modes)
-            .selected_index(MODES.iter().position(|(mode, ..)| *mode == self.mode))
+            .selected_index(MODES.iter().position(|(mode, ..)| *mode == now))
             .on_change(cx.listener(|this, index: &usize, _, cx| {
-                this.mode = MODES[*index].0;
+                this.mode = Some(MODES[*index].0);
                 cx.notify();
             }));
         v_flex().gap_4().child(modes).child(
@@ -157,9 +165,7 @@ impl Render for AgentForm {
 }
 
 pub fn ask_about_agents(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
-    let mode = session.read(cx).now().agents.mode;
-    let session = session.clone();
-    let form = cx.new(|_| AgentForm { session, mode, removed: BTreeSet::new() });
+    let form = cx.new(|_| AgentForm::new(session.clone()));
     let asked = form.clone();
     ask(tr!("Agents"), form, tr!("OK"), WIDTH, window, cx, move |_, cx| {
         asked.update(cx, |form, cx| form.take(cx));

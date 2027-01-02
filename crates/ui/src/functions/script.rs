@@ -1,6 +1,7 @@
 //! The editor of a script: its text, and a menu that writes commands into it.
 
 mod commands;
+mod modern;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -8,6 +9,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Copy, Cut, Editor, EditorState, InputEvent, Paste, Redo, Undo};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -20,6 +22,7 @@ use self::commands::Change;
 
 use super::edits::change_function;
 use super::form::{form_of_field, label, problems_of, text_field};
+use super::inspector::watch_room;
 use super::tester::Tester;
 use crate::fixtures::pick_channels;
 use crate::icons::QlcIcon;
@@ -86,6 +89,8 @@ pub struct ScriptEditor {
     script: Script,
     /// Makes an edit of what was typed.
     resting: Option<Task<()>>,
+    has_inspector: bool,
+    _room: [Subscription; 2],
 }
 
 impl ScriptEditor {
@@ -117,7 +122,19 @@ impl ScriptEditor {
         .detach();
         cx.observe(&text, |_, _, cx| cx.notify()).detach();
         let (shown, script) = Default::default();
-        let mut this = Self { session, id, name, tester, text, shown, script, resting: None };
+        let mut this = Self {
+            session,
+            id,
+            name,
+            tester,
+            text,
+            shown,
+            script,
+            resting: None,
+            has_inspector: false,
+            _room: watch_room(window, cx, Self::arrange),
+        };
+        this.arrange(window, cx);
         this.follow(window, cx);
         // As in QLC+, the first command does not go before all others.
         this.text.update(cx, |text, cx| {
@@ -424,11 +441,6 @@ impl ScriptEditor {
             }
             menu
         };
-        let any = !self.text.read(cx).selected_range().is_empty();
-        let edit = |id, icon, name, action: Box<dyn Action>, cx: &mut Context<Self>| {
-            tool(id, icon, name, any || !matches!(id, "cut" | "copy"))
-                .on_click(cx.listener(move |this, _, window, cx| this.act(&*action, window, cx)))
-        };
         v_flex()
             .flex_shrink_0()
             .p_1()
@@ -440,32 +452,26 @@ impl ScriptEditor {
                 tool("add-command", QlcIcon::Add, tr!("Add new command to cursor position"), true)
                     .dropdown_menu(menu),
             )
-            .child(edit(
-                "cut",
-                QlcIcon::Cut,
-                tr!("Cut selected text to clipboard"),
-                Cut.boxed_clone(),
-                cx,
-            ))
-            .child(edit(
-                "copy",
-                QlcIcon::Copy,
-                tr!("Copy selected text to clipboard"),
-                Copy.boxed_clone(),
-                cx,
-            ))
-            .child(edit(
-                "paste",
-                QlcIcon::Paste,
-                tr!("Paste text from clipboard at cursor"),
-                Paste.boxed_clone(),
-                cx,
-            ))
-            .child(edit("undo-text", QlcIcon::Undo, tr!("Undo typing"), Undo.boxed_clone(), cx))
-            .child(
-                tool("check-script", QlcIcon::Check, tr!("Check the syntax of this script"), true)
-                    .on_click(cx.listener(|this, _, window, cx| this.check(window, cx))),
-            )
+            .children(self.text_tools(cx))
+    }
+
+    fn text_tools(&self, cx: &mut Context<Self>) -> [Button; 5] {
+        let any = !self.text.read(cx).selected_range().is_empty();
+        let edit = |id, icon, name, action: Box<dyn Action>, cx: &mut Context<Self>| {
+            tool(id, icon, name, any || !matches!(id, "cut" | "copy"))
+                .on_click(cx.listener(move |this, _, window, cx| this.act(&*action, window, cx)))
+        };
+        let (cut, copy) =
+            (tr!("Cut selected text to clipboard"), tr!("Copy selected text to clipboard"));
+        let paste = tr!("Paste text from clipboard at cursor");
+        [
+            edit("cut", QlcIcon::Cut, cut, Cut.boxed_clone(), cx),
+            edit("copy", QlcIcon::Copy, copy, Copy.boxed_clone(), cx),
+            edit("paste", QlcIcon::Paste, paste, Paste.boxed_clone(), cx),
+            edit("undo-text", QlcIcon::Undo, tr!("Undo typing"), Undo.boxed_clone(), cx),
+            tool("check-script", QlcIcon::Check, tr!("Check the syntax of this script"), true)
+                .on_click(cx.listener(|this, _, window, cx| this.check(window, cx))),
+        ]
     }
 }
 
@@ -497,25 +503,29 @@ impl Render for ScriptEditor {
         let text = div().id("script-text").test_support().flex_1().min_h_0().w_full().child(text);
         // The text passes them on once it has nothing to undo, and then they would be for all functions.
         let text = text.on_action(|_: &Undo, _, _| {}).on_action(|_: &Redo, _, _| {});
+        // Beside the buttons, which stay where they are when a mistake shows.
+        let text = v_flex().flex_1().min_w_0().h_full().children(problems).child(text);
+        let language = is_java_script.then(|| label(tr!("JavaScript"), cx));
+        let test = test_switch(can_test, runs, cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.test(runs, cx)));
+        if self.has_inspector {
+            return self.modern(text, language, test, cx);
+        }
         v_flex()
             .size_full()
             .child(
                 toolbar(cx)
-                    .child(
-                        test_switch(can_test, runs, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.test(runs, cx))),
-                    )
+                    .child(test)
                     .child(divider(cx))
                     .child(self.name.clone())
-                    .children(is_java_script.then(|| label(tr!("JavaScript"), cx))),
+                    .children(language),
             )
             .child(
                 component::h_flex()
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    // Beside the buttons, which stay where they are when a mistake shows.
-                    .child(v_flex().flex_1().min_w_0().h_full().children(problems).child(text))
+                    .child(text)
                     .child(self.tools(cx)),
             )
     }

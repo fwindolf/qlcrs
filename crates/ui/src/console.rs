@@ -20,6 +20,7 @@ mod go;
 mod looks;
 mod master;
 mod matrix;
+mod modern;
 mod pad;
 mod pad_form;
 mod pad_picture;
@@ -42,6 +43,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{h_flex, v_flex};
@@ -58,14 +60,18 @@ use self::editing::Editing;
 pub use self::editing::{kind_name, names};
 use self::fade::{Fader, SHORTEST};
 use self::pad::{Nudged, Pulling};
-pub use self::tools::{AskWizard, CONTEXT, Edit, bindings};
+pub use self::pads::{Changed, Settings};
+pub use self::tools::{AskSettings, AskWizard, CONTEXT, Edit, bindings};
 use self::widgets::{Around, OFF};
 use self::zoom::{Room, is_zoom};
+use crate::functions::inspector::{has_inspector, watch_room};
 use crate::session::{Session, Status};
 use crate::shared::fader::Travel;
 use crate::shared::follow::follow_mouse;
 use crate::shared::keys;
 use crate::shared::scaled::{scaled, unit};
+use crate::shared::typed_field::TypedField;
+use crate::theme::colours;
 
 /// With Shift, a slider moves this many times slower than the hand.
 const FINE: f32 = 8.0;
@@ -129,7 +135,12 @@ pub struct Console {
     /// Whether a window asked something about this project.
     has_asked: bool,
     scroll: ScrollHandle,
-    _window: Subscription,
+    has_inspector: bool,
+    is_menu_open: bool,
+    /// The name of the selected widgets beside the console, and which widgets it is about.
+    caption: TypedField,
+    captioned: Vec<WidgetId>,
+    _subscriptions: Vec<Subscription>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -222,6 +233,19 @@ impl Console {
                 this.let_go(cx);
             }
         });
+        let caption = cx.new(|cx| InputState::new(window, cx));
+        let mut subscriptions = vec![
+            active,
+            cx.subscribe_in(&caption, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.take_caption(cx);
+                }
+            }),
+            cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+                this.show_caption(window, cx);
+            }),
+        ];
+        subscriptions.extend(watch_room(window, cx, Self::arrange));
         let mut this = Self {
             session,
             layers: Layers::default(),
@@ -253,7 +277,11 @@ impl Console {
             opened: 0,
             has_asked: false,
             scroll: ScrollHandle::new(),
-            _window: active,
+            has_inspector: has_inspector(window, cx),
+            is_menu_open: false,
+            caption: TypedField::new(caption),
+            captioned: Vec::new(),
+            _subscriptions: subscriptions,
         };
         this.follow(window, cx);
         this
@@ -627,7 +655,10 @@ impl Render for Console {
             .children(self.draw_selection(cx))
             .children(self.draw_agent_signs(cx))
             .children(self.draw_close_button(cx));
-        let tools = self.is_designing().then(|| self.tools(cx));
+        let is_modern = self.has_inspector && !self.session.read(cx).is_kiosk();
+        let tools = (self.is_designing() && !is_modern).then(|| self.tools(cx));
+        let beside = (self.is_designing() && is_modern).then(|| self.beside(cx));
+        let foot = is_modern.then(|| self.foot(cx));
         let scrolled = div()
             .id("console")
             .test_support()
@@ -660,19 +691,29 @@ impl Render for Console {
             .children(tools)
             .children(self.page_tabs(cx))
             .child(
-                h_flex().flex_1().min_h_0().items_stretch().child(self.side(window, cx)).child(
-                    div()
-                        .id("console-area")
-                        .flex_1()
-                        .min_w_0()
-                        .relative()
-                        .child(scrolled)
-                        // Before the scroll bars, so that they get their clicks first.
-                        .child(self.follow_pointer(cx))
-                        .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
-                        .context_menu(move |menu, window, cx| Self::menu(&this, menu, window, cx)),
-                ),
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(self.side(window, cx))
+                    .child(
+                        div()
+                            .id("console-area")
+                            .flex_1()
+                            .min_w_0()
+                            .relative()
+                            .bg(colours(cx).page)
+                            .child(scrolled)
+                            // Before the scroll bars, so that they get their clicks first.
+                            .child(self.follow_pointer(cx))
+                            .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
+                            .context_menu(move |menu, window, cx| {
+                                Self::menu(&this, menu, window, cx)
+                            }),
+                    )
+                    .children(beside),
             )
+            .children(foot)
     }
 }
 

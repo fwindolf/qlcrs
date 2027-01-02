@@ -865,3 +865,70 @@ fn everything_in_a_speed_dial_is_inside_of_it(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn the_modern_look_changes_the_selected_widgets_beside_them(cx: &mut TestAppContext) {
+    let screen = on_console(
+        "beside",
+        vec![(A, widget((0, 500), 1, flash("a"))), (B, widget((150, 500), 2, button(WARM, "b")))],
+        cx,
+    );
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(false), cx));
+    screen.wait(cx, |session| !session.now().live.operating);
+    screen.show_modern(cx);
+    let of = |session: &Session, id| session.now().show.console[&id].clone();
+
+    screen.click(on(A), cx);
+    screen.click("caption", cx);
+    screen.press(&["main-a"], cx);
+    screen.write("Warm", cx);
+    // What was typed belongs to the widget that was selected then.
+    screen.click(on(B), cx);
+    screen.wait(cx, |session| of(session, A).caption == "Warm");
+    screen.session.read_with(cx, |session, _| assert_eq!(of(session, B).caption, "Layer 2"));
+
+    screen.click(("colour", 4_usize), cx);
+    screen.wait(cx, |session| of(session, B).style.background == Some(0xff_0000));
+    screen.click("flash", cx);
+    // The function stays.
+    screen.wait(cx, |session| match of(session, B).kind {
+        WidgetKind::Button(button) => {
+            matches!(button.action, ButtonAction::Flash { function: Some(WARM), .. })
+        }
+        _ => false,
+    });
+    screen.session.read_with(cx, |session, _| assert_eq!(of(session, A).style.background, None));
+
+    screen.click("detach", cx);
+    screen.wait(cx, |session| of(session, B).function().is_none());
+
+    let count = screen.session.read_with(cx, |session, _| session.now().show.console.len());
+    screen.click("add-widget", cx);
+    screen.click("new-label", cx);
+    screen.wait(cx, |session| session.now().show.console.len() == count + 1);
+}
+
+#[gpui_kit::test]
+fn what_is_typed_beside_the_console_comes_before_a_command(cx: &mut TestAppContext) {
+    let screen = on_console("beside-typing", vec![(A, widget((0, 500), 1, button(WARM, "a")))], cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Operate(false), cx));
+    screen.wait(cx, |session| !session.now().live.operating);
+    screen.show_modern(cx);
+    let caption = |session: &Session| session.now().show.console[&A].caption.clone();
+    let before = screen.session.read_with(cx, |session, _| caption(session));
+    let write = |text: &str, cx: &mut TestAppContext| {
+        screen.click("caption", cx);
+        screen.press(&["main-a"], cx);
+        screen.write(text, cx);
+    };
+
+    screen.click(on(A), cx);
+    write("Typed", cx);
+    screen.click("undo", cx);
+    let undoes = |session: &Session| session.now().history.redo.is_some();
+    screen.wait(cx, |session| undoes(session) && caption(session) == before);
+
+    write("Show", cx);
+    screen.click("mode", cx);
+    screen.wait(cx, |session| session.now().live.operating && caption(session) == "Show");
+}

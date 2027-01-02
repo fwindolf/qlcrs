@@ -116,3 +116,13 @@ fn what_belongs_to_a_fader_stands_where_it_does_in_qlc(cx: &mut TestAppContext) 
         assert!(heights.is_sorted_by(|above, below| above < below), "{order:?}: {heights:?}");
     }
 }
+
+#[gpui_kit::test]
+fn the_modern_look_has_the_cues_beside_the_channels(cx: &mut TestAppContext) {
+    let screen = on_desk("desk-modern", cx);
+    screen.show_modern(cx);
+    let (fader, flash) = (screen.center(FADER, cx), screen.center(FLASH, cx));
+    let cues = screen.center("desk-cue-list", cx);
+    assert!(flash.y > fader.y, "the playbacks are below the channels");
+    assert!(cues.x > fader.x, "the cues are beside the channels");
+}

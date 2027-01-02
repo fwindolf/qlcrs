@@ -1,6 +1,8 @@
 //! The editor of an RGB matrix: which pattern it draws on which fixture group, and a preview.
 
 mod drawn;
+mod gallery;
+mod modern;
 mod preview;
 mod rules;
 
@@ -8,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -15,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
     Blend, Command, Function, FunctionId, FunctionKind, GroupId, Matrix, MatrixDrives,
-    MatrixPreview, NoSteps, PatternRef, Show, matrix_steps,
+    MatrixPreview, NoSteps, PatternRef, RunOrder, Show, matrix_steps,
 };
 use qlcrs_language::{text, tr};
 use qlcrs_patterns::Patterns;
@@ -26,6 +29,7 @@ use self::preview::Preview;
 use self::rules::{MOST_COLOURS, colour, fit_colours, set_colour, to_sequence};
 use super::edits::changed;
 use super::form::{group, label, run_order};
+use super::inspector::watch_room;
 use super::speeds::{SpeedSet, Speeds, SpeedsChanged, Time};
 use super::tester::Tester;
 use crate::icons::QlcIcon;
@@ -66,6 +70,11 @@ pub struct MatrixEditor {
     tester: Entity<Tester>,
     speeds: Entity<Speeds>,
     shows_speeds: bool,
+    /// The modern look has all patterns in sight, and the options beside them.
+    has_inspector: bool,
+    /// Draws the pictures of the patterns.
+    drawing: Option<Task<()>>,
+    gallery_scroll: UniformListScrollHandle,
     preview: Entity<Preview>,
     /// The page is the one in front.
     is_shown: bool,
@@ -143,6 +152,7 @@ impl MatrixEditor {
                 this.rest(cx);
             })
         }));
+        fields.extend(watch_room(window, cx, |this, window, cx| this.arrange(window, cx)));
         fields.push(cx.subscribe(&session, |this, _, SoundBands(levels), cx| {
             this.preview.update(cx, |preview, _| preview.hear(levels));
         }));
@@ -160,6 +170,9 @@ impl MatrixEditor {
             tester,
             speeds,
             shows_speeds: false,
+            has_inspector: false,
+            drawing: None,
+            gallery_scroll: UniformListScrollHandle::new(),
             preview: cx.new(|_| Preview::default()),
             is_shown,
             patterns: patterns::drawing(),
@@ -181,6 +194,7 @@ impl MatrixEditor {
             resting: None,
             _fields: fields,
         };
+        this.arrange(window, cx);
         this.follow(window, cx);
         this
     }
@@ -199,6 +213,7 @@ impl MatrixEditor {
                 if names.is_some() {
                     this.library = names;
                     this.list_patterns(window, cx);
+                    this.draw_gallery(cx);
                 }
             });
         }));
@@ -210,6 +225,7 @@ impl MatrixEditor {
         if let Some(matrix) = self.matrix() {
             show(&self.pattern, &entry(&matrix.pattern), window, cx);
         }
+        self.reveal_pattern();
     }
 
     fn matrix(&self) -> Option<&Matrix> {
@@ -548,11 +564,32 @@ impl MatrixEditor {
         .detach();
     }
 
-    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn preview_tools(&self, cx: &mut Context<Self>) -> [Button; 3] {
         let runs = self.tester.read(cx).is_running(cx);
         let can_test = !self.session.read(cx).now().live.operating;
         let has_group = self.matrix().is_some_and(|matrix| matrix.group.is_some());
         let squares = self.preview.read(cx).squares;
+        [
+            tool("save-as-sequence", QlcIcon::Sequence, tr!("Save as sequence"), has_group)
+                .on_click(cx.listener(|this, _, _, cx| this.save_as_sequence(cx))),
+            switch("squares", QlcIcon::Square, tr!("Squares in the preview"), true, squares, cx)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview.update(cx, |preview, cx| {
+                        preview.squares = !preview.squares;
+                        cx.notify();
+                    });
+                    cx.notify();
+                })),
+            test_switch(can_test, runs, cx).on_click(cx.listener(move |this, _, _, cx| {
+                this.tester.update(cx, |tester, cx| match runs {
+                    true => tester.stop(cx),
+                    false => tester.start(cx),
+                });
+            })),
+        ]
+    }
+
+    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
         toolbar(cx)
             .child(
                 switch("speeds", QlcIcon::Speed, tr!("Speed dial"), true, self.shows_speeds, cx)
@@ -561,42 +598,16 @@ impl MatrixEditor {
                         cx.notify();
                     })),
             )
-            .child(
-                tool("save-as-sequence", QlcIcon::Sequence, tr!("Save as sequence"), has_group)
-                    .on_click(cx.listener(|this, _, _, cx| this.save_as_sequence(cx))),
-            )
-            .child(
-                switch(
-                    "squares",
-                    QlcIcon::Square,
-                    tr!("Squares in the preview"),
-                    true,
-                    squares,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.preview.update(cx, |preview, cx| {
-                        preview.squares = !preview.squares;
-                        cx.notify();
-                    });
-                    cx.notify();
-                })),
-            )
-            .child(test_switch(can_test, runs, cx).on_click(cx.listener(move |this, _, _, cx| {
-                this.tester.update(cx, |tester, cx| match runs {
-                    true => tester.stop(cx),
-                    false => tester.start(cx),
-                });
-            })))
-            .child(label(tr!("Fixture group"), cx).ml_2())
-            .child(
-                div()
-                    .id("fixture-group")
-                    .test_support()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Select::new(&self.group).accessibility_label(tr!("Fixture group"))),
-            )
+            .children(self.preview_tools(cx))
+            .child(self.group_field(cx).flex_1().min_w_0().ml_2())
+    }
+
+    fn group_field(&self, cx: &App) -> Div {
+        let field = Select::new(&self.group).accessibility_label(tr!("Fixture group"));
+        h_flex()
+            .gap_1()
+            .child(label(tr!("Fixture group"), cx))
+            .child(div().id("fixture-group").test_support().flex_1().min_w_0().child(field))
     }
 
     /// The colours that the pattern uses. All but the first can be taken away.
@@ -644,9 +655,11 @@ impl MatrixEditor {
         let blend = Select::new(&self.blend).accessibility_label(tr!("Blend mode"));
         let has_colours = self.accepted() > 0;
         let pattern = group(tr!("Pattern"))
-            .child(div().id("pattern").test_support().child(
-                Select::new(&self.pattern).accessibility_label(tr!("Pattern")).menu_max_h(PATTERNS),
-            ))
+            .when(!self.has_inspector, |group| {
+                let field = Select::new(&self.pattern).accessibility_label(tr!("Pattern"));
+                let field = field.menu_max_h(PATTERNS);
+                group.child(div().id("pattern").test_support().child(field))
+            })
             .child(line(tr!("Control mode").into(), drives, cx))
             .when(has_colours, |group| group.child(line(tr!("Blend mode").into(), blend, cx)));
         let settings: Vec<_> = (self.settings.iter())
@@ -679,18 +692,20 @@ impl MatrixEditor {
             })
     }
 
+    fn change_order(&mut self, order: RunOrder, cx: &mut Context<Self>) {
+        self.change(tr!("Change the run order"), cx, |_, matrix| matrix.order = order);
+    }
+
+    fn change_direction(&mut self, backward: bool, cx: &mut Context<Self>) {
+        self.change(tr!("Change the direction"), cx, |_, matrix| matrix.backward = backward);
+    }
+
     fn order(&self, cx: &mut Context<Self>) -> Div {
         run_order(
             self.matrix().map(|matrix| (matrix.order, matrix.backward)),
             cx,
-            |this, order, cx| {
-                this.change(tr!("Change the run order"), cx, |_, matrix| matrix.order = order);
-            },
-            |this, backward, cx| {
-                this.change(tr!("Change the direction"), cx, |_, matrix| {
-                    matrix.backward = backward
-                });
-            },
+            Self::change_order,
+            Self::change_direction,
         )
     }
 }
@@ -738,6 +753,9 @@ impl Render for MatrixEditor {
             .rounded(cx.theme().radius)
             .overflow_hidden()
             .child(stage);
+        if self.has_inspector {
+            return self.modern(stage, cx);
+        }
         let (order, options) = (self.order(cx), self.options(cx));
         let is_narrow = window.viewport_size().width < NARROW.to_pixels(window.rem_size());
         let content = if is_narrow {
@@ -897,6 +915,13 @@ mod tests {
         screen.click("pattern", cx);
         screen.press(&["down", "enter"], cx);
         let rows = PatternRef::Script("Rows".into());
+        wait_for(&screen, |matrix| matrix.pattern == rows, cx);
+        screen.click("undo", cx);
+        wait_for(&screen, |matrix| matrix.pattern != rows, cx);
+
+        // The modern look has them all in sight, after four that are no scripts.
+        screen.show_modern(cx);
+        screen.click(("pattern-of", 5_usize), cx);
         wait_for(&screen, |matrix| matrix.pattern == rows, cx);
         screen.click("undo", cx);
         wait_for(&screen, |matrix| matrix.pattern != rows, cx);

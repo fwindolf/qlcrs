@@ -100,7 +100,7 @@ impl Consoles {
         cx.notify();
     }
 
-    fn shown(&self) -> &Entity<Console> {
+    pub fn shown(&self) -> &Entity<Console> {
         let spare = self.spare.as_ref().filter(|_| self.shows_spare);
         spare.map_or(&self.in_use, |spare| &spare.console)
     }
@@ -191,6 +191,10 @@ impl Consoles {
             return;
         }
         self.in_use.update(cx, |console, cx| console.key_down(event, window, cx));
+    }
+
+    pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
+        self.shown().clone().update(cx, |console, cx| console.take_caption(cx));
     }
 
     pub fn key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {

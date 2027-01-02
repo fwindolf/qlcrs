@@ -11,7 +11,7 @@ use crate::shared::parts::tool;
 use crate::shared::position_dialog::{Moved, Start, Turned, degrees, try_positions};
 
 /// The heads of a fixture that can turn.
-fn heads(show: &Show, id: FixtureId) -> Vec<Head> {
+pub(super) fn heads(show: &Show, id: FixtureId) -> Vec<Head> {
     let Some(fixture) = show.fixtures.get(&id) else { return Vec::new() };
     let Some(definition) = show.definitions.get(&fixture.def) else { return Vec::new() };
     let heads = (0..).map_while(|head| definition.head(&fixture.mode, head));
@@ -24,7 +24,7 @@ fn axes(head: &Head) -> [(Option<u16>, Option<u16>); 2] {
 }
 
 /// The values that point all heads of these fixtures there, on the axes that are given.
-fn aimed(show: &Show, fixtures: &[FixtureId], at: Moved) -> Vec<(Channel, u8)> {
+pub(super) fn aimed(show: &Show, fixtures: &[FixtureId], at: Moved) -> Vec<(Channel, u8)> {
     let mut values = Vec::new();
     for &id in fixtures {
         for head in heads(show, id) {
@@ -40,7 +40,11 @@ fn aimed(show: &Show, fixtures: &[FixtureId], at: Moved) -> Vec<(Channel, u8)> {
 }
 
 /// Where the first head points that has each axis, and whether others point elsewhere.
-fn now(show: &Show, fixtures: &[FixtureId], value: impl Fn(Channel) -> u8) -> (Turned, [bool; 2]) {
+pub(super) fn now(
+    show: &Show,
+    fixtures: &[FixtureId],
+    value: impl Fn(Channel) -> u8,
+) -> (Turned, [bool; 2]) {
     let all = fixtures.iter().flat_map(|&id| heads(show, id).into_iter().map(move |it| (id, it)));
     let all: Vec<_> = all.collect();
     let on = |axis: usize| {
@@ -57,7 +61,7 @@ fn now(show: &Show, fixtures: &[FixtureId], value: impl Fn(Channel) -> u8) -> (T
 }
 
 impl SceneEditor {
-    fn turning(&self, cx: &App) -> Vec<FixtureId> {
+    pub(super) fn turning(&self, cx: &App) -> Vec<FixtureId> {
         let mut fixtures = self.scope(cx);
         fixtures.retain(|id| !heads(self.show(cx), *id).is_empty());
         fixtures

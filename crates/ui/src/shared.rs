@@ -33,6 +33,8 @@ pub mod scaled;
 pub mod script_field;
 pub mod sent_dialog;
 pub mod steady;
+pub mod swatches;
 pub mod tree;
 pub mod trigger;
 pub mod typed_field;
+pub mod wave;

@@ -14,6 +14,7 @@ mod details;
 mod edits;
 mod group;
 mod lists;
+mod modern;
 mod new_fixture;
 mod new_group;
 mod new_panel;
@@ -28,6 +29,7 @@ mod update_library;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState, MoveDown};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
@@ -53,10 +55,11 @@ pub use self::options::Channel;
 use self::remap::ask_to_remap;
 use self::rows::{Branch, Row, branches, in_order, members};
 use crate::agents::{lock_item, lock_sign, sign_of, sign_of_all};
+use crate::functions::inspector::{has_inspector, redraw_with_room};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::look::Look;
-use crate::shared::parts::{divider, empty, number, tool, toolbar, universe_name};
+use crate::shared::parts::{address_of, divider, empty, number, tool, toolbar, universe_name};
 use crate::shared::tree::{folder_sign, search_field, tree_row};
 use crate::theme::{colours, sizes};
 
@@ -124,6 +127,22 @@ enum Beside {
     Totals(String, Totals),
 }
 
+/// What can be done on this page.
+struct Tools {
+    add: Button,
+    panel: Button,
+    delete: Button,
+    properties: Button,
+    channels: Button,
+    group: AnyElement,
+    ungroup: Button,
+    up: Button,
+    down: Button,
+    import: Button,
+    export: Button,
+    remap: Button,
+}
+
 impl Fixtures {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Search fixtures")));
@@ -140,6 +159,7 @@ impl Fixtures {
             cx.notify();
         })
         .detach();
+        redraw_with_room(window, cx);
         let tree = cx.new(|cx| TreeState::new(cx).multiple(true));
         // The tree itself cannot be reached with Tab.
         let way_in = cx.focus_handle().tab_stop(true);
@@ -217,6 +237,14 @@ impl Fixtures {
         }
         self.list(cx);
         self.show_beside(window, cx);
+    }
+
+    /// Selects it in a universe that may be closed or that the search hides.
+    pub fn bring_to_sight(&mut self, id: FixtureId, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        self.in_channels = false;
+        self.awaited = [Row::Fixture(id)].into();
+        self.load(window, cx);
     }
 
     /// Makes the tree again and selects in it what was selected.
@@ -498,7 +526,7 @@ impl Fixtures {
         }
     }
 
-    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn tools(&self, cx: &mut Context<Self>) -> Tools {
         let can_edit = self.can_edit(cx);
         let targets = self.targets();
         // As in QLC+, the tools are the same for both lists, and rest where they mean nothing.
@@ -521,68 +549,67 @@ impl Fixtures {
                 this.channel_groups.update(cx, |groups, cx| groups.shift(down, cx));
             }))
         };
+        let add = tool("add-fixture", QlcIcon::Add, name(add), here || (there && any))
+            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
+        let panel = tool("add-panel", QlcIcon::Panel, name(tr!("Add RGB panel")), here)
+            .on_click(cx.listener(|this, _, window, cx| this.add_panel(window, cx)));
+        let delete = tool("delete", QlcIcon::Remove, name(tr!("Delete")), can_delete)
+            .on_click(cx.listener(|this, _, _, cx| this.delete(cx)));
+        let properties =
+            tool("properties", QlcIcon::Maintenance, name(tr!("Properties")), can_change)
+                .on_click(cx.listener(|this, _, window, cx| this.change(window, cx)));
+        let channels =
+            tool("channels", QlcIcon::Fade, name(tr!("Channel properties")), here && any).on_click(
+                cx.listener(|this, _, window, cx| {
+                    ask_for_channels(this.session.clone(), window, cx);
+                }),
+            );
+        let group =
+            tool("group", QlcIcon::Group, name(tr!("Add fixture to group")), here && fixtures)
+                .dropdown_menu(move |menu, _, cx| group_menu(&this, menu, cx))
+                .into_any_element();
+        let out = name(tr!("Remove fixture from group"));
+        let ungroup = tool("ungroup", QlcIcon::Ungroup, out, here && grouped)
+            .on_click(cx.listener(|this, _, _, cx| this.remove_from_groups(cx)));
+        let import = tool("import-fixtures", QlcIcon::Import, name(tr!("Import fixtures…")), here)
+            .on_click(cx.listener(|this, _, window, cx| this.import(window, cx)));
+        let out = name(tr!("Export fixtures…"));
+        let export = tool("export-fixtures", QlcIcon::Export, out, here && any)
+            .on_click(cx.listener(|this, _, window, cx| this.export(window, cx)));
+        let remap = tool("remap", QlcIcon::Remap, name(tr!("Remap fixtures…")), here && any)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.finish_typing(cx);
+                ask_to_remap(this.session.clone(), window, cx);
+            }));
+        let up = shift("up", QlcIcon::Up, tr!("Move channel group up"), can_rise, false, cx);
+        let down = shift("down", QlcIcon::Down, tr!("Move channel group down"), can_sink, true, cx);
+        Tools {
+            add,
+            panel,
+            delete,
+            properties,
+            channels,
+            group,
+            ungroup,
+            up,
+            down,
+            import,
+            export,
+            remap,
+        }
+    }
+
+    fn tool_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let all = self.tools(cx);
         toolbar(cx)
-            .child(
-                tool("add-fixture", QlcIcon::Add, name(add), here || (there && any))
-                    .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-            )
-            .child(
-                tool("add-panel", QlcIcon::Panel, name(tr!("Add RGB panel")), here)
-                    .on_click(cx.listener(|this, _, window, cx| this.add_panel(window, cx))),
-            )
-            .child(
-                tool("delete", QlcIcon::Remove, name(tr!("Delete")), can_delete)
-                    .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
-            )
-            .child(
-                tool("properties", QlcIcon::Maintenance, name(tr!("Properties")), can_change)
-                    .on_click(cx.listener(|this, _, window, cx| this.change(window, cx))),
-            )
-            .child(
-                tool("channels", QlcIcon::Fade, name(tr!("Channel properties")), here && any)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        ask_for_channels(this.session.clone(), window, cx);
-                    })),
-            )
+            .children([all.add, all.panel, all.delete, all.properties, all.channels])
             .child(divider(cx))
-            .child(
-                tool("group", QlcIcon::Group, name(tr!("Add fixture to group")), here && fixtures)
-                    .dropdown_menu(move |menu, _, cx| group_menu(&this, menu, cx)),
-            )
-            .child(
-                tool(
-                    "ungroup",
-                    QlcIcon::Ungroup,
-                    name(tr!("Remove fixture from group")),
-                    here && grouped,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.remove_from_groups(cx))),
-            )
+            .child(all.group)
+            .child(all.ungroup)
             .child(divider(cx))
-            .child(shift("up", QlcIcon::Up, tr!("Move channel group up"), can_rise, false, cx))
-            .child(shift("down", QlcIcon::Down, tr!("Move channel group down"), can_sink, true, cx))
+            .children([all.up, all.down])
             .child(divider(cx))
-            .child(
-                tool("import-fixtures", QlcIcon::Import, name(tr!("Import fixtures…")), here)
-                    .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
-            )
-            .child(
-                tool(
-                    "export-fixtures",
-                    QlcIcon::Export,
-                    name(tr!("Export fixtures…")),
-                    here && any,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
-            )
-            .child(
-                tool("remap", QlcIcon::Remap, name(tr!("Remap fixtures…")), here && any).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.finish_typing(cx);
-                        ask_to_remap(this.session.clone(), window, cx);
-                    }),
-                ),
-            )
+            .children([all.import, all.export, all.remap])
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -606,7 +633,12 @@ impl Fixtures {
         }
     }
 
-    fn row(&self, entry: &TreeEntry, has_lamps: bool, cx: &App) -> impl IntoElement + use<> {
+    fn row(
+        &self,
+        entry: &TreeEntry,
+        [has_lamps, has_universe]: [bool; 2],
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let colours = colours(cx);
         let item = entry.item();
         let name = item.label.clone();
@@ -663,19 +695,25 @@ impl Fixtures {
                     }),
                 ),
             )
-            .child(columns(
-                (u32::from(fixture.universe) + 1).to_string(),
-                address_range(&self.show, fixture),
-            ))
+            .child(match (has_universe, row) {
+                (true, _) => columns(
+                    Some((u32::from(fixture.universe) + 1).to_string()),
+                    address_range(&self.show, fixture),
+                ),
+                (false, Row::Member(..)) => columns(None, address_of(fixture)),
+                (false, _) => columns(None, address_range(&self.show, fixture)),
+            })
     }
 
     fn list_view(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
         let menu_of = this.clone();
+        let has_universe = !has_inspector(window, cx);
         let list = tree(&self.tree, move |row, entry, _, window, cx| {
             let room = rems(ROOM_FOR_LAMPS).to_pixels(window.rem_size());
             let has_lamps = window.viewport_size().width >= room;
-            let line = this.read(cx).row(entry, has_lamps, cx);
+            // The modern look has the lamps and the universe beside the list.
+            let line = this.read(cx).row(entry, [has_lamps && has_universe, has_universe], cx);
             tree_row(row, cx).child(line)
         })
         .context_menu(move |_, entry, menu, window, cx| {
@@ -719,7 +757,7 @@ impl Fixtures {
             .text_sm()
             .text_color(colours.ink_muted)
             .child(div().flex_1().child(tr!("Name")))
-            .child(columns(tr!("Universe").into(), tr!("Address").into()));
+            .child(columns(has_universe.then(|| tr!("Universe").into()), tr!("Address").into()));
         v_flex()
             .size_full()
             .bg(colours.surface)
@@ -791,10 +829,10 @@ impl Fixtures {
 }
 
 /// The last two columns of the list.
-fn columns(universe: String, address: String) -> impl IntoElement {
+fn columns(universe: Option<String>, address: String) -> impl IntoElement {
     h_flex()
         .flex_shrink_0()
-        .child(number(universe).w_20().text_right().truncate())
+        .children(universe.map(|it| number(it).w_20().text_right().truncate()))
         .child(number(address).w_24().text_right())
 }
 
@@ -870,7 +908,6 @@ impl Render for Fixtures {
                 }
             });
         }
-        let width = (window.viewport_size().width * 0.5).min(px(640.0));
         let [list, beside] = match self.in_channels {
             true => ChannelGroups::views(&self.channel_groups, window, cx),
             false => [self.list_view(window, cx).into_any_element(), self.beside_view(cx)],
@@ -890,9 +927,17 @@ impl Render for Fixtures {
             .bg(colours(cx).surface)
             .child(h_flex().px_2().pt_2().child(tabs))
             .child(div().flex_1().min_h_0().child(list));
+        if has_inspector(window, cx) {
+            return self.modern(list.into_any_element(), beside, window, cx).into_any_element();
+        }
+        let width = (window.viewport_size().width * 0.5).min(px(640.0));
         let content = h_resizable("fixtures-beside")
             .child(resizable_panel().size(width).child(list))
             .child(resizable_panel().child(beside));
-        v_flex().size_full().child(self.tools(cx)).child(div().flex_1().min_h_0().child(content))
+        v_flex()
+            .size_full()
+            .child(self.tool_bar(cx))
+            .child(div().flex_1().min_h_0().child(content))
+            .into_any_element()
     }
 }

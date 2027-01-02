@@ -148,10 +148,11 @@ impl App {
     }
 
     /// In the window that has it.
-    fn show_part(&mut self, part: Part, cx: &mut Context<Self>) {
+    pub(super) fn show_part(&mut self, part: Part, cx: &mut Context<Self>) {
         let wanted = match part {
             Part::Function(_) => Page::Functions,
             Part::Widget(_) | Part::InSpare(_) => Page::Console,
+            Part::Fixture(_) => Page::Fixtures,
             _ => return,
         };
         let detached = self.detached.iter().find(|(page, _)| *page == wanted);
@@ -169,6 +170,9 @@ impl App {
                 }
                 Part::Function(id) => app.functions.update(cx, |functions, cx| {
                     functions.bring_to_sight(BTreeSet::from([id]), window, cx);
+                }),
+                Part::Fixture(id) => app.fixtures.update(cx, |fixtures, cx| {
+                    fixtures.bring_to_sight(id, window, cx);
                 }),
                 _ => {}
             }

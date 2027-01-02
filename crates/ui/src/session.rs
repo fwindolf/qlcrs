@@ -142,6 +142,8 @@ pub type CopiedChannels = Vec<((FixtureId, u16), Option<u8>)>;
 pub struct SceneTools {
     /// A tab for each fixture, and not all of them side by side.
     pub has_tabs: bool,
+    /// In the modern look, and not the table.
+    pub shows_faders: bool,
     /// The fixture whose tab was opened last.
     pub open: Option<FixtureId>,
     pub copied: Option<CopiedChannels>,
@@ -183,7 +185,7 @@ pub struct SoundBands(pub qlcrs_core::Levels);
 
 impl EventEmitter<SoundBands> for Session {}
 
-/// An editor made this function and wants to go on with it.
+/// An editor wants to go on with this function, which it may just have made.
 pub struct OpenFunction(pub FunctionId);
 
 impl EventEmitter<OpenFunction> for Session {}
@@ -194,8 +196,11 @@ impl Session {
     fn start_project(&mut self) {
         self.opened += 1;
         // The same numbers mean other fixtures and functions now.
-        self.scene_tools =
-            SceneTools { has_tabs: self.scene_tools.has_tabs, ..SceneTools::default() };
+        self.scene_tools = SceneTools {
+            has_tabs: self.scene_tools.has_tabs,
+            shows_faders: self.scene_tools.shows_faders,
+            ..SceneTools::default()
+        };
     }
 
     pub fn new(launch: Launch, project: Option<PathBuf>, cx: &mut Context<Self>) -> Self {

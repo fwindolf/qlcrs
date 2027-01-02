@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::select::Select;
@@ -28,6 +29,7 @@ use qlcrs_core::{Command, Control, Feedback, Passthrough, Role, Show};
 use self::audio::Audio;
 use self::mapping::Mapping;
 use self::profiles::Profiles;
+use crate::functions::inspector::{has_inspector, redraw_with_room};
 use crate::icons::QlcIcon;
 use crate::session::{ControlUsed, Session};
 use crate::shared::choice::{Choices, choices, named, show};
@@ -38,6 +40,9 @@ use crate::shared::trigger::names_of;
 use crate::theme::colours;
 use qlcrs_api::lines::{self, full_name, name_of, patches, problem};
 use qlcrs_language::{count, device_name, heard, text, tr, translate};
+
+/// Of the universes in the modern look.
+const LIST_WIDTH: Rems = rems(26.0);
 
 /// How long a signal stays in sight, as in QLC+.
 const SIGNAL: Duration = Duration::from_millis(300);
@@ -105,6 +110,7 @@ const PASSTHROUGH: &[(Option<Passthrough>, &str)] = &[
 
 impl Devices {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        redraw_with_room(window, cx);
         cx.observe_in(&session, window, |this, session, window, cx| {
             let session = session.read(cx);
             if this.opened != session.opened {
@@ -422,19 +428,10 @@ impl Render for Devices {
             (true, _) => tr!("Delete universe"),
         };
         let can_delete = self.can_delete(cx);
-        let bar = toolbar(cx)
-            .child(
-                tool("add-universe", QlcIcon::Add, tr!("Add universe"), true)
-                    .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
-            )
-            .child(
-                tool("delete-universe", QlcIcon::Remove, why_not, can_delete)
-                    .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
-            )
-            .child(divider(cx))
-            .child(div().id("universe-name").test_support().w(rems(16.0)).child(self.name.clone()))
-            .child(divider(cx))
-            .child(self.passthrough_view(cx));
+        let is_modern = has_inspector(window, cx);
+        let delete = tool("delete-universe", QlcIcon::Remove, why_not, can_delete)
+            .on_click(cx.listener(|this, _, _, cx| this.delete(cx)));
+        let name = div().id("universe-name").test_support().w(rems(16.0)).child(self.name.clone());
         let rows = cx.entity();
         let list = tree(&self.tree, move |row, entry, _, _, cx| {
             let id = id_of(&entry.item().id).unwrap_or(0) as u16;
@@ -463,18 +460,63 @@ impl Render for Devices {
             Tab::Profile => self.profiles.clone().into_any_element(),
             Tab::Audio => self.audio.clone().into_any_element(),
         };
+        if is_modern {
+            let add = Button::new("add-universe").icon(IconName::Plus).label(tr!("Universe"));
+            let foot = h_flex()
+                .flex_shrink_0()
+                .p_2()
+                .border_t_1()
+                .border_color(colours(cx).line)
+                .child(add.on_click(cx.listener(|this, _, _, cx| this.add(cx))))
+                .child(div().flex_1())
+                .child(delete);
+            let list = v_flex()
+                .size_full()
+                .bg(colours(cx).surface)
+                .child(div().flex_1().min_h_0().child(list))
+                .child(foot);
+            let bar = h_flex()
+                .flex_shrink_0()
+                .p_2()
+                .gap_3()
+                .child(name)
+                .child(self.passthrough_view(cx))
+                .child(div().flex_1())
+                .child(tabs);
+            let beside =
+                v_flex().size_full().child(bar).child(div().flex_1().min_h_0().child(beside));
+            let width = LIST_WIDTH.to_pixels(window.rem_size());
+            return h_resizable("devices-modern")
+                .child(resizable_panel().size(width).child(list))
+                .child(resizable_panel().child(beside))
+                .into_any_element();
+        }
+        let bar = toolbar(cx)
+            .child(
+                tool("add-universe", QlcIcon::Add, tr!("Add universe"), true)
+                    .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+            )
+            .child(delete)
+            .child(divider(cx))
+            .child(name)
+            .child(divider(cx))
+            .child(self.passthrough_view(cx));
         let beside = v_flex()
             .size_full()
             .child(h_flex().flex_shrink_0().p_2().child(tabs))
             .child(div().flex_1().min_h_0().child(beside));
         let width = (window.viewport_size().width * 0.42).min(px(600.0));
-        v_flex().size_full().child(bar).child(
-            div().flex_1().min_h_0().child(
-                h_resizable("devices-beside")
-                    .child(resizable_panel().size(width).child(list))
-                    .child(resizable_panel().child(beside)),
-            ),
-        )
+        v_flex()
+            .size_full()
+            .child(bar)
+            .child(
+                div().flex_1().min_h_0().child(
+                    h_resizable("devices-beside")
+                        .child(resizable_panel().size(width).child(list))
+                        .child(resizable_panel().child(beside)),
+                ),
+            )
+            .into_any_element()
     }
 }
 

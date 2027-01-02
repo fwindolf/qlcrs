@@ -120,7 +120,7 @@ fn live_edit_function() {
         let (app, session) = (screen.app.clone(), screen.session.clone());
         let beside = Screen { window, app, session };
         until_there(&beside, SharedString::from(channel("value", (DIMMERS, 0))), cx);
-        assert!(is_there(screen, "live-edit", cx), "the console stays where it is");
+        assert!(is_there(screen, ("widget", 2_usize), cx), "the console stays where it is");
         // Another one opens in the same window.
         screen.click("live-edit-function", cx);
         screen.click(row(LOOP), cx);

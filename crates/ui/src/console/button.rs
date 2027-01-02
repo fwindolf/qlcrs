@@ -27,11 +27,45 @@ use crate::theme::colours;
 
 /// What a press does, without what belongs to it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum OnPress {
+pub(super) enum OnPress {
     Toggle,
     Flash,
     Blackout,
     StopAll,
+}
+
+impl OnPress {
+    pub const ALL: [(Self, &str, &str); 4] = [
+        (Self::Toggle, "toggle", text!("Toggle")),
+        (Self::Flash, "flash", text!("Flash")),
+        (Self::Blackout, "blackout-press", text!("Blackout")),
+        (Self::StopAll, "stop-all-press", text!("Stop all")),
+    ];
+
+    pub fn of(action: &ButtonAction) -> Self {
+        match action {
+            ButtonAction::Toggle { .. } => Self::Toggle,
+            ButtonAction::Flash { .. } => Self::Flash,
+            ButtonAction::Blackout => Self::Blackout,
+            ButtonAction::StopAll { .. } => Self::StopAll,
+        }
+    }
+
+    /// The same button with another press. Its function goes with it, if it still needs one.
+    pub fn instead_of(self, action: &ButtonAction) -> ButtonAction {
+        let (function, level) = match *action {
+            ButtonAction::Toggle { function, level } => (function, level),
+            ButtonAction::Flash { function, level, .. } => (function, level),
+            _ => (None, None),
+        };
+        match self {
+            _ if self == Self::of(action) => *action,
+            Self::Toggle => ButtonAction::Toggle { function, level },
+            Self::Flash => ButtonAction::Flash { function, level, force: false, on_top: false },
+            Self::Blackout => ButtonAction::Blackout,
+            Self::StopAll => ButtonAction::StopAll { fade_out: 0 },
+        }
+    }
 }
 
 struct ButtonForm {

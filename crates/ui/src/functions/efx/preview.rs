@@ -16,7 +16,7 @@ use crate::theme::colours;
 /// As often as the stage gets new values.
 const TICK: Duration = Duration::from_millis(20);
 /// How many steps a channel has.
-const STEPS: f32 = 256.0;
+pub const STEPS: f32 = 256.0;
 /// The size of the dot for a fixture, in parts of the text size.
 const DOT: f32 = 1.25;
 

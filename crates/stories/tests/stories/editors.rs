@@ -393,7 +393,7 @@ fn chaser_several_steps_times() {
     in_chaser("story-chaser-several", |screen, cx| {
         screen.click(step(0), cx);
         also_click(screen, 2, cx);
-        screen.click("speeds", cx);
+        screen.show_speeds(cx);
         dial(screen, 0, "250ms", cx);
         let is = |speeds: &[Speed]| speeds.iter().map(|speed| speed.fade_in).eq([250, 0, 250]);
         wait_for_speeds(screen, is, cx);
@@ -403,7 +403,7 @@ fn chaser_several_steps_times() {
 fn chaser_endless_step() {
     in_chaser("story-chaser-endless", |screen, cx| {
         screen.click(step(1), cx);
-        screen.click("speeds", cx);
+        screen.show_speeds(cx);
         screen.click(("endless", 2_usize), cx);
         let is = |speeds: &[Speed]| {
             speeds.iter().map(|speed| speed.duration == FOREVER).eq([false, true, false])
@@ -415,7 +415,7 @@ fn chaser_endless_step() {
 fn chaser_speed_dial() {
     in_chaser("story-chaser-dial", |screen, cx| {
         screen.click(step(1), cx);
-        screen.click("speeds", cx);
+        screen.show_speeds(cx);
         dial(screen, 1, "4s", cx);
         wait_for_speeds(screen, |speeds| speeds[1].fade_out == 4000, cx);
         screen.click(("tap", 2_usize), cx);
@@ -433,7 +433,7 @@ fn wait_for_current(screen: &Screen, step: Option<u32>, cx: &mut TestAppContext)
 
 /// Makes every step stay until somebody goes on.
 fn stay(screen: &Screen, cx: &mut TestAppContext) {
-    screen.click("speeds", cx);
+    screen.show_speeds(cx);
     for place in 0..3 {
         screen.click(step(place), cx);
         screen.click(("endless", 2_usize), cx);
@@ -1051,7 +1051,7 @@ fn matrix_run_order() {
 
 fn matrix_speed() {
     in_matrix("story-matrix-speed", |screen, cx| {
-        screen.click("speeds", cx);
+        screen.show_speeds(cx);
         dial(screen, 0, "100ms", cx);
         dial(screen, 1, "200ms", cx);
         dial(screen, 2, "300ms", cx);

@@ -115,6 +115,28 @@ pub enum Hint {
     Mixed,
 }
 
+impl Hint {
+    /// For both together.
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Colours(mut all), Self::Colours(more)) => {
+                for light in more {
+                    if all.len() < SHOWN && !all.iter().any(|other| is_same(other, &light)) {
+                        all.push(light);
+                    }
+                }
+                Self::Colours(all)
+            }
+            (Self::Position, Self::Position) => Self::Position,
+            _ => Self::Mixed,
+        }
+    }
+}
+
+fn is_same(one: &Light, other: &Light) -> bool {
+    one.iter().zip(other).all(|(one, other)| (one - other).abs() < 0.1)
+}
+
 #[derive(Default)]
 struct Found {
     colours: Vec<Light>,
@@ -126,29 +148,37 @@ impl Found {
     /// `None` if the values set anything else than colours and positions.
     fn add(&mut self, looks: &BTreeMap<FixtureId, Look>, values: &Values) -> Option<()> {
         for (id, values) in values {
-            let Some(look) = looks.get(id) else { continue };
-            let mut lights = look.colours(values);
-            for (&at, &value) in values {
-                match look.channels.get(usize::from(at)) {
-                    Some(Sets::Mix) => self.sets_colour = true,
-                    Some(Sets::Position) => self.sets_position = true,
-                    // At 0 the colour is mixed, if the fixture can do that.
-                    Some(Sets::Wheel(_)) if value == 0 && look.can_mix() => {}
-                    Some(Sets::Wheel(ranges)) => {
-                        lights.extend(picked(ranges, value)?);
-                        self.sets_colour = true;
-                    }
-                    Some(Sets::Other) => return None,
-                    // The fixture no longer has this channel, so it is not sent either.
-                    None => {}
-                }
+            if let Some(look) = looks.get(id) {
+                self.add_fixture(look, values)?;
             }
-            for light in lights {
-                let same = |other: &Light| (0..3).all(|i| (light[i] - other[i]).abs() < 0.1);
-                let dark = light.iter().all(|&part| part < 0.05);
-                if !dark && self.colours.len() < SHOWN && !self.colours.iter().any(same) {
-                    self.colours.push(light);
+        }
+        Some(())
+    }
+
+    fn add_fixture(&mut self, look: &Look, values: &BTreeMap<u16, u8>) -> Option<()> {
+        let mut lights = look.colours(values);
+        for (&at, &value) in values {
+            match look.channels.get(usize::from(at)) {
+                Some(Sets::Mix) => self.sets_colour = true,
+                Some(Sets::Position) => self.sets_position = true,
+                // At 0 the colour is mixed, if the fixture can do that.
+                Some(Sets::Wheel(_)) if value == 0 && look.can_mix() => {}
+                Some(Sets::Wheel(ranges)) => {
+                    lights.extend(picked(ranges, value)?);
+                    self.sets_colour = true;
                 }
+                Some(Sets::Other) => return None,
+                // The fixture no longer has this channel, so it is not sent either.
+                None => {}
+            }
+        }
+        for light in lights {
+            let dark = light.iter().all(|&part| part < 0.05);
+            if !dark
+                && self.colours.len() < SHOWN
+                && !self.colours.iter().any(|it| is_same(it, &light))
+            {
+                self.colours.push(light);
             }
         }
         Some(())
@@ -196,6 +226,51 @@ pub fn hint_of(show: &Show, looks: &BTreeMap<FixtureId, Look>, id: FunctionId) -
         }
     }
     found.hint()
+}
+
+/// What a function does to each fixture that it controls, also through the functions in it.
+/// Scripts are left out, because nobody knows what they will do.
+pub fn hints_of(
+    show: &Show,
+    looks: &BTreeMap<FixtureId, Look>,
+    id: FunctionId,
+) -> BTreeMap<FixtureId, Hint> {
+    // Without `Found`, it does more than colours and positions.
+    let mut all: BTreeMap<FixtureId, Option<Found>> = BTreeMap::new();
+    let (mut seen, mut waiting) = (BTreeSet::new(), vec![id]);
+    while let Some(id) = waiting.pop() {
+        let Some(function) = show.functions.get(&id).filter(|_| seen.insert(id)) else { continue };
+        for values in show.sent_values(function) {
+            for (id, values) in values.iter() {
+                let Some(look) = looks.get(id) else { continue };
+                let found = all.entry(*id).or_insert_with(|| Some(Found::default()));
+                if found.as_mut().is_some_and(|it| it.add_fixture(look, values).is_none()) {
+                    *found = None;
+                }
+            }
+        }
+        match &function.kind {
+            FunctionKind::Collection(_) | FunctionKind::Chaser(_) | FunctionKind::Timeline(_) => {
+                waiting.extend(function.children().into_iter().rev());
+            }
+            FunctionKind::Efx(efx) => {
+                for entry in &efx.fixtures {
+                    let found = all.entry(entry.fixture).or_insert_with(|| Some(Found::default()));
+                    match found {
+                        Some(found) if only_moves(efx) => found.sets_position = true,
+                        _ => *found = None,
+                    }
+                }
+            }
+            FunctionKind::Matrix(matrix) => {
+                let group = matrix.group.and_then(|id| show.groups.get(&id));
+                let heads = group.into_iter().flat_map(|group| &group.heads);
+                all.extend(heads.map(|head| (head.fixture, None)));
+            }
+            _ => {}
+        }
+    }
+    all.into_iter().map(|(id, found)| (id, found.map(Found::hint).unwrap_or_default())).collect()
 }
 
 /// One colour of a wheel, or two if it stands between them. `None` for a program or an unknown range.

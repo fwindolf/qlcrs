@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, SharedString, TestAppContext};
+use gpui_kit::test::{ClickOptions, TestWindowExt};
+use gpui_kit::{AppContext, Modifiers, SharedString, TestAppContext};
 use qlcrs_core::{
     Cell, Command, Fixture, FixtureDef, FixtureGroup, FixtureId, GenericMode, GroupId, LiveAction,
     NewFixtures,
@@ -589,4 +589,23 @@ fn a_window_says_itself_why_the_repository_did_not_answer(cx: &mut TestAppContex
     assert!(is_there(&screen, "online Maker/Maker-Beam.qxf", cx), "the user can try again");
     assert!(screen.session.read_with(cx, |session, _| session.notice.is_none()));
     std::fs::remove_dir_all(crate::testing::own_library(&socket)).unwrap();
+}
+
+#[gpui_kit::test]
+fn fixtures_are_selected_by_their_addresses(cx: &mut TestAppContext) {
+    let screen = open_fixtures("fixtures-addresses", cx);
+    screen.show_modern(cx);
+    screen.click(("mapped", DIMMERS.0 as usize), cx);
+    assert!(is_there(&screen, "fixture-details", cx));
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        let modifiers = Modifiers::secondary_key(cx);
+        let options = ClickOptions::new().with_modifiers(modifiers);
+        window.click_with_options(("mapped", 2_usize), options, cx);
+    })
+    .unwrap();
+    assert!(is_there(&screen, "totals", cx));
+    let count = screen.session.read_with(cx, |session, _| session.now().show.fixtures.len());
+    screen.click("delete", cx);
+    screen.wait(cx, |session| session.now().show.fixtures.len() == count - 2);
 }

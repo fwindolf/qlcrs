@@ -7,9 +7,11 @@ pub(crate) mod editor;
 pub mod edits;
 mod efx;
 mod folders;
-mod form;
+pub mod form;
+pub mod inspector;
 mod matrix;
 mod media;
+mod modern;
 pub(crate) mod scene;
 mod script;
 mod show;
@@ -23,6 +25,7 @@ mod wizard;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
@@ -45,6 +48,7 @@ use crate::app;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::{OpenFunction, Session};
+use crate::settings::Skin;
 use crate::shared::dialog::tell;
 use crate::shared::file::{for_project, pick_files};
 use crate::shared::function_rows::{FunctionRows, function_of};
@@ -52,7 +56,7 @@ use crate::shared::function_tree::{SEPARATOR, add_folders, functions_by_type, na
 use crate::shared::parts::{divider, empty, switch, tool, toolbar};
 use crate::shared::patterns;
 use crate::shared::tree::{item_of, search_field, tree_row};
-use crate::theme::colours;
+use crate::theme::{colours, skin};
 
 /// Makes a function from any place on the page.
 #[derive(Clone, PartialEq, Action)]
@@ -120,6 +124,8 @@ pub struct Functions {
     is_shown: bool,
     /// The editor takes room from the list, which may hide what was just selected.
     reveal: bool,
+    /// The menu of what can be made, which only the modern look has.
+    is_menu_open: bool,
 }
 
 impl Functions {
@@ -142,8 +148,11 @@ impl Functions {
         let tree = cx.new(|cx| TreeState::new(cx).multiple(true));
         cx.subscribe_in(&session, window, |this, _, &OpenFunction(id), window, cx| {
             this.clear_search(window, cx);
-            // It is there as soon as the engine has answered.
+            // A new one is there as soon as the engine has answered.
             this.awaited = BTreeSet::from([id]);
+            if this.rows.show.functions.contains_key(&id) {
+                this.load(window, cx);
+            }
         })
         .detach();
         cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
@@ -173,6 +182,7 @@ impl Functions {
             editor: None,
             band: Band::default(),
             reveal: false,
+            is_menu_open: false,
             listed: None,
             opened: 0,
             is_shown: true,
@@ -356,7 +366,15 @@ impl Functions {
         }
     }
 
+    /// The list has the keys again, and not the menu that is gone.
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.is_menu_open) {
+            self.focus(window, cx);
+        }
+    }
+
     pub fn new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
         let Some(parent) = self.place() else { return };
         self.clear_search(window, cx);
         let others = self.names_in(&parent);
@@ -600,6 +618,7 @@ impl Functions {
     }
 
     pub fn new_function(&mut self, new: New, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_menu_open = false;
         self.clear_search(window, cx);
         // Beside what is selected.
         let folder = self.place().map_or(String::new(), |path| folder_of(&path).to_owned());
@@ -776,82 +795,78 @@ impl Functions {
         self.edit(label.into(), vec![Command::SetStartup(startup)], cx);
     }
 
-    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// As in QLC+, above the list.
+    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let [startup, clone, delete] = self.selection_tools(cx);
+        toolbar(cx)
+            .children(New::ALL.map(|new| self.new_tool(new, cx)))
+            .child(divider(cx))
+            .child(self.folder_tool(cx))
+            .child(divider(cx))
+            .child(startup)
+            .child(self.wizard_tool(cx))
+            .child(divider(cx))
+            .child(clone)
+            .child(divider(cx))
+            .child(delete)
+    }
+
+    fn new_tool(&self, new: New, cx: &mut Context<Self>) -> Button {
+        let (id, icon, name, _) = new.look();
+        tool(id, icon, name, true)
+            .on_click(cx.listener(move |this, _, window, cx| this.new_function(new, window, cx)))
+    }
+
+    fn folder_tool(&self, cx: &mut Context<Self>) -> Button {
+        let has_place = self.place().is_some();
+        tool("new-folder", QlcIcon::Folder, tr!("New folder"), has_place)
+            .map(|button| match has_place {
+                true => {
+                    button.tooltip_with_action(tr!("New folder"), &NewFolder, Some(app::CONTEXT))
+                }
+                false => button.tooltip(tr!("New folder, after you select a type or folder")),
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.new_folder(window, cx)))
+    }
+
+    fn wizard_tool(&self, cx: &mut Context<Self>) -> Button {
+        let operating = self.session.read(cx).now().live.operating;
+        let name = match operating {
+            true => tr!("Function wizard, in design mode only"),
+            false => tr!("Function wizard"),
+        };
+        tool("wizard", QlcIcon::Wizard, name, !operating).on_click(cx.listener(
+            |this, _, window, cx| {
+                this.close_menu(window, cx);
+                this.open_wizard(false, window, cx);
+            },
+        ))
+    }
+
+    /// For what is selected: startup, clone and delete.
+    fn selection_tools(&self, cx: &mut Context<Self>) -> [Button; 3] {
         let targets = self.targets();
-        let none = targets.is_empty();
         let operating = self.session.read(cx).now().live.operating;
         let one = targets.first().copied().filter(|_| targets.len() == 1);
         let is_startup = one.is_some() && self.rows.show.startup == one;
-        toolbar(cx)
-            .children(New::ALL.map(|new| {
-                let (id, icon, name, _) = new.look();
-                tool(id, icon, name, true).on_click(
-                    cx.listener(move |this, _, window, cx| this.new_function(new, window, cx)),
-                )
-            }))
-            .child(divider(cx))
-            .child(
-                tool("new-folder", QlcIcon::Folder, tr!("New folder"), self.place().is_some())
-                    .map(|button| match self.place() {
-                        Some(_) => button.tooltip_with_action(
-                            tr!("New folder"),
-                            &NewFolder,
-                            Some(app::CONTEXT),
-                        ),
-                        None => {
-                            button.tooltip(tr!("New folder, after you select a type or folder"))
-                        }
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| this.new_folder(window, cx))),
-            )
-            .child(divider(cx))
-            .child(
-                switch(
-                    "startup",
-                    QlcIcon::Startup,
-                    tr!("Startup function"),
-                    one.is_some(),
-                    is_startup,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
+        let name = tr!("Startup function");
+        let delete = match operating {
+            true => tr!("Functions cannot be deleted in operate mode"),
+            false => tr!("Delete"),
+        };
+        [
+            switch("startup", QlcIcon::Startup, name, one.is_some(), is_startup, cx).on_click(
+                cx.listener(move |this, _, _, cx| {
                     if let Some(id) = one {
                         this.switch_startup(id, cx);
                     }
-                })),
-            )
-            .child(
-                tool(
-                    "wizard",
-                    QlcIcon::Wizard,
-                    if operating {
-                        tr!("Function wizard, in design mode only")
-                    } else {
-                        tr!("Function wizard")
-                    },
-                    !operating,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.open_wizard(false, window, cx))),
-            )
-            .child(divider(cx))
-            .child(
-                tool("clone", QlcIcon::Copy, tr!("Clone"), !none)
-                    .on_click(cx.listener(|this, _, _, cx| this.clone_selected(cx))),
-            )
-            .child(divider(cx))
-            .child(
-                tool(
-                    "delete",
-                    QlcIcon::Delete,
-                    if operating {
-                        tr!("Functions cannot be deleted in operate mode")
-                    } else {
-                        tr!("Delete")
-                    },
-                    self.can_delete(cx),
-                )
+                }),
+            ),
+            tool("clone", QlcIcon::Copy, tr!("Clone"), !targets.is_empty())
+                .on_click(cx.listener(|this, _, _, cx| this.clone_selected(cx))),
+            tool("delete", QlcIcon::Delete, delete, self.can_delete(cx))
                 .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx))),
-            )
+        ]
     }
 
     fn list_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1020,6 +1035,9 @@ impl Render for Functions {
                 }
             });
         }
+        if skin(cx) == Skin::Modern {
+            return self.modern(window, cx).into_any_element();
+        }
         let list = self.list_view(cx).into_any_element();
         // The faders need the rest.
         let height = window.viewport_size().height;
@@ -1048,6 +1066,7 @@ impl Render for Functions {
                 .child(resizable_panel().child(under(band_below, editor)))
                 .into_any_element(),
         };
-        v_flex().size_full().child(self.tools(cx)).child(div().flex_1().min_h_0().child(content))
+        let content = div().flex_1().min_h_0().child(content);
+        v_flex().size_full().child(self.tools(cx)).child(content).into_any_element()
     }
 }

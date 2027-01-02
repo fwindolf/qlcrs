@@ -3,6 +3,7 @@
 
 pub(crate) mod edits;
 pub(crate) mod lengths;
+mod modern;
 mod notes;
 mod scale;
 #[cfg(test)]
@@ -31,19 +32,13 @@ use self::timeline::Held;
 pub use self::tools::bindings;
 use self::tools::{Do, Grid, grid_of};
 use crate::functions::editor::Editor;
+use crate::functions::inspector::{has_inspector, redraw_with_room};
 use crate::session::Session;
 use crate::shared::choice::{Choice, Choices, choices, named, show as show_choice};
 use crate::shared::function_tree::name_of;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::empty;
-
-/// Which channels of a sound are drawn on its item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sides {
-    Left,
-    Right,
-    Both,
-}
+use crate::shared::wave::Sides;
 
 /// How loud a sound is.
 enum Wave {
@@ -113,6 +108,7 @@ pub struct Shows {
 
 impl Shows {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        redraw_with_room(window, cx);
         let (shows, show_chosen) = choices(Vec::new(), window, cx, |this, id, window, cx| {
             this.open(id, window, cx);
             this.focus(window, cx);
@@ -460,7 +456,7 @@ impl Shows {
         self.editor = function
             .map(|(id, function)| (id, Editor::open(session, id, &function, is_alone, window, cx)));
         if let Some(steps) = self.editor.as_ref().and_then(|(_, editor)| editor.steps()) {
-            steps.update(cx, |steps, cx| steps.stand_below(cx));
+            steps.update(cx, |steps, cx| steps.stand_below(window, cx));
         }
         if had_focus && self.editor.is_none() && self.is_shown && window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
@@ -618,6 +614,9 @@ impl Render for Shows {
             .child(resizable_panel().child(content))
             .child(resizable_panel().size(height).visible(editor.is_some()).children(editor));
         let actions = self.hear(cx);
+        if has_inspector(window, cx) {
+            return actions.child(self.modern(content.into_any_element(), cx));
+        }
         actions.child(
             v_flex()
                 .size_full()

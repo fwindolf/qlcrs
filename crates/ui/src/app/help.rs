@@ -26,20 +26,25 @@ impl App {
     }
 }
 
-pub(super) fn show_about(window: &mut Window, cx: &mut gpui_kit::App) {
+pub(super) fn about() -> [String; 4] {
     let version = tr!("Version {number}", number = env!("CARGO_PKG_VERSION"));
-    let lines = [
-        &version,
+    [
+        version,
         tr!(
             "After Q Light Controller Plus by Heikki Junnila, Massimo Callegari and contributors, \
          www.qlcplus.org. Its icons are used here."
-        ),
-        tr!("QLCrs and QLC+ are under the Apache License 2.0."),
+        )
+        .into(),
+        tr!("QLCrs and QLC+ are under the Apache License 2.0.").into(),
         tr!(
             "The font Atkinson Hyperlegible Next is under the SIL Open Font License 1.1, the icons of \
          Lucide are under the ISC License, and the library serialport is under the Mozilla Public \
          License 2.0."
-        ),
-    ];
-    tell("QLCrs", lines.map(Into::into).into(), window, cx);
+        )
+        .into(),
+    ]
+}
+
+pub(super) fn show_about(window: &mut Window, cx: &mut gpui_kit::App) {
+    tell("QLCrs", about().into(), window, cx);
 }

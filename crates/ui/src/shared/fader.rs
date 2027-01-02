@@ -177,6 +177,62 @@ pub fn fader_of(
         .focus_visible(|style| style.shadow(focus_ring(cx)))
 }
 
+/// A fader that lies flat in a row, with more to the right. `place` is where its way is.
+pub fn flat_fader(
+    id: impl Into<ElementId>,
+    title: SharedString,
+    value: u8,
+    travel: &Travel,
+    place: Rc<Cell<Bounds<Pixels>>>,
+    cx: &App,
+) -> Stateful<Div> {
+    let (look, sizes) = (colours(cx), sizes(cx));
+    let (part, travel) = (f32::from(value) / 255.0, travel.clone());
+    let bar = || div().absolute().top(relative(0.5)).mt(rems(-0.125)).h(rems(0.25)).rounded_full();
+    let handle = div()
+        .absolute()
+        .top(relative(0.5))
+        .left(relative(part))
+        .mt(sizes.fader_cap * -0.5)
+        .ml(sizes.fader_cap * -0.5)
+        .size(sizes.fader_cap)
+        .rounded_full()
+        .border_1()
+        .border_color(look.cap_edge)
+        .bg(look.cap);
+    let way = canvas(
+        move |area, _, _| {
+            travel.set(area.size.width);
+            place.set(area);
+        },
+        |_, _, _, _| {},
+    );
+    div()
+        .id(id)
+        .role(Role::Slider)
+        .aria_label(title)
+        .aria_numeric_value(f64::from(value))
+        .aria_min_numeric_value(0.0)
+        .aria_max_numeric_value(255.0)
+        .tab_index(0)
+        .flex_1()
+        .min_w_0()
+        .h(sizes.control_sm)
+        .px(sizes.fader_cap * 0.5)
+        .rounded(sizes.radius_sm)
+        .cursor_pointer()
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .child(way.absolute().size_full())
+                .child(bar().w_full().bg(look.fader_back))
+                .child(bar().w(relative(part)).bg(look.fader_fill))
+                .child(handle),
+        )
+        .focus_visible(|style| style.shadow(focus_ring(cx)))
+}
+
 /// The value, which a click lets the user type. `on` is whether the fader sets anything.
 pub fn value_button(
     id: impl Into<ElementId>,

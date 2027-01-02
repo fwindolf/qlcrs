@@ -7,7 +7,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{Command, PadLights, Show, Widget, WidgetId, WidgetKind};
+use qlcrs_core::{
+    Command, ConsoleSize, GrandMaster, PadLights, Show, Widget, WidgetId, WidgetKind,
+};
 use qlcrs_language::{text, tr, translate};
 
 use super::Console;
@@ -18,7 +20,7 @@ use super::sizes::{SizeFields, WidgetFields};
 use crate::settings::change;
 use crate::shared::choice::Choice;
 use crate::shared::dialog::ask;
-use crate::shared::feedback::{LightFields, States, kinds_of_light};
+use crate::shared::feedback::{LightFields, LightsChanged, States, kinds_of_light};
 use crate::shared::form::group;
 use crate::shared::trigger::{names_of, profile_of};
 use crate::theme::colours;
@@ -89,6 +91,17 @@ struct PadForm {
 }
 
 impl PadForm {
+    fn new(
+        lights: Option<Entity<LightFields>>,
+        own: Vec<(WidgetId, SharedString, SharedString)>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        if let Some(lights) = &lights {
+            cx.subscribe(lights, |_, _, _: &LightsChanged, cx| cx.notify()).detach();
+        }
+        Self { lights, own, common: BTreeSet::new() }
+    }
+
     fn draw_own(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let line = |(id, name, pad): &(WidgetId, SharedString, SharedString)| {
             let id = *id;
@@ -119,13 +132,66 @@ impl PadForm {
     }
 }
 
-struct Settings {
+pub struct Settings {
+    /// What the show had when they were shown, or kept last.
+    before: Before,
     /// Of [`TABS`].
     tab: usize,
     size: Entity<SizeFields>,
     widgets: Entity<WidgetFields>,
     pads: Entity<PadForm>,
     master: Entity<MasterFields>,
+}
+
+/// What of the settings belongs to the show.
+#[derive(Clone, PartialEq)]
+struct Before {
+    size: ConsoleSize,
+    usual: PadLights,
+    master: GrandMaster,
+    /// The buttons with lights of their own.
+    own: Vec<WidgetId>,
+}
+
+impl Before {
+    fn of(show: &Show, page: Option<WidgetId>) -> Self {
+        let usual = PadLights::usual(&show.console).unwrap_or_default();
+        let (size, master) = (size_now(show, page), show.grand_master);
+        Self { size, usual, master, own: exceptions(show, usual) }
+    }
+}
+
+/// Something was chosen, for who keeps it at once.
+pub struct Changed;
+
+impl EventEmitter<Changed> for Settings {}
+
+impl Settings {
+    fn new(
+        before: Before,
+        size: Entity<SizeFields>,
+        widgets: Entity<WidgetFields>,
+        pads: Entity<PadForm>,
+        master: Entity<MasterFields>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&size, |_, _, cx| cx.emit(Changed)).detach();
+        cx.observe(&widgets, |_, _, cx| cx.emit(Changed)).detach();
+        cx.observe(&pads, |_, _, cx| cx.emit(Changed)).detach();
+        cx.observe(&master, |_, _, cx| cx.emit(Changed)).detach();
+        Self { before, tab: 0, size, widgets, pads, master }
+    }
+
+    /// All but the pads, side by side.
+    pub fn console(&self) -> impl IntoElement + use<> {
+        let master = group(tr!("Grand master")).child(self.master.clone());
+        let show = v_flex().gap_3().child(self.size.clone()).child(master);
+        h_flex().items_start().gap_12().child(show).child(self.widgets.clone())
+    }
+
+    pub fn pads(&self) -> impl IntoElement + use<> {
+        self.pads.clone()
+    }
 }
 
 const TABS: [&str; 4] = [text!("General"), text!("Widgets"), text!("Pads"), text!("Grand Master")];
@@ -166,21 +232,9 @@ impl Render for PadForm {
 }
 
 impl Console {
-    pub(super) fn ask_for_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_for_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.has_asked = true;
-        let show = self.session.read(cx).ahead();
-        let usual = PadLights::usual(&show.console).unwrap_or_default();
-        let kinds = kinds(&show);
-        let lights = (!kinds.is_empty())
-            .then(|| cx.new(|cx| LightFields::new(&kinds, usual, States::Button, window, cx)));
-        let own = exceptions(&show, usual).into_iter();
-        let own = own.map(|id| (id, name_of(&show, id), pad_of(&show, id))).collect();
-        let pads = cx.new(|_| PadForm { lights, own, common: BTreeSet::new() });
-        let before = show.grand_master;
-        let master = cx.new(|cx| MasterFields::new(self.session.clone(), before, cx));
-        let size = cx.new(|cx| SizeFields::new(size_now(&show, self.sized_page(cx)), window, cx));
-        let widgets = cx.new(|cx| WidgetFields::new(window, cx));
-        let form = cx.new(|_| Settings { tab: 0, size, widgets, pads, master });
+        let form = self.settings(window, cx);
         let shown = form.clone();
         let this = cx.weak_entity();
         ask(
@@ -191,32 +245,66 @@ impl Console {
             window,
             cx,
             move |_, cx| {
-                let form = shown.read(cx);
-                let pads = form.pads.read(cx);
-                let new = pads.lights.as_ref().map(|lights| lights.read(cx).now());
-                let common = pads.common.clone();
-                if let Some(lights) = new.filter(|new| *new != usual) {
-                    change(cx, |settings| settings.pad_lights = Some(lights));
-                }
-                let form = shown.read(cx);
-                let master = form.master.read(cx).now(cx);
-                let size = form.size.read(cx).changed(cx);
-                let widgets = form.widgets.clone();
-                widgets.update(cx, |widgets, cx| widgets.keep(cx));
                 // The console may be closed by now.
-                _ = this.update(cx, |this, cx| {
-                    let page = this.sized_page(cx);
-                    let show = &this.session.read(cx).ahead();
-                    let pads = new.map(|new| change_pads(show, usual, new, &common));
-                    let mut commands = pads.unwrap_or_default();
-                    // Without a change, somebody else may have made one.
-                    let changed = (master != before).then_some(Command::SetGrandMaster(master));
-                    commands.extend(changed);
-                    commands.extend(size.and_then(|size| resize(show, page, size)));
-                    this.edit(tr!("Virtual Console settings").into(), commands, cx);
-                });
+                _ = this.update(cx, |this, cx| this.keep_settings(&shown, cx));
                 true
             },
         );
+    }
+
+    pub fn settings(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Settings> {
+        let show = self.session.read(cx).ahead();
+        let before = Before::of(&show, self.sized_page(cx));
+        let kinds = kinds(&show);
+        let lights = (!kinds.is_empty()).then(|| {
+            cx.new(|cx| LightFields::new(&kinds, before.usual, States::Button, window, cx))
+        });
+        let own = before.own.iter().copied();
+        let own = own.map(|id| (id, name_of(&show, id), pad_of(&show, id))).collect();
+        let pads = cx.new(|cx| PadForm::new(lights, own, cx));
+        let master = cx.new(|cx| MasterFields::new(self.session.clone(), before.master, cx));
+        let size = cx.new(|cx| SizeFields::new(before.size, window, cx));
+        let widgets = cx.new(|cx| WidgetFields::new(window, cx));
+        cx.new(|cx| Settings::new(before, size, widgets, pads, master, cx))
+    }
+
+    /// Whether the show still has what these settings began with.
+    pub fn is_up_to_date(&self, form: &Entity<Settings>, cx: &App) -> bool {
+        let show = self.session.read(cx).ahead();
+        form.read(cx).before == Before::of(&show, self.sized_page(cx))
+    }
+
+    pub fn keep_settings(&mut self, form: &Entity<Settings>, cx: &mut Context<Self>) {
+        let Settings { before, size, widgets, pads, master, .. } = form.read(cx);
+        let (before, widgets) = (before.clone(), widgets.clone());
+        let pads = pads.read(cx);
+        let new = pads.lights.as_ref().map(|lights| lights.read(cx).now());
+        let common = pads.common.clone();
+        let master = master.read(cx).now(cx);
+        let size = size.read(cx).now(cx);
+        if let Some(lights) = new.filter(|new| *new != before.usual) {
+            change(cx, |settings| settings.pad_lights = Some(lights));
+        }
+        widgets.update(cx, |widgets, cx| widgets.keep(cx));
+        let page = self.sized_page(cx);
+        let show = &self.session.read(cx).ahead();
+        let pads = new.map(|new| change_pads(show, before.usual, new, &common));
+        let mut commands = pads.unwrap_or_default();
+        // Without a change, somebody else may have made one.
+        let changed = (master != before.master).then_some(Command::SetGrandMaster(master));
+        commands.extend(changed);
+        commands.extend((size != before.size).then(|| resize(show, page, size)).flatten());
+        self.edit(tr!("Virtual Console settings").into(), commands, cx);
+        // The fields show the new lights, also if others are as frequent and count as the usual ones.
+        let usual = new.unwrap_or(before.usual);
+        let before = Before { usual, ..Before::of(&self.session.read(cx).ahead(), page) };
+        form.update(cx, |form, cx| {
+            form.before = before;
+            form.pads.update(cx, |pads, _| {
+                // They are like the others now, and what an undo takes back must not be made again.
+                let common = std::mem::take(&mut pads.common);
+                pads.own.retain(|(id, ..)| !common.contains(id));
+            });
+        });
     }
 }

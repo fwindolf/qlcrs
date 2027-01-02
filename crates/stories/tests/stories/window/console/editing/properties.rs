@@ -405,6 +405,40 @@ fn feedback_defaults() {
         screen.click(on(B), cx);
         screen.wait(cx, |_| device.got("light", "8 21 0"));
     });
+    with_controller("story-feedback-defaults-page", |_, screen, cx| {
+        pads_beside_the_console(screen, cx);
+    });
+}
+
+/// Where the settings are a page that stays open, closing it changes nothing more, also if the lights of `B` are now
+/// as frequent as the common ones.
+fn pads_beside_the_console(screen: &Screen, cx: &mut TestAppContext) {
+    let kinds = |session: &Session| {
+        [A, B].map(|id| trigger(session, id).control.map(|control| control.feedback.on.variant))
+    };
+    let lit = |x, channel, variant| {
+        let mut widget = toggle(x, WARM);
+        let mut pad = control(channel);
+        pad.feedback.on = Signal { value: 21, variant };
+        if let WidgetKind::Button(button) = &mut widget.kind {
+            button.trigger.control = Some(pad);
+        }
+        widget
+    };
+    let pads = [(A, lit(10, 7, None)), (B, lit(100, 8, Some(0)))];
+    let commands = pads.map(|(id, widget)| Command::PutWidget(id, widget)).into();
+    apply(screen, commands, cx);
+    screen.wait(cx, |session| kinds(session) == [Some(None), Some(Some(0))]);
+    screen.show_modern(cx);
+    screen.click("settings", cx);
+    screen.click("settings-pads", cx);
+    choose(screen, ("light", 1_usize), 2, cx);
+    screen.wait(cx, |session| kinds(session) == [Some(Some(6)), Some(Some(0))]);
+    screen.click("close-settings", cx);
+    settle(screen, cx);
+    undo(screen, cx);
+    // One step takes back all that was sent.
+    screen.wait(cx, |session| kinds(session) == [Some(None), Some(Some(0))]);
 }
 
 fn feedback_defaults_next_show() {

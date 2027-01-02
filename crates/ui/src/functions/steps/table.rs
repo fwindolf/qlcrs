@@ -13,13 +13,14 @@ use qlcrs_language::{text, tr, translate};
 
 use super::StepsEditor;
 use super::rules::{Part, Plays, Step, Steps};
+use super::shape::Shape;
 use crate::icons::QlcIcon;
 use crate::shared::duration;
 use crate::shared::function_rows::hint_sign;
 use crate::shared::function_tree::{kind_of, name_of};
 use crate::shared::look::{Hint, Look, hint_of, hint_of_values};
 use crate::shared::parts::{number, play_sign};
-use crate::theme::colours;
+use crate::theme::{Colours, colours, sizes};
 
 /// What can be typed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,12 @@ pub enum Cell {
 }
 
 const FUNCTION: usize = 1;
+/// A time or note beside the inspector, in rems.
+const TIGHT: f32 = 4.75;
+const TIGHT_TIME: f32 = 5.75;
+/// The times as a picture.
+const PICTURE: f32 = 6.5;
+const PICTURE_HEIGHT: f32 = 0.875;
 /// The columns from the third one on, with the names of QLC+. Widths are in parts of the text size.
 const CELLS: [(Cell, &str, f32); 5] = [
     (Cell::Time(Part::FadeIn), text!("Fade In"), 6.5),
@@ -42,6 +49,7 @@ struct Row {
     icon: Option<QlcIcon>,
     name: SharedString,
     hint: Hint,
+    shape: Shape,
 }
 
 pub struct Rows {
@@ -49,6 +57,11 @@ pub struct Rows {
     input: Entity<InputState>,
     steps: Steps,
     rows: Vec<Row>,
+    /// Whether a column has the times as a picture, and how long the longest step is.
+    has_picture: bool,
+    /// The inspector beside the list leaves less room for the columns.
+    is_tight: bool,
+    longest: u32,
     typing: Option<(usize, Cell)>,
     /// The step that is on stage.
     current: Option<usize>,
@@ -65,6 +78,9 @@ impl Rows {
             input,
             steps: Steps::default(),
             rows: Vec::new(),
+            has_picture: false,
+            is_tight: false,
+            longest: 0,
             typing: None,
             current: None,
             tempo: Tempo::default(),
@@ -76,23 +92,31 @@ impl Rows {
     pub fn show(&mut self, show: &Show, steps: Steps, tempo: Tempo, typing: Option<(usize, Cell)>) {
         let looks: BTreeMap<_, _> =
             (show.fixtures.iter()).map(|(&id, fixture)| (id, Look::new(show, fixture))).collect();
-        let row = |step: &Step| match &step.plays {
+        let row = |(place, step): (usize, &Step)| match &step.plays {
             Plays::Function(id) => {
                 let function = show.functions.get(id);
                 Row {
                     icon: function.map(|function| kind_of(&function.kind).icon),
                     name: function.map_or(tr!("Missing").into(), |it| name_of(*id, it).into()),
                     hint: hint_of(show, &looks, *id),
+                    shape: Shape::of(&steps, place),
                 }
             }
             Plays::Values(values) => Row {
                 icon: None,
                 name: SharedString::default(),
                 hint: hint_of_values(&looks, values),
+                shape: Shape::of(&steps, place),
             },
         };
-        self.rows = steps.list.iter().map(row).collect();
+        self.rows = steps.list.iter().enumerate().map(row).collect();
+        self.longest = self.rows.iter().filter_map(|row| row.shape.end()).max().unwrap_or(0);
         (self.steps, self.tempo, self.typing) = (steps, tempo, typing);
+    }
+
+    pub fn arrange(&mut self, is_tight: bool, has_picture: bool) {
+        (self.is_tight, self.has_picture) = (is_tight, has_picture);
+        self.widths.clear();
     }
 
     /// The step that is on stage.
@@ -134,14 +158,18 @@ impl Rows {
         column == FUNCTION || matches!(self.cell(column), Some((Cell::Note, ..)))
     }
 
+    fn first_cell(&self) -> usize {
+        FUNCTION + 1 + usize::from(self.has_picture)
+    }
+
     fn cell(&self, column: usize) -> Option<(Cell, &'static str, f32)> {
-        CELLS.get(column.checked_sub(FUNCTION + 1)?).copied()
+        CELLS.get(column.checked_sub(self.first_cell())?).copied()
     }
 }
 
 impl TableDelegate for Rows {
     fn columns_count(&self, _: &App) -> usize {
-        FUNCTION + 1 + CELLS.len()
+        self.first_cell() + CELLS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -150,9 +178,13 @@ impl TableDelegate for Rows {
 
     fn column(&self, index: usize, _: &App) -> Column {
         let (name, width) = match self.cell(index) {
-            Some((_, name, width)) => (name, width),
-            None if index == FUNCTION => (text!("Function"), 14.0),
-            None => (text!("Step"), 4.0),
+            Some((Cell::Time(_), name, _)) if self.has_picture => (name, TIGHT_TIME),
+            Some((_, name, width)) => (name, if self.is_tight { TIGHT } else { width }),
+            None if index == FUNCTION => {
+                (text!("Function"), if self.is_tight { 9.0 } else { 14.0 })
+            }
+            None if index > FUNCTION => (text!("Times"), PICTURE),
+            None => (text!("Step"), if self.is_tight { 3.5 } else { 4.0 }),
         };
         let paddings = Edges { left: px(8.0), right: px(8.0), ..Edges::default() };
         let kept = self.widths.get(index).copied().flatten().filter(|_| !self.fills(index));
@@ -169,6 +201,7 @@ impl TableDelegate for Rows {
         match self.cell(index) {
             Some((cell, ..)) => self.text(row, cell).map(Into::into),
             None if index == FUNCTION => self.rows.get(row).map(|row| row.name.clone()),
+            None if index > FUNCTION => None,
             None => Some((row + 1).to_string().into()),
         }
     }
@@ -182,6 +215,21 @@ impl TableDelegate for Rows {
     ) -> impl IntoElement {
         let Some(line) = self.rows.get(row) else { return Empty.into_any_element() };
         let Some((cell, name, _)) = self.cell(index) else {
+            if index > FUNCTION {
+                let (shape, longest) = (line.shape, self.longest);
+                let Colours { well, ink_muted, .. } = *colours(cx);
+                let paint = move |area, (), window: &mut Window, _: &mut App| {
+                    shape.paint(longest, area, ink_muted, window);
+                };
+                let picture = div()
+                    .w_full()
+                    .h(rems(PICTURE_HEIGHT))
+                    .rounded(sizes(cx).radius_track)
+                    .bg(well)
+                    .overflow_hidden()
+                    .child(canvas(|_, _, _| (), paint).size_full());
+                return h_flex().size_full().child(picture).into_any_element();
+            }
             if index != FUNCTION {
                 let is_current = self.current == Some(row);
                 return h_flex()

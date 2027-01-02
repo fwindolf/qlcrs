@@ -6,12 +6,15 @@ use gpui_kit::{
     PlatformInput, TestAppContext, point, px, size,
 };
 use qlcrs_core::{
-    ChannelsGroup, ChannelsGroupId, Command, FixtureId, FunctionId, FunctionKind, GroupInput,
-    LiveAction,
+    ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId, Colour, Command, DefKey, Fixture,
+    FixtureDef, FixtureId, FixtureMode, FunctionId, FunctionKind, GroupInput, LiveAction,
 };
 
+use super::channels::Aspect;
 use crate::session::{ControlUsed, Session, Status};
+use crate::settings::Skin;
 use crate::testing::{Screen, open};
+use crate::theme::change_skin;
 
 const SCENE: FunctionId = FunctionId(23);
 
@@ -444,4 +447,105 @@ fn nothing_loses_what_a_controller_has_moved(cx: &mut TestAppContext) {
     assert_eq!(screen.session.read_with(cx, |it, _| values(it)), [140, 140, 5]);
     screen.press(&["main-shift-z"], cx);
     screen.wait(cx, |session| values(session) == [150, 150, 5]);
+}
+
+/// The scene in the table of the modern look.
+fn open_table(name: &str, cx: &mut TestAppContext) -> Screen {
+    let (screen, _) = open(name, cx);
+    cx.update(|cx| change_skin(Skin::Modern, cx));
+    screen.session.update(cx, |session, _| session.scene_tools.shows_faders = false);
+    // Nobody knows what the one in the file is.
+    let parts =
+        [Some(Colour::Red), Some(Colour::Green), Some(Colour::Blue), Some(Colour::White), None];
+    let channels = parts.map(|colour| ChannelDef {
+        name: format!("{colour:?}"),
+        group: ChannelGroup::Intensity,
+        colour,
+        ..ChannelDef::default()
+    });
+    let mode =
+        FixtureMode { name: "All".into(), channels: (0..5).collect(), ..FixtureMode::default() };
+    let def = FixtureDef {
+        manufacturer: "Acme".into(),
+        model: "Mixer".into(),
+        kind: "Color Changer".into(),
+        author: "Somebody".into(),
+        channels: channels.into(),
+        modes: vec![mode],
+        ..FixtureDef::default()
+    };
+    screen.session.update(cx, |session, cx| {
+        let front = session.now().show.fixtures[&FRONT].clone();
+        let front = Fixture { def: DefKey::of(&def), mode: "All".into(), ..front };
+        let commands = vec![Command::PutDefinition(def.into()), Command::PutFixture(FRONT, front)];
+        session.edit("Change the type".into(), commands, cx);
+    });
+    screen.wait(cx, |session| session.now().show.fixtures[&FRONT].mode == "All");
+    screen.click(("function", SCENE.0 as usize), cx);
+    screen
+}
+
+fn front(session: &Session) -> Vec<Option<u8>> {
+    let scene = session.now().show.functions[&SCENE].scene().unwrap();
+    let values = scene.values.get(&FRONT);
+    (0..4).map(|at| values.and_then(|values| values.get(&at)).copied()).collect()
+}
+
+#[gpui_kit::test]
+fn the_table_sets_what_is_picked_beside_it(cx: &mut TestAppContext) {
+    let screen = open_table("table-pick", cx);
+    screen.show_modern(cx);
+    screen.click(("scene-fixture", FRONT.0 as usize), cx);
+    screen.click(("swatch", 0xff8000_usize), cx);
+    screen.wait(cx, |session| front(session)[..3] == [Some(255), Some(128), Some(0)]);
+    // The handle goes where the pointer is.
+    screen.click("fader-0-0", cx);
+    screen.wait(cx, |session| front(session)[0].is_some_and(|red| (120..=135).contains(&red)));
+    screen.click("value-0-2", cx);
+    screen.write("77", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| front(session)[2] == Some(77));
+    // All of a kind at once, and back.
+    screen.click(("aspect", Aspect::Colour as usize), cx);
+    screen.wait(cx, |session| front(session).iter().all(Option::is_some));
+    screen.click(("aspect", Aspect::Colour as usize), cx);
+    screen.wait(cx, |session| front(session) == [None; 4]);
+    // What is not set can still be opened, and then picked.
+    screen.click(("section", Aspect::Colour as usize), cx);
+    screen.click(("swatch", 0x0000ff_usize), cx);
+    screen.wait(cx, |session| front(session) == [Some(0), Some(0), Some(255), None]);
+}
+
+#[gpui_kit::test]
+fn a_colour_that_is_let_go_by_escape_changes_nothing(cx: &mut TestAppContext) {
+    let screen = open_table("table-escape", cx);
+    screen.click(("scene-fixture", FRONT.0 as usize), cx);
+    let before = screen.session.read_with(cx, |session, _| front(session));
+    let mut drag = |escape: bool| {
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let pad = window.find("colour-pad").bounds();
+            let button = MouseButton::Left;
+            let down = MouseDownEvent { button, position: pad.center(), ..Default::default() };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.render_frame(cx);
+            if escape {
+                window.press("escape", cx);
+                window.render_frame(cx);
+            }
+            // Green, a third of the way, and not white at all.
+            let position = point(pad.left() + pad.size.width / 3.0, pad.top());
+            let moved =
+                MouseMoveEvent { position, pressed_button: Some(button), ..Default::default() };
+            window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+            let up = MouseUpEvent { button, position, ..Default::default() };
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        })
+        .unwrap();
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| front(session))
+    };
+    assert_eq!(drag(true), before);
+    let after = drag(false);
+    assert!(after[0] < after[1] && after[2] < after[1], "{after:?}");
 }
