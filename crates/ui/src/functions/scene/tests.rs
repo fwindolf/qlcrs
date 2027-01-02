@@ -6,9 +6,9 @@ use gpui_kit::{
     PlatformInput, TestAppContext, VisualTestContext, point, px, size,
 };
 use qlcrs_core::{
-    CentralColour, CentralColourId, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId,
-    Colour, Command, DefKey, Fixture, FixtureDef, FixtureId, FixtureMode, FunctionId, FunctionKind,
-    GroupInput, LiveAction, Values,
+    Capability, CentralColour, CentralColourId, ChannelDef, ChannelGroup, ChannelsGroup,
+    ChannelsGroupId, Colour, Command, DefKey, Fixture, FixtureDef, FixtureId, FixtureMode,
+    FunctionId, FunctionKind, GroupInput, LiveAction, Shows, Values,
 };
 
 use super::channels::Aspect;
@@ -490,10 +490,6 @@ fn nothing_loses_what_a_controller_has_moved(cx: &mut TestAppContext) {
 
 /// The scene in the table of the modern look.
 fn open_table(name: &str, cx: &mut TestAppContext) -> Screen {
-    let (screen, _) = open(name, cx);
-    cx.update(|cx| change_skin(Skin::Modern, cx));
-    screen.session.update(cx, |session, _| session.scene_tools.shows = SceneShows::Table);
-    // Nobody knows what the one in the file is.
     let parts =
         [Some(Colour::Red), Some(Colour::Green), Some(Colour::Blue), Some(Colour::White), None];
     let channels = parts.map(|colour| ChannelDef {
@@ -502,14 +498,23 @@ fn open_table(name: &str, cx: &mut TestAppContext) -> Screen {
         colour,
         ..ChannelDef::default()
     });
-    let mode =
-        FixtureMode { name: "All".into(), channels: (0..5).collect(), ..FixtureMode::default() };
+    open_table_with(channels.into(), name, cx)
+}
+
+/// The fixture at the front has these channels.
+fn open_table_with(channels: Vec<ChannelDef>, name: &str, cx: &mut TestAppContext) -> Screen {
+    let (screen, _) = open(name, cx);
+    cx.update(|cx| change_skin(Skin::Modern, cx));
+    screen.session.update(cx, |session, _| session.scene_tools.shows = SceneShows::Table);
+    // Nobody knows what the one in the file is.
+    let all = (0..channels.len()).collect();
+    let mode = FixtureMode { name: "All".into(), channels: all, ..FixtureMode::default() };
     let def = FixtureDef {
         manufacturer: "Acme".into(),
         model: "Mixer".into(),
         kind: "Color Changer".into(),
         author: "Somebody".into(),
-        channels: channels.into(),
+        channels,
         modes: vec![mode],
         ..FixtureDef::default()
     };
@@ -652,4 +657,51 @@ fn a_step_follows_a_central_colour_beside_the_table(cx: &mut TestAppContext) {
     // The same channels in the other step, which keeps its own colour.
     let filled = [&first[..], &[0]].concat();
     assert_eq!(screen.session.read_with(cx, |session, _| steps(session)[0].clone()), (filled, 0));
+}
+
+/// Gives the fixture at the front a central orange, with the button beside the tiles.
+fn follow_orange(screen: &Screen, cx: &mut TestAppContext) {
+    screen.show_modern(cx);
+    screen.session.update(cx, |session, cx| {
+        let colour =
+            CentralColour { name: "Colour 1".into(), rgb: 0xff8000, ..CentralColour::default() };
+        let command = Command::PutCentralColour(CentralColourId(1), colour);
+        session.edit("Add a colour".into(), vec![command], cx);
+    });
+    screen.wait(cx, |session| !session.now().show.central_colours.is_empty());
+    screen.click(("scene-fixture", FRONT.0 as usize), cx);
+    screen.click("follow-colour", cx);
+    screen.settle(cx);
+    screen.click(("follow", 1_usize), cx);
+}
+
+#[gpui_kit::test]
+fn a_scene_follows_a_central_colour_in_a_wide_window(cx: &mut TestAppContext) {
+    let screen = open_table("scene-follows", cx);
+    follow_orange(&screen, cx);
+    screen.wait(cx, |session| front(session)[..3] == [Some(255), Some(128), Some(0)]);
+}
+
+/// It has no field to mix a colour in.
+#[gpui_kit::test]
+fn a_colour_wheel_follows_a_central_colour_in_a_wide_window(cx: &mut TestAppContext) {
+    let range = |min, max, name: &str, rgb| Capability {
+        min,
+        max,
+        name: name.into(),
+        shows: Some(Shows::Colour(rgb, None)),
+        ..Capability::default()
+    };
+    let wheel = ChannelDef {
+        name: "Wheel".into(),
+        group: ChannelGroup::Colour,
+        capabilities: vec![range(0, 9, "White", 0xff_ffff), range(10, 19, "Orange", 0xff_8000)],
+        ..ChannelDef::default()
+    };
+    // The show sets more channels of it.
+    let other = ChannelDef { name: "Other".into(), ..ChannelDef::default() };
+    let channels = [vec![wheel], vec![other; 4]].concat();
+    let screen = open_table_with(channels, "wheel-follows", cx);
+    follow_orange(&screen, cx);
+    screen.wait(cx, |session| front(session)[0].is_some_and(|at| (10..=19).contains(&at)));
 }

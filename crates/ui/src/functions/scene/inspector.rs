@@ -166,14 +166,15 @@ impl SceneEditor {
     fn pads(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let colour = self.colour_pad(cx).map(IntoElement::into_any_element);
         let position = self.position_pad(cx).map(IntoElement::into_any_element);
-        let pads = [(Aspect::Colour, colour), (Aspect::Position, position)];
+        let central = self.central_button(cx).map(IntoElement::into_any_element);
+        let pads = [(Aspect::Colour, colour, central), (Aspect::Position, position, None)];
         let line = colours(cx).line;
         pads.into_iter()
-            .filter_map(|(aspect, pad)| {
+            .filter(|(_, pad, more)| pad.is_some() || more.is_some())
+            .map(|(aspect, pad, more)| {
                 let name = div().font_medium().child(aspect.name());
-                let pad =
-                    v_flex().p_3().gap_2().border_t_1().border_color(line).child(name).child(pad?);
-                Some(pad.into_any_element())
+                let part = v_flex().p_3().gap_2().border_t_1().border_color(line);
+                part.child(name).children(pad).children(more).into_any_element()
             })
             .collect()
     }
