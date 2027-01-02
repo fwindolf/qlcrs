@@ -736,7 +736,8 @@ fn the_scan_of_the_room_goes_along_and_is_found_from_another_folder() {
 
     fs::create_dir(folder.0.join("other")).unwrap();
     running.save("other/new.qxw", &own).unwrap();
-    let file = folder.0.join("scans/room.ply").display().to_string();
+    // As QLC+ writes it, on Windows too.
+    let file = format!("{}/scans/room.ply", folder.0.display());
     let opened = folder.open("other/new.qxw", &own).show.scan.clone();
     assert_eq!(opened, Some(RoomScan { file, ..scan }));
 }
