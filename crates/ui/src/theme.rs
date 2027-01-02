@@ -201,9 +201,11 @@ pub fn offers_batches(cx: &App) -> bool {
     skin(cx) == Skin::Modern
 }
 
-/// The same for the colours that are chosen in one place. Who has them in the show needs them in Classic, too.
+/// For the colours that are chosen in one place. Without it, Classic has them only in a show that uses them.
+const CLASSIC_OFFERS_CENTRAL_COLOURS: bool = true;
+
 pub fn offers_central_colours(show: &Show, cx: &App) -> bool {
-    skin(cx) == Skin::Modern || !show.central_colours.is_empty()
+    CLASSIC_OFFERS_CENTRAL_COLOURS || skin(cx) == Skin::Modern || !show.central_colours.is_empty()
 }
 
 pub fn skin(cx: &App) -> Skin {

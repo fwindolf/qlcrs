@@ -47,7 +47,7 @@ The app has two looks, and the button beside the one for light and dark switches
 - The track of a slider on the console takes the colour of the text where the user chose a background. In classic it is grey and blue on any colour, as in QLC+ 4.
 - Panels and cards of the UI kit have a shadow.
 - The monitor window has a 3D view. Classic stays as QLC+ 4, which has none.
-- Central colours have a button in Functions and above the faders of a scene. Classic has them only in a show that uses them.
+- Central colours have a button in Functions and above the faders of a scene.
 - Controllers are drawn from their layouts, and the feedback of a key only offers what the key can show. `shows_layouts` in `shared/controller.rs` is the one place that decides this.
 - Each icon has one quiet colour for what it is about, or a few. None of them is `live` or `edit`.
 
