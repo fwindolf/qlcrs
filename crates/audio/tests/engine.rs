@@ -114,7 +114,14 @@ fn tells_what_a_file_is() {
     };
     let song = folder.path().join("song.wav");
     assert_eq!(ask(Request::SoundInfo(song.clone())), Ok(Answer::SoundInfo(info)));
-    let silence = Waveform { step_ms: 20, left: vec![0; 50], right: None };
+    let silence = Waveform {
+        step_ms: 20,
+        left: vec![0; 50],
+        right: None,
+        loudness: vec![0; 50],
+        spectrum: SoundSpectrum { step_ms: 40, levels: vec![0; 25 * SoundSpectrum::BANDS] },
+        changes: Vec::new(),
+    };
     assert_eq!(ask(Request::Waveform(song)), Ok(Answer::Waveform(silence)));
     let project = folder.path().join("show.qxw");
     let error = ask(Request::SoundInfo(project.clone())).unwrap_err();

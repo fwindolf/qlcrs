@@ -9,6 +9,12 @@ use qlcrs_core::{
     Chaser, ChaserStep, Speed, SpeedSource, Tempo, Timeline, TimelineItem, Timing, Track,
 };
 
+use qlcrs_api::Request;
+use qlcrs_ui::session::Status;
+use qlcrs_ui::settings::Skin;
+use qlcrs_ui::theme::skin;
+use qlcrs_web::testing::start_engine_with;
+
 use super::project::{double_click, other_windows};
 use super::*;
 
@@ -40,6 +46,8 @@ pub fn tests() -> Vec<Test> {
         show_grid_division,
         show_zoom,
         show_waveform,
+        show_sound_picture,
+        show_sound_changes,
         show_steps_on_item,
         show_edit_item,
         show_play,
@@ -760,23 +768,143 @@ fn show_zoom() {
     });
 }
 
-fn show_waveform() {
-    on_timeline("story-show-wave", |screen, cx| {
+/// A sound of three seconds on the second track, which starts at second 30.
+fn on_sound(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
+    on_timeline(name, |screen, cx| {
         point_at(screen, 1, 30_000, cx);
         screen.click("new-audio", cx);
         cx.simulate_path_prompt_response(|_| Some(vec![whole("short-rain.ogg")]));
         screen.wait(cx, |session| starts(session, 1).len() == 2);
-        let wave = SharedString::from("wave-1-1");
-        assert!(!is_there(screen, wave.clone(), cx), "only if somebody wants it, as in QLC+");
+        story(screen, cx);
+    });
+}
+
+/// Chooses in one of the last two menus of the sound, each counted from the end.
+fn choose_for_sound(screen: &Screen, menu: usize, entry: usize, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.right_click(on(1, 1), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let keys = [&vec!["up"; menu][..], &["right"], &vec!["up"; entry][..], &["enter"]].concat();
+    screen.press(&keys, cx);
+}
+
+const PICTURES: usize = 2;
+const CHANGES: usize = 1;
+
+fn show_waveform() {
+    on_sound("story-show-wave", |screen, cx| {
+        choose_for_sound(screen, PICTURES, 7, cx);
+        assert!(!is_there(screen, "wave-1-1", cx));
+        // The left side, the right one and both.
+        for entry in [6, 5, 4] {
+            choose_for_sound(screen, PICTURES, entry, cx);
+            until_there(screen, "wave-1-1", cx);
+        }
+    });
+}
+
+fn show_sound_picture() {
+    on_sound("story-show-sound-picture", |screen, cx| {
+        // Until somebody chooses, only the modern look draws anything, because QLC+ does not.
+        if cx.update(|cx| skin(cx)) == Skin::Modern {
+            until_there(screen, "wave-1-1", cx);
+        } else {
+            assert!(!is_there(screen, "wave-1-1", cx));
+        }
+        for entry in [3, 2, 1] {
+            choose_for_sound(screen, PICTURES, entry, cx);
+            until_there(screen, "wave-1-1", cx);
+        }
+        // The next sound has the same picture, and nobody has to ask for it.
+        point_at(screen, 1, 45_000, cx);
+        screen.click("new-audio", cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![whole("short-wind.ogg")]));
+        screen.wait(cx, |session| starts(session, 1).len() == 3);
+        until_there(screen, "wave-1-2", cx);
+        // One that cannot be read says so.
+        point_at(screen, 1, 52_000, cx);
+        screen.click("new-audio", cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![whole("short-unheard.ogg")]));
+        until_there(screen, "unheard-1-3", cx);
+        assert!(!is_there(screen, "unheard-1-2", cx));
+    });
+    sound_after_lost_engine();
+}
+
+/// The engine ends while it listens, which says nothing about the file.
+fn sound_after_lost_engine() {
+    on_sound("story-sound-lost-engine", |screen, cx| {
+        let show = screen.session.read_with(cx, |session, _| session.now().show.functions.clone());
+        point_at(screen, 1, 45_000, cx);
+        screen.click("new-audio", cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![whole("short-slow.ogg")]));
+        screen.wait(cx, |session| starts(session, 1).len() == 3);
+        choose_for_sound(screen, PICTURES, 3, cx);
+        screen.session.update(cx, |session, cx| session.ask(Request::Shutdown, cx));
+        screen.wait(cx, |session| matches!(session.status, Status::Lost(_)));
+        cx.run_until_parked();
+        let socket = start_engine_with("story-sound-next-engine", |name| {
+            (name == "Audio").then(|| env!("CARGO_BIN_EXE_sounds").into())
+        });
+        screen.session.update(cx, |session, _| session.launch.socket = socket);
+        screen.wait(cx, |session| {
+            session.status == Status::Connected && session.now().project.is_some()
+        });
+        // A show comes after what it plays.
+        let (shows, others): (Vec<_>, Vec<_>) = show
+            .into_iter()
+            .partition(|(_, function)| matches!(function.kind, FunctionKind::Timeline(_)));
+        let all = others.into_iter().chain(shows);
+        let commands = all.map(|(id, function)| Command::PutFunction(id, function));
+        apply(screen, commands.collect(), cx);
+        until_there(screen, "wave-1-1", cx);
+    });
+}
+
+fn show_sound_changes() {
+    on_sound("story-show-sound-changes", |screen, cx| {
+        let drag_to = |ms: u32, cx: &mut TestAppContext| {
+            let now = screen.session.read_with(cx, |session, _| starts(session, 0)[0].1);
+            drag(screen, (0, now + 3000), (0, ms + 3000), cx);
+        };
+        let starts_at = |ms: u32, cx: &mut TestAppContext| {
+            screen.wait(cx, |session| starts(session, 0) == [(STEPS, ms)]);
+            screen.wait_until_taken(cx);
+        };
+        screen.click("snap-items", cx);
+        choose_for_sound(screen, CHANGES, 2, cx);
+        until_there(screen, "changes-1-1", cx);
+        // The sound is louder from second 32 on. At second 31 is only one weak hit.
+        drag_to(32_250, cx);
+        starts_at(32_000, cx);
+        drag_to(31_250, cx);
+        starts_at(31_250, cx);
+        choose_for_sound(screen, CHANGES, 1, cx);
+        drag_to(30_750, cx);
+        starts_at(31_000, cx);
+        // A text goes there, too, but not where one is already.
+        screen.session.update(cx, |session, cx| {
+            let mut function = session.now().show.functions[&EVENING].clone();
+            let FunctionKind::Timeline(timeline) = &mut function.kind else { unreachable!() };
+            timeline.notes = [(32_000, "Loud".into()), (40_000, "Later".into())].into();
+            session.edit("Texts".into(), vec![Command::PutFunction(EVENING, function)], cx);
+        });
+        screen.wait(cx, |session| timeline(session, EVENING).notes.len() == 2);
+        screen.wait_until_taken(cx);
+        let way = at(screen, 0, 32_250, cx).x - at(screen, 0, 40_000, cx).x;
         cx.update_window(screen.window, |_, window, cx| {
             window.render_frame(cx);
-            window.right_click(on(1, 1), cx);
+            let text = window.find("show-text-40000").bounds();
+            let from = gpui_kit::point(text.left() + px(5.0), text.center().y);
+            window.drag(from, from + gpui_kit::point(way, px(0.0)), cx);
         })
         .unwrap();
-        cx.run_until_parked();
-        // The last entry, and the last one in it.
-        screen.press(&["up", "right", "up", "enter"], cx);
-        until_there(screen, wave, cx);
+        screen.wait(cx, |session| timeline(session, EVENING).notes.contains_key(&32_250));
+        choose_for_sound(screen, CHANGES, 3, cx);
+        assert!(!is_there(screen, "changes-1-1", cx));
     });
 }
 

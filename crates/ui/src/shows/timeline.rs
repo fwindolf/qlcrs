@@ -11,7 +11,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{FOREVER, FunctionKind, TimelineItem, Waveform};
+use qlcrs_core::{FOREVER, TimelineItem};
 use qlcrs_language::tr;
 
 use super::edits::{Look, Spot};
@@ -25,7 +25,9 @@ use crate::shared::duration;
 use crate::shared::follow::follow_mouse;
 use crate::shared::parts::{focus_ring, line_switch, tool};
 use crate::shared::scaled::unit;
-use crate::shared::wave::{Sides, draw_wave};
+use crate::shared::wave::{
+    Heard, MarkedChanges, Place, SoundPicture, marked_changes, shown_picture,
+};
 use crate::theme::{colours, readable_on, sizes, skin};
 
 const HEADERS: Rems = rems(12.0);
@@ -81,6 +83,15 @@ pub(super) enum Held {
         /// Where it starts now, once it was moved.
         to: Option<u32>,
     },
+}
+
+/// What is drawn of a sound on its item.
+struct Sounding {
+    heard: Arc<Heard>,
+    picture: SoundPicture,
+    marked: MarkedChanges,
+    ground: Rgba,
+    is_off: bool,
 }
 
 /// What all items need to know of the window.
@@ -352,11 +363,12 @@ impl Shows {
         let board = self.board.as_ref().filter(|_| settings(cx).snaps_to_items);
         let edges = board.map(|board| {
             let mut edges = board.edges(item);
+            edges.extend(self.times_of_changes(item, cx));
+            edges.push(self.cursor);
             if let Some(Held::Note { .. }) = &self.held {
                 // Two texts cannot start at the same time.
                 edges.retain(|edge| board.note(*edge).is_none());
             }
-            edges.push(self.cursor);
             edges
         });
         let place = ms.saturating_sub(grip);
@@ -565,6 +577,10 @@ impl Shows {
             .w(px(2.0))
             .h_full()
             .bg(if plays { colours(cx).live_ink } else { colours(cx).ink })
+            // A spectrogram is as dark as the line in the light theme.
+            .when(shown_picture(cx) == SoundPicture::Spectrogram, |line| {
+                line.ml(px(-2.0)).w(px(4.0)).border_x_1().border_color(colours(cx).ground)
+            })
     }
 
     fn draw_ruler(
@@ -837,7 +853,28 @@ impl Shows {
             .as_ref()
             .filter(|_| is_selected)
             .and_then(|(_, editor)| editor.steps()?.read(cx).selected_step(cx));
-        let sound = self.sound_of(item, look);
+        let wave = item.and_then(|item| self.wave_of(item));
+        let picture = shown_picture(cx);
+        let marked = marked_changes(cx);
+        let sound = match wave {
+            Some(Wave::Known(heard)) => Some(heard.clone()),
+            _ => None,
+        };
+        let sound = sound
+            .filter(|_| picture != SoundPicture::None || marked != MarkedChanges::None)
+            .map(|heard| Sounding { heard, picture, marked, ground: fill, is_off: is_muted });
+        let is_covered =
+            sound.is_some() && matches!(picture, SoundPicture::Spectrogram | SoundPicture::Tones);
+        let is_awaited = look.is_audio
+            && !matches!(wave, Some(Wave::Known(_) | Wave::Failed(_)))
+            && (picture != SoundPicture::None || marked != MarkedChanges::None);
+        let behind_text = if is_muted { colours(cx).ground } else { fill };
+        let problem = match wave {
+            Some(Wave::Failed(reason)) => Some(reason.clone()),
+            _ => None,
+        };
+        let about =
+            problem.iter().fold(about, |about, problem| format!("{about}\n{problem}").into());
         let width = self.scale.x(shown_end(look) - look.start).max(4.0);
         let id = format!("show-item-{}-{}", spot.track, spot.item);
         div()
@@ -866,9 +903,15 @@ impl Shows {
             .when(seen.has_tooltips, |it| {
                 it.tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
             })
-            .children(sound.is_some().then(|| {
-                let id = format!("wave-{}-{}", spot.track, spot.item);
-                div().id(SharedString::from(id)).test_support().absolute().size_full()
+            .children(sound.iter().flat_map(|sound| {
+                let parts = [
+                    ("wave", sound.picture != SoundPicture::None),
+                    ("changes", sound.marked != MarkedChanges::None),
+                ];
+                parts.into_iter().filter(|(_, is_drawn)| *is_drawn).map(|(part, _)| {
+                    let id = format!("{part}-{}-{}", spot.track, spot.item);
+                    div().id(SharedString::from(id)).test_support().absolute().size_full()
+                })
             }))
             .child(self.draw_inside(look.clone(), sound, step, ink, cx).absolute().size_full())
             .children(edge)
@@ -879,6 +922,11 @@ impl Shows {
                     .px_1()
                     .gap_1()
                     .children(is_taken.then(|| Icon::new(IconName::TriangleAlert).xsmall()))
+                    .children(problem.map(|_| {
+                        let id = format!("unheard-{}-{}", spot.track, spot.item);
+                        let icon = Icon::new(IconName::TriangleAlert).xsmall();
+                        div().id(SharedString::from(id)).test_support().child(icon)
+                    }))
                     .children(
                         item.filter(|item| item.is_locked)
                             .map(|_| QlcIcon::Lock.image_in(ink).size_3()),
@@ -887,30 +935,23 @@ impl Shows {
                     .child(
                         div()
                             .truncate()
-                            .when(settings(cx).has_low_tracks && !is_muted, |it| it.bg(fill))
+                            .when(is_covered, |it| it.rounded(sizes(cx).radius_sm).px_1())
+                            .when(is_covered || settings(cx).has_low_tracks && !is_muted, |it| {
+                                it.bg(behind_text)
+                            })
                             .child(text),
+                    )
+                    .children(
+                        is_awaited.then(|| div().truncate().italic().child(tr!("Listening…"))),
                     ),
             )
-    }
-
-    /// What is drawn of a sound.
-    fn sound_of(&self, item: Option<&TimelineItem>, look: &Look) -> Option<(Arc<Waveform>, Sides)> {
-        let id = item.filter(|_| look.is_audio)?.function;
-        let sides = *self.previews.get(&id)?;
-        let FunctionKind::Audio(audio) = &self.board.as_ref()?.show.functions.get(&id)?.kind else {
-            return None;
-        };
-        match self.waves.get(&audio.file)? {
-            Wave::Known(wave) => Some((wave.clone(), sides)),
-            Wave::Asked(_) => None,
-        }
     }
 
     /// Steps with their fades and notes, repetitions, and how loud a sound is.
     fn draw_inside(
         &self,
         look: Arc<Look>,
-        sound: Option<(Arc<Waveform>, Sides)>,
+        sound: Option<Sounding>,
         selected: Option<usize>,
         ink: Rgba,
         cx: &App,
@@ -930,8 +971,17 @@ impl Shows {
                 };
                 let is_visible =
                     |from: Pixels, to: Pixels| to >= visible.left() && from <= visible.right();
-                if let Some((wave, sides)) = &sound {
-                    draw_wave(wave, *sides, bounds, |at| scale.ms(at / factor), faint, window);
+                if let Some(sound) = &sound {
+                    let place = Place {
+                        area: bounds,
+                        ms: &|at| scale.ms(at / factor),
+                        x: &x,
+                        ink,
+                        ground: sound.ground,
+                        is_off: sound.is_off,
+                        unit: px(factor),
+                    };
+                    sound.heard.draw(sound.picture, sound.marked, &place, window);
                 }
                 if let Some(every) = look.repeats_every {
                     // Lines that touch each other say nothing.

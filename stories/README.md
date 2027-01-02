@@ -57,6 +57,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `show-no-overlap` | two items cannot touch | one can start where the other ends | the lights go on without a gap |
 | `save-project` | the file is replaced | the same, but the version that QLC+ saved stays beside it as "… before QLCrs.qxw" | the way back to QLC+ is always there |
 | `save-project-as` | the file has all that QLC+ knows | behind it stands what only QLCrs knows, such as exact tempos and the texts above a timeline, and a notice lists what QLC+ forgets when it saves the file | a copy of the file has everything |
+| `show-waveform` | each sound has its own choice, and none after a restart | one choice is for all sounds, and it stays | nobody has to choose again for every song |
 | `show-snap` | an item goes to the line before it | it goes to the nearest line | it lands where the mouse let it go |
 | `show-copy-paste-item` | a sequence cannot be pasted on the track of another scene | it goes to the track of its scene, or to a new one | nobody has to know which track belongs to which scene |
 | `show-move-item`, `show-delete-item`, `show-delete-track` | shows can also be changed in operate mode | only in design mode; tracks can be muted in both | a slip must not take light off the stage |

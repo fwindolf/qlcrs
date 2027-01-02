@@ -3,6 +3,7 @@
 //! `qlcrs-audio --info <file>` tells what a file is, as JSON, or why it cannot be played.
 //! `qlcrs-audio --waveform <file>` tells the same way how loud it is all the way through.
 
+mod changes;
 mod ear;
 mod file;
 mod list;
@@ -10,6 +11,7 @@ mod output;
 mod player;
 mod spectrum;
 mod voice;
+mod waveform;
 
 use std::env;
 use std::path::Path;

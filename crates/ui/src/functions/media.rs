@@ -16,8 +16,7 @@ use gpui_kit::*;
 use qlcrs_api::lines::SOUND;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{
-    Audio, Function, FunctionId, FunctionKind, Role, SoundInfo, Video, VideoInfo, Waveform,
-    is_address,
+    Audio, Function, FunctionId, FunctionKind, Role, SoundInfo, Video, VideoInfo, is_address,
 };
 use qlcrs_language::{count, heard, text, tr, translate};
 
@@ -27,6 +26,7 @@ use super::inspector::watch_room;
 use super::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::session::Session;
+use crate::settings::on_change;
 use crate::shared::choice::{Choice, Choices, choices, show};
 use crate::shared::dialog::{ask_when, tell};
 use crate::shared::duration;
@@ -37,6 +37,7 @@ use crate::shared::name_field::{NameField, Named};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, test_switch, tool, toolbar};
 use crate::shared::typed_field::TypedField;
+use crate::shared::wave::Heard;
 use crate::theme::colours;
 
 const LABEL: Rems = rems(8.0);
@@ -66,7 +67,7 @@ impl Found {
 }
 
 /// The whole path of a file, or the address of a stream.
-fn place_of(session: &Entity<Session>, source: &str, cx: &App) -> PathBuf {
+pub fn place_of(session: &Entity<Session>, source: &str, cx: &App) -> PathBuf {
     let folder = session.read(cx).now().folder.as_deref().filter(|_| !is_address(source));
     folder.map_or_else(|| source.into(), |folder| folder.join(source))
 }
@@ -134,7 +135,7 @@ pub struct MediaEditor {
     /// Beside something else, it has no room for an inspector of its own.
     stands_beside: bool,
     /// How loud the sound is, in the modern look.
-    wave: Option<Arc<Waveform>>,
+    wave: Option<Arc<Heard>>,
     /// Dropping it ends the question about that.
     listening: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -172,6 +173,8 @@ impl MediaEditor {
             });
         let mut subscriptions = vec![
             device_chosen,
+            // What is drawn of a sound is one of them.
+            on_change(cx, |_, cx| cx.notify()),
             screen_chosen,
             cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)),
             cx.subscribe(&volume, |this, _, &Chosen(volume), cx| {

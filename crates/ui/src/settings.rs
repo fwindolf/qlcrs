@@ -9,6 +9,8 @@ use qlcrs_api::write_whole;
 use qlcrs_core::{FunctionId, PadLights};
 use serde::{Deserialize, Serialize};
 
+use crate::shared::wave::{MarkedChanges, SoundPicture};
+
 /// One of the looks of the window. Functions and names are the same in both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Skin {
@@ -51,6 +53,10 @@ pub struct Settings {
     pub snaps_to_items: bool,
     /// Whether fixtures are connected by dragging a line from one to the other when they are remapped.
     pub drags_remap_lines: bool,
+    /// What is drawn of the sounds in a show, and which changes of their loudness are marked. Nothing until
+    /// the user chooses.
+    pub sound_picture: Option<SoundPicture>,
+    pub marked_changes: Option<MarkedChanges>,
     /// The function that was chosen last, and its project, so that the next choice starts near it.
     pub last_choice: Option<(PathBuf, FunctionId)>,
     /// The lights of all pads as they were set last, for the first pad of another project.
@@ -116,6 +122,14 @@ pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
         }
     });
     cx.global_mut::<Kept>().writing = writing;
+}
+
+/// Calls a view after every change, whoever made it.
+pub fn on_change<V: 'static>(
+    cx: &mut Context<V>,
+    hear: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Kept>(hear)
 }
 
 /// Waits for the last change to be written.

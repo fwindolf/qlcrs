@@ -19,7 +19,7 @@ const TELL_EVERY: Duration = Duration::from_millis(100);
 /// How long looking at a file can take.
 const LOOK_WITHIN: Duration = Duration::from_secs(20);
 /// In bytes. More than any waveform has.
-const LONGEST_ANSWER: u64 = 1 << 20;
+const LONGEST_ANSWER: u64 = 1 << 22;
 
 /// Brings the program that plays sounds, or the one for videos, in line with the show.
 #[derive(Debug, Default)]

@@ -132,7 +132,10 @@ pub use show::{
 pub use simple_desk::{
     Cue, CuePlayback, CueStack, CueStackId, DmxChannel, SimpleDeskAction, SimpleDeskState,
 };
-pub use sound::{Sound, SoundId, SoundInfo, VideoInfo, Waveform};
+pub use sound::{
+    ChangeKind, LoudnessChange, Sound, SoundId, SoundInfo, SoundSpectrum, VideoInfo, Waveform,
+    half_decibels, power_of,
+};
 pub use stage::{Place, StagePlan, StageView};
 pub use swap::{Halves, Swap};
 pub use timeline::{Anchor, GridBeat, TempoMap, Timeline, TimelineItem, Track};

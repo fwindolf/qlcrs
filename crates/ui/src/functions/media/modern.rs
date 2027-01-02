@@ -3,18 +3,24 @@
 
 use std::sync::Arc;
 
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{Function, Video};
-use qlcrs_language::{text, tr};
+use qlcrs_language::{text, tr, translate};
 
 use super::{Found, MediaEditor, Medium, place_of};
+use crate::functions::form::label;
 use crate::functions::inspector::{has_inspector, inspector, segments};
 use crate::shared::duration;
 use crate::shared::parts::{focus_ring, number, test_switch, toolbar};
-use crate::shared::wave::{Sides, draw_wave};
+use crate::shared::wave::{
+    Heard, MARKED, PICTURES, Place, SoundPicture, change_choices, heat_colour, marked_changes,
+    picture_choices, shown_picture,
+};
 use crate::theme::colours;
 
 /// Of the picture of a sound, in rems.
@@ -56,10 +62,18 @@ impl MediaEditor {
             self.session.update(cx, |session, cx| session.question_from_window(request, cx));
         self.listening = Some(cx.spawn(async move |this, cx| {
             let answer = answer.await;
+            // Why it failed is told where the file is.
+            let heard = match answer {
+                Ok(Answer::Waveform(wave)) => {
+                    Some(cx.background_spawn(async { Arc::new(Heard::new(wave)) }).await)
+                }
+                _ => None,
+            };
             // The editor may be closed by now, or show another file.
             _ = this.update(cx, |this, cx| {
-                if let (true, Ok(Answer::Waveform(wave))) = (this.source == source, answer) {
-                    this.wave = Some(Arc::new(wave));
+                if this.source == source {
+                    this.wave = heard;
+                    this.listening = None;
                     cx.notify();
                 }
             });
@@ -98,6 +112,14 @@ impl MediaEditor {
             Some(Ok(found)) => found.duration(),
             _ => 0,
         };
+        let picture = shown_picture(cx);
+        let marked = marked_changes(cx);
+        // The fades have to be seen on it, too.
+        let ink = match picture {
+            SoundPicture::Spectrogram if self.wave.is_some() => heat_colour(1.0),
+            _ => look.ink,
+        };
+        let is_listening = self.listening.is_some() && self.wave.is_none();
         let (wave, speed) = (self.wave.clone(), function.speed);
         let positions = &self.session.read(cx).now().positions;
         let at = positions.iter().find(|position| position.function == self.id);
@@ -110,15 +132,24 @@ impl MediaEditor {
             let ms = |x: f32| (x / width * length as f32) as u32;
             let x =
                 |ms: u32| area.left() + area.size.width * (ms.min(length) as f32 / length as f32);
-            if let Some(wave) = &wave {
-                draw_wave(wave, Sides::Both, area, ms, look.edit_ink, window);
+            if let Some(heard) = &wave {
+                let place = Place {
+                    area,
+                    ms: &ms,
+                    x: &x,
+                    ink: look.edit_ink,
+                    ground: look.surface,
+                    is_off: false,
+                    unit: window.rem_size() / 16.0,
+                };
+                heard.draw(picture, marked, &place, window);
             }
             let mut line = |from: (u32, Pixels), to: (u32, Pixels)| {
                 let mut path = PathBuilder::stroke(px(2.0));
                 path.move_to(point(x(from.0), from.1));
                 path.line_to(point(x(to.0), to.1));
                 if let Ok(path) = path.build() {
-                    window.paint_path(path, look.ink);
+                    window.paint_path(path, ink);
                 }
             };
             let (top, bottom) = (area.top(), area.bottom());
@@ -146,7 +177,16 @@ impl MediaEditor {
                     .h(rems(HEIGHT))
                     .rounded(cx.theme().radius)
                     .bg(look.surface)
-                    .child(canvas(|_, _, _| (), paint).size_full()),
+                    .relative()
+                    .child(canvas(|_, _, _| (), paint).size_full())
+                    .children(is_listening.then(|| {
+                        h_flex()
+                            .absolute()
+                            .inset_0()
+                            .justify_center()
+                            .text_color(look.ink_muted)
+                            .child(tr!("Listening…"))
+                    })),
             )
             .child(
                 div()
@@ -230,6 +270,7 @@ impl MediaEditor {
         let mut parts = vec![file.into_any_element()];
         if self.medium == Medium::Sound {
             parts.push(self.of_sound(cx).into_any_element());
+            parts.push(sound_choices(cx).into_any_element());
         }
         if let Some(video) = video {
             let output = segments(
@@ -245,6 +286,31 @@ impl MediaEditor {
         parts.push(mode.into_any_element());
         inspector(parts, cx)
     }
+}
+
+/// Both choices as buttons that open a menu.
+fn sound_choices(cx: &App) -> impl IntoElement + use<> {
+    let (picture, marked) = (shown_picture(cx), marked_changes(cx));
+    let name_of_picture = PICTURES.iter().find(|(_, it)| *it == picture).map_or("", |it| it.0);
+    let name_of_marked = MARKED.iter().find(|(_, it)| *it == marked).map_or("", |it| it.0);
+    let button = |id: &'static str, title: &'static str, chosen: &'static str| {
+        Button::new(id)
+            .outline()
+            .small()
+            .dropdown_caret(true)
+            .label(translate(chosen))
+            .accessibility_label(title)
+    };
+    let pictures = button("sound-picture-choice", tr!("Waveform of all sounds"), name_of_picture)
+        .dropdown_menu(move |menu, _, cx| picture_choices(menu, cx));
+    let changes = button("sound-changes-choice", tr!("Changes of loudness"), name_of_marked)
+        .dropdown_menu(move |menu, _, cx| change_choices(menu, cx));
+    v_flex()
+        .gap_1()
+        .child(label(tr!("Waveform of all sounds"), cx))
+        .child(h_flex().child(pictures))
+        .child(label(tr!("Changes of loudness"), cx))
+        .child(h_flex().child(changes))
 }
 
 #[cfg(test)]

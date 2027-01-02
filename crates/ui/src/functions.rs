@@ -10,7 +10,7 @@ mod folders;
 pub mod form;
 pub mod inspector;
 mod matrix;
-mod media;
+pub mod media;
 mod modern;
 pub(crate) mod scene;
 mod script;

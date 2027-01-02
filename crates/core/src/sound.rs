@@ -52,6 +52,76 @@ pub struct Waveform {
     /// From 0 to 255. Without `right`, the file is mono.
     pub left: Vec<u8>,
     pub right: Option<Vec<u8>>,
+    /// Of both sides together, as long as `left`, in [`half_decibels`].
+    pub loudness: Vec<u8>,
+    pub spectrum: SoundSpectrum,
+    /// In the order of their times.
+    pub changes: Vec<LoudnessChange>,
+}
+
+/// How loud the low and high tones of an audio file are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundSpectrum {
+    /// The time that one column stands for.
+    pub step_ms: u32,
+    /// One column after the other, each with [`Self::BANDS`] values from low to high, in [`half_decibels`].
+    pub levels: Vec<u8>,
+}
+
+impl SoundSpectrum {
+    pub const BANDS: usize = 32;
+    const LOWEST_HZ: f64 = 40.0;
+    const HIGHEST_HZ: f64 = 16000.0;
+
+    /// Where a band starts. Every octave has the same number of bands.
+    pub fn frequency(band: usize) -> f64 {
+        let part = band as f64 / Self::BANDS as f64;
+        Self::LOWEST_HZ * (Self::HIGHEST_HZ / Self::LOWEST_HZ).powf(part)
+    }
+
+    pub fn columns(&self) -> impl ExactSizeIterator<Item = &[u8; Self::BANDS]> {
+        self.levels.as_chunks().0.iter()
+    }
+}
+
+/// A power from 0 to 1 as 255 for 0 dB and one less for each half decibel below it.
+pub fn half_decibels(power: f64) -> u8 {
+    // A cast of what is out of range ends at its limits.
+    (255.0 + 20.0 * power.log10()).round() as u8
+}
+
+/// The power that [`half_decibels`] was made from.
+pub fn power_of(half_decibels: u8) -> f64 {
+    10_f64.powf((f64::from(half_decibels) - 255.0) / 20.0)
+}
+
+/// A place in a sound where it is suddenly louder or quieter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoudnessChange {
+    pub at_ms: u32,
+    pub kind: ChangeKind,
+    pub decibels: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChangeKind {
+    /// It stays louder for some seconds.
+    Louder,
+    /// It stays quieter for some seconds.
+    Quieter,
+    /// One loud note or beat.
+    Hit,
+}
+
+impl LoudnessChange {
+    /// Whether everybody in the room notices it.
+    pub fn is_strong(self) -> bool {
+        self.decibels
+            >= match self.kind {
+                ChangeKind::Louder | ChangeKind::Quieter => 6,
+                ChangeKind::Hit => 8,
+            }
+    }
 }
 
 /// What a video or picture is that can be shown.

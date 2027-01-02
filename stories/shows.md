@@ -33,6 +33,8 @@ Functions on a timeline. In QLC+ 4: `showmanager/`, `showeditor.ui`. In QLC+ 5: 
 | show-grid-division | 4 5 | shows time, or bars in 4/4, 3/4 or 2/2 at a tempo | the lines are at the right times |
 | show-zoom | 4 5 | zooms with a control or Ctrl and the wheel | the timeline grows or shrinks around the pointer |
 | show-waveform | 4 5 | shows the waveform of an audio item, left, right or both | it fits the sound |
+| show-sound-picture | own | sees how loud a sound is in decibels, its low, middle and high tones or its spectrogram instead of the waveform | the choice is for all sounds, also after a restart |
+| show-sound-changes | own | marks where a sound is suddenly louder or quieter, only the strong changes or all of them | the lines are at the right times, and items snap to them |
 | show-steps-on-item | 4 5 | sees steps, fades and notes on items | they are at the right times, and a step without a note shows what it plays |
 | show-edit-item | 4 5 | selects an item and edits its function | the editor opens beside the timeline, for a sequence with its values below both, and the item changes with it |
 | show-insert-cut-time | 5 | inserts or removes time at the cursor | everything after it moves |

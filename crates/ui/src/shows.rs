@@ -22,9 +22,9 @@ use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{
-    Bpm, Function, FunctionId, FunctionKind, LiveAction, Position, Timeline, TimelineItem, Waveform,
+    Bpm, Function, FunctionId, FunctionKind, LiveAction, Position, Timeline, TimelineItem,
 };
-use qlcrs_language::{tr, translate};
+use qlcrs_language::{heard, tr, translate};
 
 use self::edits::{Board, Edit, Look, OVERLAPS, Spot};
 use self::lengths::measure;
@@ -34,18 +34,22 @@ pub use self::tools::bindings;
 use self::tools::{Do, Grid, grid_of};
 use crate::functions::editor::Editor;
 use crate::functions::inspector::{has_inspector, redraw_with_room};
-use crate::session::Session;
+use crate::functions::media::place_of;
+use crate::session::{Session, Status};
+use crate::settings::on_change;
 use crate::shared::choice::{Choice, Choices, choices, named, show as show_choice};
 use crate::shared::function_tree::name_of;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::empty;
-use crate::shared::wave::Sides;
+use crate::shared::wave::{Heard, MarkedChanges, SoundPicture, marked_changes, shown_picture};
 use crate::theme::sizes;
 
-/// How loud a sound is.
+/// What is known of how a file sounds.
 enum Wave {
     Asked(#[expect(dead_code, reason = "dropping it ends the question")] Task<()>),
-    Known(Arc<Waveform>),
+    Known(Arc<Heard>),
+    /// With the reason for the user.
+    Failed(SharedString),
 }
 
 /// What was copied, with the duration of its item.
@@ -107,10 +111,10 @@ pub struct Shows {
     turned: f32,
     copied: Option<Copied>,
     editor: Option<(FunctionId, Editor)>,
-    /// The sounds whose loudness is drawn.
-    previews: BTreeMap<FunctionId, Sides>,
     /// By the path in the project.
     waves: BTreeMap<String, Wave>,
+    /// What was drawn of sounds so far.
+    drawn: (SoundPicture, MarkedChanges),
     _measures: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -138,6 +142,7 @@ impl Shows {
             this.follow_position(window, cx);
             cx.notify();
         });
+        let set = on_change(cx, Self::hear_settings);
         let mut this = Self {
             session,
             focus: cx.focus_handle(),
@@ -170,10 +175,10 @@ impl Shows {
             turned: 0.0,
             copied: None,
             editor: None,
-            previews: BTreeMap::new(),
             waves: BTreeMap::new(),
+            drawn: (shown_picture(cx), marked_changes(cx)),
             _measures: Task::ready(()),
-            _subscriptions: vec![show_chosen, grid_chosen, typed, changed],
+            _subscriptions: vec![show_chosen, grid_chosen, typed, changed, set],
         };
         this.load(window, cx);
         this
@@ -194,7 +199,6 @@ impl Shows {
             self.board = None;
             self.awaited = self.brought.take();
             self.copied = None;
-            self.previews.clear();
             self.waves.clear();
             self.start_over();
         } else if was_operating == is_operating
@@ -278,6 +282,7 @@ impl Shows {
             field.disable(grid == Grid::Time || self.is_operating, window, cx);
         });
         self.open_editor(window, cx);
+        self.listen(cx);
     }
 
     /// Asks how long the functions are that only the engine can measure, such as matrices.
@@ -363,7 +368,7 @@ impl Shows {
     /// The values in the editor are only on stage as long as somebody sees them, and not while the show
     /// is there.
     pub fn show_on_stage(&mut self, is_shown: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.is_shown = is_shown;
+        let was_shown = std::mem::replace(&mut self.is_shown, is_shown);
         // Both end without a word when the page goes.
         if !is_shown && (self.held.take().is_some() | self.menu.take().is_some()) {
             self.open_editor(window, cx);
@@ -371,6 +376,9 @@ impl Shows {
         let is_alone = is_shown && self.position(cx).is_none();
         if let Some((_, editor)) = &self.editor {
             editor.show_on_stage(is_alone, cx);
+        }
+        if is_shown && !was_shown {
+            self.listen_again(cx);
         }
     }
 
@@ -570,43 +578,93 @@ impl Shows {
         }
     }
 
-    /// Draws how loud a sound is, or ends that.
-    fn preview(&mut self, id: FunctionId, sides: Option<Sides>, cx: &mut Context<Self>) {
-        let Some(sides) = sides else {
-            self.previews.remove(&id);
-            return cx.notify();
-        };
-        self.previews.insert(id, sides);
-        cx.notify();
-        let function = self.board.as_ref().and_then(|board| board.show.functions.get(&id));
-        let Some(FunctionKind::Audio(audio)) = function.map(|function| &function.kind) else {
-            return;
-        };
-        let file = audio.file.clone();
-        if self.waves.contains_key(&file) {
+    /// Asks how the sounds of the show sound, if any of that is drawn. One after the other, because each
+    /// takes a processor for some seconds.
+    fn listen(&mut self, cx: &mut Context<Self>) {
+        let is_wanted =
+            shown_picture(cx) != SoundPicture::None || marked_changes(cx) != MarkedChanges::None;
+        let is_busy = self.waves.values().any(|wave| matches!(wave, Wave::Asked(_)));
+        let is_connected = self.session.read(cx).status == Status::Connected;
+        if !self.is_shown || !is_wanted || is_busy || !is_connected {
             return;
         }
-        let path = match &self.session.read(cx).now().folder {
-            Some(folder) => folder.join(&file),
-            None => file.clone().into(),
+        let Some(board) = &self.board else { return };
+        let tracks = board.timeline().map_or(&[][..], |timeline| &timeline.tracks);
+        let mut files = tracks.iter().flat_map(|it| &it.items).filter_map(|item| {
+            match &board.show.functions.get(&item.function)?.kind {
+                FunctionKind::Audio(audio) => Some(&audio.file),
+                _ => None,
+            }
+        });
+        let Some(file) = files.find(|file| !self.waves.contains_key(*file)).cloned() else {
+            return;
         };
-        let request = Request::Waveform(path);
-        let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+        let request = Request::Waveform(place_of(&self.session, &file, cx));
+        let answer =
+            self.session.update(cx, |session, cx| session.question_from_window(request, cx));
         let asked = file.clone();
         let task = cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(Answer::Waveform(wave)) => {
-                        this.waves.insert(asked, Wave::Known(Arc::new(wave)));
-                    }
-                    // The session has told why, and the next choice asks again.
-                    _ => _ = this.waves.remove(&asked),
+            let wave = match answer.await {
+                Ok(Answer::Waveform(wave)) => {
+                    Wave::Known(cx.background_spawn(async { Arc::new(Heard::new(wave)) }).await)
                 }
+                Ok(_) => Wave::Failed(tr!("The sound cannot be read.").into()),
+                Err(reason) => Wave::Failed(heard(&reason).into()),
+            };
+            _ = this.update(cx, |this, cx| {
+                match wave {
+                    // The file is not to blame, and it is asked again once the engine is back.
+                    Wave::Failed(_) if this.session.read(cx).status != Status::Connected => {
+                        this.waves.remove(&asked);
+                    }
+                    wave => _ = this.waves.insert(asked, wave),
+                }
+                this.listen(cx);
                 cx.notify();
             });
         });
         self.waves.insert(file, Wave::Asked(task));
+    }
+
+    /// What failed may work by now.
+    fn listen_again(&mut self, cx: &mut Context<Self>) {
+        self.waves.retain(|_, wave| !matches!(wave, Wave::Failed(_)));
+        self.listen(cx);
+        cx.notify();
+    }
+
+    /// After another choice of what is drawn.
+    fn hear_settings(&mut self, cx: &mut Context<Self>) {
+        let drawn = (shown_picture(cx), marked_changes(cx));
+        if std::mem::replace(&mut self.drawn, drawn) != drawn {
+            self.listen_again(cx);
+        }
+    }
+
+    /// What is known of the sound of an item, if it is one.
+    fn wave_of(&self, item: &TimelineItem) -> Option<&Wave> {
+        match &self.board.as_ref()?.show.functions.get(&item.function)?.kind {
+            FunctionKind::Audio(audio) => self.waves.get(&audio.file),
+            _ => None,
+        }
+    }
+
+    /// Where the marked changes of all sounds are.
+    fn times_of_changes(&self, except: Option<Spot>, cx: &App) -> Vec<u32> {
+        let Some(board) = &self.board else { return Vec::new() };
+        let marked = marked_changes(cx);
+        let looks = self.looks.iter().enumerate().flat_map(|(track, looks)| {
+            looks.iter().enumerate().map(move |(item, look)| (Spot { track, item }, look))
+        });
+        let others = looks.filter(|(spot, _)| Some(*spot) != except);
+        let times = others.filter_map(|(spot, look)| match self.wave_of(board.item(spot)?)? {
+            Wave::Known(heard) => {
+                let times = heard.changes(marked).map(|it| look.start.saturating_add(it.at_ms));
+                Some(times.filter(|time| *time < look.end))
+            }
+            Wave::Asked(_) | Wave::Failed(_) => None,
+        });
+        times.flatten().collect()
     }
 }
 

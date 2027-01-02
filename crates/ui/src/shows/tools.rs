@@ -2,13 +2,13 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
 use qlcrs_core::{FunctionKind, Timeline};
-use qlcrs_language::{text, tr, translate};
+use qlcrs_language::{text, tr};
 
 use super::Shows;
 use super::edits::{Board, Spot, new_show, take_edit};
@@ -26,7 +26,7 @@ use crate::shared::name_dialog::ask_name;
 use crate::shared::order::Towards;
 use crate::shared::parts::{divider, line_switch, number, switch, tool, toolbar};
 use crate::shared::sent_dialog::Taken;
-use crate::shared::wave::Sides;
+use crate::shared::wave::{change_choices, picture_choices};
 use crate::theme::colours;
 
 /// The buttons and fields around the timeline.
@@ -728,7 +728,6 @@ impl Shows {
         let id = item.function;
         let kind = page.board.as_ref().and_then(|board| board.show.functions.get(&id));
         let is_audio = kind.is_some_and(|it| matches!(it.kind, FunctionKind::Audio(_)));
-        let now = page.previews.get(&id).copied();
         let menu = menu
             .menu_with_disabled(
                 tr!("Align to cursor"),
@@ -753,21 +752,9 @@ impl Shows {
         if !is_audio {
             return menu;
         }
-        let this = this.clone();
-        menu.separator().submenu(tr!("Waveform"), window, cx, move |menu, _, _| {
-            const CHOICES: [(&str, Option<Sides>); 4] = [
-                (text!("None"), None),
-                (text!("Left channel"), Some(Sides::Left)),
-                (text!("Right channel"), Some(Sides::Right)),
-                (text!("Stereo"), Some(Sides::Both)),
-            ];
-            CHOICES.iter().fold(menu, |menu, &(name, sides)| {
-                let this = this.clone();
-                menu.item(PopupMenuItem::new(translate(name)).checked(now == sides).on_click(
-                    move |_, _, cx| this.update(cx, |this, cx| this.preview(id, sides, cx)),
-                ))
-            })
-        })
+        menu.separator()
+            .submenu(tr!("Waveform"), window, cx, |menu, _, cx| picture_choices(menu, cx))
+            .submenu(tr!("Changes of loudness"), window, cx, |menu, _, cx| change_choices(menu, cx))
     }
 
     pub(super) fn track_menu(this: &Entity<Self>, menu: PopupMenu, cx: &App) -> PopupMenu {

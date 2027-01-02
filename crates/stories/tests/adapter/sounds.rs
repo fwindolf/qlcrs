@@ -7,7 +7,10 @@
 use std::time::Duration;
 use std::{env, thread};
 
-use qlcrs_core::{DeviceRef, KnownDevice, Levels, Role, SoundInfo, VideoInfo, Waveform};
+use qlcrs_core::{
+    ChangeKind, DeviceRef, KnownDevice, Levels, LoudnessChange, Role, SoundInfo, SoundSpectrum,
+    VideoInfo, Waveform,
+};
 use qlcrs_device::{Driver, Replies, Reply, Request, SoundState, serve};
 
 #[derive(Default)]
@@ -102,9 +105,20 @@ fn video_info(file: &str) -> Result<VideoInfo, String> {
     if file.contains("broken") { Err(format!("{file}: broken")) } else { Ok(info) }
 }
 
-/// It gets louder on the left.
-fn waveform() -> Result<Waveform, String> {
-    Ok(Waveform { step_ms: 1000, left: vec![50, 100, 200], right: Some(vec![9; 3]) })
+/// It gets louder on the left, and much louder after two seconds.
+fn waveform(file: &str) -> Result<Waveform, String> {
+    if file.contains("unheard") {
+        return Err(format!("{file}: it takes too long to read"));
+    }
+    let change = |at_ms, kind, decibels| LoudnessChange { at_ms, kind, decibels };
+    Ok(Waveform {
+        step_ms: 1000,
+        left: vec![50, 100, 200],
+        right: Some(vec![9; 3]),
+        loudness: vec![180, 190, 220],
+        spectrum: SoundSpectrum { step_ms: 1000, levels: vec![200; 3 * SoundSpectrum::BANDS] },
+        changes: vec![change(1000, ChangeKind::Hit, 6), change(2000, ChangeKind::Louder, 9)],
+    })
 }
 
 fn main() {
@@ -115,7 +129,7 @@ fn main() {
         }
         let is_video = [".mp4", ".png", ".m3u8"].iter().any(|end| file.ends_with(end));
         let answer = match is_video {
-            _ if what == "--waveform" => serde_json::to_string(&waveform()),
+            _ if what == "--waveform" => serde_json::to_string(&waveform(&file)),
             true => serde_json::to_string(&video_info(&file)),
             false => serde_json::to_string(&sound_info(&file)),
         };
