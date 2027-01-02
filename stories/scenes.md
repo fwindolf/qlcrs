@@ -69,6 +69,7 @@ In QLC+ 5: `SceneEditor.qml`, `BottomPanel.qml`, `LeftPanel.qml`, `ColorTool*.qm
 | central-colour-follow | own | lets fixtures of a scene, or of a step of a sequence, follow a central colour | they have its values, also in QLC+, and another colour for one of them ends it for that one |
 | central-colour-change | own | changes a central colour in the list of them | everything that follows it has the new colour, also what runs |
 | central-colour-scene | own | makes a scene that changes a central colour, and starts and stops it | what runs takes the other colour for as long as the scene runs, and nothing of it is saved |
+| central-colour-console | own | puts a central colour on the console | a solo frame has a button in each colour, for the scenes that change it or for the usual colours, and everything that follows takes the colour of the button |
 | central-colour-wheel | own | lets a fixture with a colour wheel follow a central colour, and picks another colour of the wheel | the wheel turns to the most similar colour, or to the picked one |
 | central-colour-matrix | own | lets a colour of an RGB matrix follow a central colour | the matrix has its value, also in QLC+, and changes with it while it runs |
 

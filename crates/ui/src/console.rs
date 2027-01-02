@@ -53,7 +53,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_api::Request;
-use qlcrs_core::{Command, DeskAction, Show, Widget, WidgetId, WidgetKind, WidgetState};
+use qlcrs_core::{Area, Command, DeskAction, Show, Widget, WidgetId, WidgetKind, WidgetState};
 use qlcrs_language::tr;
 
 pub use self::both::Consoles;
@@ -333,6 +333,13 @@ impl Console {
         }
         self.operating = operating;
         self.follow_cues(cx);
+        if let Some(id) = self
+            .editing
+            .sought
+            .filter(|id| self.session.read(cx).now().show.console.contains_key(id))
+        {
+            self.bring_to_sight(id, cx);
+        }
         if self.session.read(cx).status != Status::Connected {
             // Nobody will answer where they are.
             self.editing.stop_waiting();
@@ -495,8 +502,13 @@ impl Console {
     /// Opens the page of the widget, also in frames around it, and selects it.
     pub fn bring_to_sight(&mut self, id: WidgetId, cx: &mut Context<Self>) {
         let show = self.session.read(cx).now().show.clone();
-        let Some(mut widget) = show.console.get(&id) else { return };
-        let mut outer = id;
+        let Some(mut widget) = show.console.get(&id) else {
+            // Another window has made it, and heard of it first.
+            self.editing.sought = Some(id);
+            return;
+        };
+        self.editing.sought = None;
+        let (mut area, mut outer) = (widget.area, id);
         while let Some((around, frame)) =
             widget.parent.and_then(|id| Some((id, show.console.get(&id)?)))
         {
@@ -504,10 +516,40 @@ impl Console {
                 self.operate(DeskAction::Turn(around, widget.page), cx);
             }
             (outer, widget) = (around, frame);
+            area.x = area.x.saturating_add(frame.area.x);
+            area.y = area.y.saturating_add(frame.area.y);
         }
         self.open(outer, cx);
+        self.editing.shown = Some(area);
         self.editing.selected = vec![id];
         cx.notify();
+    }
+
+    /// Called with every frame, once the room for the console is known.
+    fn scroll_to_shown(&mut self, cx: &mut Context<Self>) {
+        let Some(area) = self.editing.shown.take() else { return };
+        // This frame has its places already, and its zoom may be about to change.
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            _ = this.update(cx, |this, cx| {
+                this.scroll_to(area, cx);
+                cx.notify();
+            });
+        });
+    }
+
+    /// As far as it takes to see all of it, or its beginning if it is too large.
+    fn scroll_to(&self, area: Area, cx: &App) {
+        let (zoom, unused, gap) = (Self::zoom(cx), self.unused(cx), edits::GAP as f32);
+        let (room, now) = (self.scroll.bounds().size, self.scroll.offset());
+        let along = |start: i32, length: u32, room: Pixels, now: Pixels| {
+            let from = px(start as f32 - gap) * zoom;
+            let to = px(start as f32 + length as f32 + gap) * zoom;
+            now.min(room - to).max(-from).min(px(0.0))
+        };
+        let x = along(area.x.saturating_sub(unused.0), area.width, room.width, now.x);
+        let y = along(area.y.saturating_sub(unused.1), area.height, room.height, now.y);
+        self.scroll.set_offset(point(x, y));
     }
 
     /// Shows the page that a controller or another window has opened. What the engine tells before it knows the
@@ -603,7 +645,10 @@ impl Console {
         let is_designing = self.is_designing();
         canvas(
             move |bounds, window, cx| {
-                _ = fitting.update(cx, |this, cx| this.keep_fitting(window, cx));
+                _ = fitting.update(cx, |this, cx| {
+                    this.keep_fitting(window, cx);
+                    this.scroll_to_shown(cx);
+                });
                 window.insert_hitbox(bounds, HitboxBehavior::Normal)
             },
             move |_, hitbox, window, _| {

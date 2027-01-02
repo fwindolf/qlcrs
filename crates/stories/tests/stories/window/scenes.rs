@@ -1,7 +1,8 @@
 //! Tools of the scene editor that came after the faders.
 
-use qlcrs_core::{CentralColour, CentralColourId};
+use qlcrs_core::{CentralColour, CentralColourId, Show, Widget, WidgetId};
 
+use super::console::editing::operate;
 use super::*;
 use crate::editors::pick;
 
@@ -14,6 +15,7 @@ pub fn tests() -> Vec<Test> {
         central_colour_follow,
         central_colour_change,
         central_colour_scene,
+        central_colour_console,
         central_colour_wheel
     ]
 }
@@ -382,6 +384,61 @@ fn central_colour_scene() {
         screen.wait(cx, |session| {
             let sets = &session.now().show.functions[&id].scene().unwrap().sets_colours;
             *sets == [(COLOUR, 0xff), (CentralColourId(2), 0xff0000)].into()
+        });
+    });
+}
+
+fn central_colour_console() {
+    in_editor("story-central-console", |screen, cx| {
+        with_colour(screen, cx);
+        follow_colour(screen, cx);
+        screen.wait(cx, |session| !followers(session).is_empty());
+        let before = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let put = |cx: &mut TestAppContext| {
+            screen.click("follow-colour", cx);
+            until_there(screen, "all-central-colours", cx);
+            screen.click("all-central-colours", cx);
+            until_there(screen, ("put-on-console", 1_usize), cx);
+            screen.click(("put-on-console", 1_usize), cx);
+        };
+        let new = |show: &Show| -> Vec<(WidgetId, Widget)> {
+            let new = show.console.iter().filter(|(id, _)| !before.console.contains_key(id));
+            new.map(|(id, widget)| (*id, widget.clone())).collect()
+        };
+        put(cx);
+        screen.wait(cx, |session| session.now().show.console.len() > before.console.len());
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let (frame, pads) = match &new(&show)[..] {
+            [(frame, around), pads @ ..] => {
+                assert!(around.frame().unwrap().solo.is_some());
+                assert_eq!(around.caption, "Color 1");
+                (*frame, pads.to_vec())
+            }
+            [] => unreachable!(),
+        };
+        assert!(pads.iter().all(|(_, pad)| pad.parent == Some(frame)));
+        let captions: Vec<_> = pads.iter().map(|(_, pad)| pad.caption.as_str()).collect();
+        let usual = ["White", "Amber", "Red", "Magenta", "Blue", "Cyan", "Green", "Yellow"];
+        assert_eq!(captions, usual);
+        assert_eq!(pads[2].1.style.background, Some(0xff0000));
+        // The user sees what is new.
+        until_there(screen, ("widget", pads[2].0.0 as usize), cx);
+        operate(screen, cx);
+        // Only the page with the editor watches by itself.
+        watch(screen, cx);
+        screen.session.update(cx, |session, cx| session.act(LiveAction::Start(PALETTES), cx));
+        screen.wait(cx, lit([255, 128, 0]));
+        screen.click(("widget", pads[2].0.0 as usize), cx);
+        screen.wait(cx, lit([255, 0, 0]));
+        screen.click(("widget", pads[6].0.0 as usize), cx);
+        screen.wait(cx, lit([0, 255, 0]));
+        screen.click(("widget", pads[6].0.0 as usize), cx);
+        screen.wait(cx, lit([255, 128, 0]));
+        // One step takes all of it back.
+        screen.session.update(cx, |session, cx| session.ask(Request::Undo, cx));
+        screen.wait(cx, |session| {
+            let show = &session.now().show;
+            show.console == before.console && show.functions == before.functions
         });
     });
 }

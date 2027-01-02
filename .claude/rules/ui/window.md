@@ -17,6 +17,8 @@ The window is one client of the engine. It shows what the engine says and asks f
 - A part of the screen with a life of its own (state, subscriptions, background work) is an entity, created once by
   the view that owns it. Everything else is a plain function or a one-time element, because every entity is one more
   owner of state. A child that points back to its owner holds it weakly.
+- An area in a window of its own has a connection of its own. What is emitted on `Session` stays in that window, and
+  another window can hear of a change later than the one that made it.
 - Subscriptions and tasks are stored in the view that needs them, so they end with it. Detaching is for work that
   has to finish without the view.
 - Files, sockets, dialogs and long calculations never run on the thread that draws. When an answer arrives late, the

@@ -6,20 +6,22 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::{
     CentralColour, CentralColourId, Command, DefKey, Function, FunctionId, FunctionKind, Scene,
-    Show, Wheel, WheelPick,
+    Show, Wheel, WheelPick, WidgetId,
 };
-use qlcrs_language::{count, tr};
+use qlcrs_language::{count, tr, translate};
 
 use crate::app::{CONTEXT, Redo, Undo};
+use crate::console::edits::{Pad, column, suit_qlc5};
 use crate::functions::edits::function;
+use crate::functions::wizard::plan::{COLOURS, USUAL};
 use crate::icons::QlcIcon;
-use crate::session::{OpenFunction, Session};
+use crate::session::{OpenFunction, OpenWidget, Session};
 use crate::shared::colour_dialog::pick_colour;
 use crate::shared::dialog;
 use crate::shared::function_tree::name_of;
@@ -32,7 +34,7 @@ const WIDTH: Rems = rems(52.0);
 const HEIGHT: Rems = rems(40.0);
 /// What the dialog needs beside the list.
 const AROUND: Rems = rems(16.0);
-const NAME: Rems = rems(14.0);
+const NAME: Rems = rems(11.0);
 const SLOTS: Rems = rems(20.0);
 
 struct CentralColours {
@@ -249,6 +251,48 @@ fn setters(show: &Show, id: CentralColourId) -> Vec<(FunctionId, u32)> {
     show.functions.iter().filter_map(set).collect()
 }
 
+fn setter(id: CentralColourId, of: &CentralColour, rgb: u32, name: &str) -> Function {
+    let scene = Scene { sets_colours: [(id, rgb)].into(), ..Scene::default() };
+    function(format!("{}: {name}", of.name), FunctionKind::Scene(scene))
+}
+
+/// Without the name of the colour, which may have had another one when the scene was made.
+fn short_name(scene: &str) -> &str {
+    scene.split_once(": ").map_or(scene, |(_, rest)| rest)
+}
+
+/// A column with a pad for each scene that sets this colour. Without any, it gets those for the usual colours, which
+/// fill a column of the usual pad controllers.
+fn pads(
+    show: &Show,
+    is_qlc5: bool,
+    id: CentralColourId,
+    colour: &CentralColour,
+) -> (WidgetId, Vec<Command>) {
+    let mut commands = Vec::new();
+    let mut pads: Vec<_> = setters(show, id)
+        .into_iter()
+        .map(|(function, rgb)| {
+            let caption = short_name(&name_of(function, &show.functions[&function])).to_owned();
+            Pad { function, caption, colour: rgb }
+        })
+        .collect();
+    if pads.is_empty() {
+        let first = show.next_function_id().0;
+        for (at, &(name, rgb)) in (first..).zip(&COLOURS[..USUAL]) {
+            let (function, caption) = (FunctionId(at), translate(name).to_owned());
+            commands.push(Command::PutFunction(function, setter(id, colour, rgb, &caption)));
+            pads.push(Pad { function, caption, colour: rgb });
+        }
+    }
+    let (frame, widgets) = column(show, colour.name.clone(), &pads);
+    commands.extend(widgets);
+    if is_qlc5 {
+        suit_qlc5(&mut commands);
+    }
+    (frame, commands)
+}
+
 /// The names of the functions in which something follows this colour.
 fn followed_in(show: &Show, id: CentralColourId) -> Vec<String> {
     let all = show.functions.iter().filter(|(_, function)| function.follows(id));
@@ -258,11 +302,7 @@ fn followed_in(show: &Show, id: CentralColourId) -> Vec<String> {
 impl CentralColours {
     fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_in(&session, window, |this, _, window, cx| this.follow(window, cx)).detach();
-        // A click on "OK" does not take the focus from a name.
-        cx.on_release(|this, cx| {
-            this.names.values().for_each(|name| name.update(cx, |name, cx| name.finish(cx)));
-        })
-        .detach();
+        cx.on_release(|this, cx| this.finish_names(cx)).detach();
         let mut this = Self {
             session,
             wheels: Wheels::default(),
@@ -286,8 +326,13 @@ impl CentralColours {
         cx.notify();
     }
 
-    fn go_back(&mut self, request: Request, cx: &mut Context<Self>) {
+    /// Takes what is typed right now. A click on a button does not take the focus from a name.
+    fn finish_names(&self, cx: &mut App) {
         self.names.values().for_each(|name| name.update(cx, |name, cx| name.finish(cx)));
+    }
+
+    fn go_back(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.finish_names(cx);
         self.session.update(cx, |session, cx| session.ask(request, cx));
     }
 
@@ -337,14 +382,31 @@ impl CentralColours {
             session.update(cx, |session, cx| {
                 let show = session.ahead();
                 let Some(colour) = show.central_colours.get(&id) else { return };
-                let name = format!("{}: {}", colour.name, name_of_colour(rgb));
-                let scene = Scene { sets_colours: [(id, rgb)].into(), ..Scene::default() };
-                let label = tr!("Add {name}", name);
-                let function = function(name, FunctionKind::Scene(scene));
+                let function = setter(id, colour, rgb, &name_of_colour(rgb));
+                let label = tr!("Add {name}", name = function.name);
                 let command = Command::PutFunction(show.next_function_id(), function);
                 session.edit(label, vec![command], cx);
             });
         });
+    }
+
+    fn put_on_console(&mut self, id: CentralColourId, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_names(cx);
+        self.session.update(cx, |session, cx| {
+            let show = session.ahead();
+            let Some(colour) = show.central_colours.get(&id) else { return };
+            let (frame, commands) = pads(&show, session.now().is_qlc5, id, colour);
+            let label = tr!("Put {name} on the console", name = colour.name);
+            let done = session.edit_and_wait(label, commands, cx);
+            cx.spawn(async move |this, cx| {
+                // Else the user was told why not.
+                if done.await.is_ok() {
+                    _ = this.update(cx, |_, cx| cx.emit(OpenWidget(frame)));
+                }
+            })
+            .detach();
+        });
+        window.close_dialog(cx);
     }
 
     fn open(&mut self, id: FunctionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -379,6 +441,7 @@ impl CentralColours {
                 true => tr!("{name} runs and sets the color that is seen", name).into(),
                 false => name.clone(),
             };
+            let short = SharedString::from(short_name(&name).to_owned());
             let button = Button::new(("sets-colour", scene.0 as usize))
                 .small()
                 .max_w(rems(13.0))
@@ -386,7 +449,7 @@ impl CentralColours {
                 .tooltip(tip)
                 .children(holds.then(|| QlcIcon::Play.image()))
                 .child(sign(rgb, cx))
-                .child(div().min_w_0().truncate().child(name));
+                .child(div().min_w_0().truncate().child(short));
             let Colours { live_soft, live_ink, .. } = *colours(cx);
             let button = if holds { stays_on(button, live_soft, live_ink, cx) } else { button };
             Some(button.on_click(cx.listener(move |this, _, window, cx| {
@@ -394,6 +457,7 @@ impl CentralColours {
             })))
         });
         let scenes: Vec<_> = scenes.collect();
+        let has_scenes = !scenes.is_empty();
         let users = followed_in(show, id);
         let used = match users.len() {
             0 => tr!("Not used").into(),
@@ -435,6 +499,23 @@ impl CentralColours {
                     cx.listener(move |this, _, window, cx| this.add_scene(id, window, cx)),
                 ),
             ))
+            .child(
+                Button::new(("put-on-console", key))
+                    .small()
+                    .flex_shrink_0()
+                    .label(tr!("Put on the console"))
+                    .tooltip(match (operating, has_scenes) {
+                        (true, _) => tr!("In design mode only"),
+                        (false, true) => tr!("A solo frame with a button for each of these scenes"),
+                        (false, false) => {
+                            tr!("A solo frame with a button for each of the usual colors")
+                        }
+                    })
+                    .disabled(operating)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.put_on_console(id, window, cx);
+                    })),
+            )
             .child(
                 div().id(("delete-colour", key)).test_support().child(
                     tool("delete", QlcIcon::Delete, tr!("Delete"), !operating)
@@ -520,5 +601,39 @@ impl Render for CentralColours {
             .gap_3()
             .child(list)
             .child(h_flex().child(add))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qlcrs_core::{
+        CentralColour, CentralColourId, Command, Elsewhere, Function, FunctionId, Show,
+    };
+
+    use super::{pads, setter};
+
+    #[test]
+    fn scenes_that_are_there_get_pads() {
+        const ID: CentralColourId = CentralColourId(1);
+        let mut show = Show::default();
+        let colour = CentralColour { name: "Color 1".into(), ..CentralColour::default() };
+        let before = CentralColour { name: "Front".into(), ..colour.clone() };
+        let scene = setter(ID, &before, 0xff_0000, "Red");
+        let own = Function { name: "Sunset".into(), ..setter(ID, &colour, 0xff_8800, "") };
+        show.apply(&[
+            Command::PutCentralColour(ID, colour.clone()),
+            Command::PutFunction(FunctionId(4), scene),
+            Command::PutFunction(FunctionId(5), own),
+        ])
+        .unwrap();
+        let (frame, commands) = pads(&show, true, ID, &colour);
+        show.apply(&commands).unwrap();
+        assert_eq!(show.functions.len(), 2);
+        // As QLC+ 5 makes them.
+        let solo = show.console[&frame].frame().unwrap().solo.unwrap();
+        assert_eq!(solo.elsewhere, Elsewhere::Stops);
+        let pads = show.console.values().filter(|it| it.parent == Some(frame));
+        let pads: Vec<_> = pads.map(|it| (it.caption.as_str(), it.style.background)).collect();
+        assert_eq!(pads, [("Red", Some(0xff_0000)), ("Sunset", Some(0xff_8800))]);
     }
 }

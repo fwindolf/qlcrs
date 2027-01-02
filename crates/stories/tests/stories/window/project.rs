@@ -7,7 +7,9 @@ use gpui_kit::component::Theme;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, TestAppContext, WindowBounds};
 use qlcrs_api::Request;
-use qlcrs_core::{ChannelDef, DefKey, DeskAction, FixtureMode, GrandMaster};
+use qlcrs_core::{
+    CentralColour, CentralColourId, ChannelDef, DefKey, DeskAction, FixtureMode, GrandMaster,
+};
 use qlcrs_ui::app::main_window;
 use qlcrs_ui::settings::Skin;
 use qlcrs_ui::{settings, theme};
@@ -306,6 +308,7 @@ pub fn double_click(screen: &Screen, id: &'static str, cx: &mut TestAppContext) 
 
 fn detach_area() {
     stop_detached_light();
+    show_from_detached();
     in_window("story-detach", |screen, cx| {
         double_click(screen, "Functions", cx);
         let [window] = other_windows(screen, cx)[..] else { panic!("there is one") };
@@ -366,6 +369,40 @@ fn detach_area() {
         assert!(others.len() >= 5);
         act(screen, LiveAction::StopAll { fade_out: 0 }, cx);
         screen.settle(cx);
+    });
+}
+
+/// The functions and the console each have a window of their own.
+fn show_from_detached() {
+    in_window("story-detach-show", |screen, cx| {
+        let window = |name: &'static str, cx: &mut TestAppContext| {
+            let before = other_windows(screen, cx);
+            double_click(screen, name, cx);
+            let mut all = other_windows(screen, cx);
+            all.retain(|window| !before.contains(window));
+            let (app, session) = (screen.app.clone(), screen.session.clone());
+            Screen { window: all[0], app, session }
+        };
+        let console = window("Virtual Console", cx);
+        let functions = window("Functions", cx);
+        let colour = CentralColour { name: "Color 1".into(), ..CentralColour::default() };
+        apply(screen, vec![Command::PutCentralColour(CentralColourId(1), colour)], cx);
+        functions.click("central-colours", cx);
+        until_there(&functions, ("put-on-console", 1_usize), cx);
+        // The name that is still typed counts.
+        type_into(&functions, "name", "Front", cx);
+        let before = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        functions.click(("put-on-console", 1_usize), cx);
+        screen.wait(cx, |session| session.now().show.console.len() > before.console.len());
+        let new = screen.session.read_with(cx, |session, _| {
+            let console = &session.now().show.console;
+            let (id, widget) =
+                console.iter().find(|(id, _)| !before.console.contains_key(id)).unwrap();
+            assert_eq!(widget.caption, "Front");
+            *id
+        });
+        until_there(&console, ("widget", new.0 as usize), cx);
+        until_there(&console, ("selected", new.0 as usize), cx);
     });
 }
 

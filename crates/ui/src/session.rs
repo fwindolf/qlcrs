@@ -13,7 +13,7 @@ use gpui_kit::*;
 use qlcrs_api::{Answer, Client, Event, FromEngine, Mirror, Proposal, Request, Snapshot, Verdict};
 use qlcrs_core::{
     Command, DeskAction, DeskState, FixtureId, Function, FunctionId, LiveAction, LiveState, Plan,
-    Playback, Show, Staged, Widget, WidgetState, desk_after_change_over,
+    Playback, Show, Staged, Widget, WidgetId, WidgetState, desk_after_change_over,
 };
 use qlcrs_language::{heard, tr};
 
@@ -200,6 +200,11 @@ impl EventEmitter<SoundBands> for Session {}
 pub struct OpenFunction(pub FunctionId);
 
 impl EventEmitter<OpenFunction> for Session {}
+
+/// An editor has made this widget, and the user goes on with it.
+pub struct OpenWidget(pub WidgetId);
+
+impl EventEmitter<OpenWidget> for Session {}
 
 type Messages = Receiver<FromEngine>;
 

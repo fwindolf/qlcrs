@@ -33,6 +33,10 @@ pub struct Editing {
     pub selected: Vec<WidgetId>,
     /// Selected as soon as the engine has made them.
     awaited: Vec<WidgetId>,
+    /// Brought to sight as soon as the show has it.
+    pub sought: Option<WidgetId>,
+    /// Where the console still has to scroll to.
+    pub shown: Option<Area>,
     /// Where each frame was clicked last.
     clicks: BTreeMap<Option<WidgetId>, (i32, i32)>,
     drag: Option<Drag>,
@@ -88,6 +92,7 @@ impl Editing {
         self.stop_dragging();
         self.areas.clear();
         self.awaited.clear();
+        self.sought = None;
     }
 
     /// Follows a change of the show.
@@ -224,6 +229,7 @@ impl Console {
         let spot = self.spot(self.on_board(event.position, cx), cx);
         self.editing.clicks.insert(spot.frame, spot.at);
         self.editing.awaited.clear();
+        self.editing.sought = None;
         self.editing.areas.clear();
         self.editing.drag = None;
         let selected = &mut self.editing.selected;

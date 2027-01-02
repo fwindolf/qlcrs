@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_core::{
     Area, AudioTriggers, BandScale, Border, Button, ButtonAction, Clock, ClockKind, Command,
-    ConsoleSize, CueList, DialPart, Elsewhere, Frame, MatrixPart, MatrixWidget, Show, Slider,
-    SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    ConsoleSize, CueList, DialPart, Elsewhere, Frame, FunctionId, MatrixPart, MatrixWidget, Show,
+    Slider, SliderDrives, Solo, SpeedDial, Style, Trigger, Widget, WidgetId, WidgetKind, XyPad,
+    console_pages,
 };
 use qlcrs_language::tr;
 
@@ -618,7 +619,7 @@ const MATRIX_EDGE: u32 = 10;
 pub fn matrix(
     show: &Show,
     matrix: &Matrix,
-    functions: &[qlcrs_core::FunctionId],
+    functions: &[FunctionId],
     place: Place,
 ) -> Vec<Command> {
     let Matrix { columns, rows, size: (width, height), solo, sliders } = *matrix;
@@ -666,11 +667,97 @@ pub fn matrix(
     commands
 }
 
+/// Around the widgets that are made in a frame, and between them.
+pub const GAP: u32 = 10;
+/// Where the first of them is, below the header.
+pub const TOP: u32 = 40;
+/// Wide enough for the names of all patterns.
+pub const BUTTON: (u32, u32) = (90, 50);
+
+/// Where widgets cover nothing on the first page: how far down, and the layer in front.
+pub fn below_all(show: &Show, page: Option<WidgetId>) -> (i32, u32) {
+    let there =
+        || show.console.values().filter(|it| page.is_some() && it.parent == page && it.page == 0);
+    let end = there().map(|it| it.area.y.saturating_add_unsigned(it.area.height)).max();
+    let y = end.map_or(GAP as i32, |end| end.max(0) + GAP as i32);
+    (y, if page.is_some() { front(show, page) } else { 0 })
+}
+
+/// Beside the widget in front if the console has room there, so that what is made one after the other stands side by
+/// side. Else below everything.
+fn beside_last(show: &Show, page: Option<WidgetId>, (width, height): (u32, u32)) -> (i32, i32) {
+    let below = (GAP as i32, below_all(show, page).0);
+    let Some(around) = page.and_then(|page| show.console.get(&page)) else { return below };
+    let there = || show.console.values().filter(|it| it.parent == page && it.page == 0);
+    let Some(last) = there().max_by_key(|it| it.layer) else { return below };
+    // Only the pages of QLC+ 5 have a size of their own.
+    let room = match around.area.width {
+        0 => show.console_size.width,
+        own => own,
+    };
+    let end = |start: i32, length: u32| start.saturating_add_unsigned(length);
+    let (x, y) = (end(last.area.x, last.area.width + GAP), last.area.y.max(0));
+    let covers = |Area { x: left, y: top, width: wide, height: high }: Area| {
+        left < end(x, width) && x < end(left, wide) && top < end(y, height) && y < end(top, high)
+    };
+    let is_free = x >= 0 && end(x, width) <= room as i32 && !there().any(|it| covers(it.area));
+    if is_free { (x, y) } else { below }
+}
+
+/// A button that starts a function, in its colour.
+pub struct Pad {
+    pub function: FunctionId,
+    pub caption: String,
+    pub colour: u32,
+}
+
+/// A solo frame with the pads below each other, on the first page. Gives the frame, too.
+pub fn column(show: &Show, caption: String, pads: &[Pad]) -> (WidgetId, Vec<Command>) {
+    let page = console_pages(&show.console).first().copied();
+    let first = show.next_widget_id().0;
+    let parent = page.unwrap_or(WidgetId(first));
+    let id = WidgetId(if page.is_some() { first } else { first + 1 });
+    let (width, height) = BUTTON;
+    let size = (width + 2 * GAP, TOP + pads.len() as u32 * (height + GAP));
+    let ((x, y), layer) = (beside_last(show, page, size), below_all(show, page).1);
+    let around = Widget {
+        parent: Some(parent),
+        page: 0,
+        layer,
+        caption,
+        area: Area { x, y, width: size.0, height: size.1 },
+        style: Style { border: Border::Sunken, ..Style::default() },
+        // The name needs the room in the header.
+        kind: WidgetKind::Frame(Frame { show_enable_button: false, ..frame(true) }),
+    };
+    let buttons = (0..).zip(pads).map(|(row, pad)| {
+        let button = Button {
+            action: ButtonAction::Toggle { function: Some(pad.function), level: None },
+            trigger: Trigger::default(),
+            icon: None,
+        };
+        let widget = Widget {
+            parent: Some(id),
+            page: 0,
+            layer: row,
+            caption: pad.caption.clone(),
+            area: Area { x: GAP as i32, y: (TOP + row * (height + GAP)) as i32, width, height },
+            style: Style { background: Some(pad.colour), border: Border::None, ..Style::default() },
+            kind: WidgetKind::Button(button),
+        };
+        (WidgetId(id.0 + 1 + row), widget)
+    });
+    let base = page.is_none().then(|| (parent, home()));
+    let all = base.into_iter().chain([(id, around)]).chain(buttons);
+    (id, all.map(|(id, widget)| Command::PutWidget(id, widget)).collect())
+}
+
 #[cfg(test)]
 mod tests {
-    use qlcrs_core::{Page, Pages};
+    use qlcrs_core::{FunctionKind, Page, Pages, Scene};
 
     use super::*;
+    use crate::functions::edits::function;
 
     const HERE: Place = Place { frame: None, page: 0, at: (0, 0) };
     const FRAME: WidgetId = WidgetId(1);
@@ -696,6 +783,22 @@ mod tests {
 
     fn at(show: &Show, id: WidgetId) -> (i32, i32) {
         (show.console[&id].area.x, show.console[&id].area.y)
+    }
+
+    #[test]
+    fn columns_stand_side_by_side() {
+        let console_size = ConsoleSize { width: 250, height: 600 };
+        let mut show = Show { console_size, ..Show::default() };
+        let scene = function("Red".into(), FunctionKind::Scene(Scene::default()));
+        apply(&mut show, vec![Command::PutFunction(FunctionId(1), scene)]);
+        let pad = Pad { function: FunctionId(1), caption: "Red".into(), colour: 0xff_0000 };
+        let places = [0, 1, 2].map(|_| {
+            let (id, commands) = column(&show, "Color".into(), std::slice::from_ref(&pad));
+            apply(&mut show, commands);
+            at(&show, id)
+        });
+        // The third one has no room there.
+        assert_eq!(places, [(10, 10), (130, 10), (10, 120)]);
     }
 
     #[test]

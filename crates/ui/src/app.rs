@@ -31,7 +31,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::Request;
-use qlcrs_core::{FunctionKind, LiveAction};
+use qlcrs_core::{FunctionKind, LiveAction, Part};
 use qlcrs_language::{means, text, tr, translate};
 
 use self::agents::AgentBar;
@@ -54,7 +54,7 @@ use crate::fixtures::address_tool::show_address_tool;
 use crate::functions::scene::{NextTab, PreviousTab};
 use crate::functions::{Functions, NewFolder, NewFunction, OpenWizard};
 use crate::icons::QlcIcon;
-use crate::session::{Session, Status};
+use crate::session::{OpenWidget, Session, Status};
 use crate::settings::{Skin, remember, settings};
 use crate::shared::dialog::choose;
 use crate::shared::fader::percent;
@@ -272,6 +272,14 @@ impl App {
             this.follow_silent(cx);
             this.follow_agents(cx);
             cx.notify();
+        })
+        .detach();
+        cx.subscribe(&session, |this, _, &OpenWidget(id), cx| {
+            // The main window knows where the console is.
+            match this.main.clone() {
+                Some(main) => main.then(cx, move |app, _, cx| app.show_part(Part::Widget(id), cx)),
+                None => this.show_part(Part::Widget(id), cx),
+            }
         })
         .detach();
         let focus = cx.focus_handle();

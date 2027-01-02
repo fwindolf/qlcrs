@@ -1,6 +1,6 @@
 //! The wizard that makes scenes, chasers and matrices for the chosen fixtures, and widgets for them.
 
-mod plan;
+pub mod plan;
 #[cfg(test)]
 mod tests;
 mod ticks;

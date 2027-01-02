@@ -11,7 +11,7 @@ use qlcrs_language::tr;
 
 use super::plan::{Choice, FixtureType, Kind, Makes, Palette, heads, mixers, range_places};
 use super::ticks::Node;
-use crate::console::edits::{frame, home};
+use crate::console::edits::{BUTTON, GAP, TOP, below_all, frame, home};
 use crate::icons::QlcIcon;
 
 /// How the widgets look, and which pages the frames for channels have.
@@ -310,12 +310,6 @@ fn controls(show: &Show, part: Part) -> Vec<Item> {
     items
 }
 
-/// Around the widgets in a frame, and between them.
-const GAP: u32 = 10;
-/// Where the first widget is, below the header.
-const TOP: u32 = 40;
-/// Wide enough for the names of all patterns.
-const BUTTON: (u32, u32) = (90, 50);
 const CUES_WIDTH: u32 = 300;
 /// The buttons in a solo frame have lines of this many.
 const SOLO_LINE: u32 = 4;
@@ -341,14 +335,10 @@ pub fn make(
     let page = console_pages(&show.console).first().copied();
     let parent = page.unwrap_or(first);
     let next = if page.is_some() { first.0 } else { first.0 + 1 };
-    let there =
-        || show.console.values().filter(|it| it.parent == page && it.page == 0 && page.is_some());
-    let end = there().map(|it| it.area.y.saturating_add_unsigned(it.area.height)).max();
-    let y = end.map_or(GAP as i32, |end| end.max(0) + GAP as i32);
-    let layers = there().map(|it| it.layer + 1).max().unwrap_or(0)..;
+    let (y, layer) = below_all(show, page);
     let mut maker = Maker { choice, functions, next, widgets: Vec::new() };
     let mut x = GAP;
-    for (item, layer) in items(choice, show, palettes).iter().zip(layers) {
+    for (item, layer) in items(choice, show, palettes).iter().zip(layer..) {
         let size = maker.put(item, Spot { parent, page: 0, layer, x: x as i32, y });
         x += size.map_or(0, |(width, _)| width + GAP);
     }
