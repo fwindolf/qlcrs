@@ -217,18 +217,14 @@ impl Shows {
         let track = self.track_at(event.position.y, window, cx);
         self.view_before = self.scroll.offset().x;
         let spot = track.and_then(|track| self.item_at(track, ms));
-        if event.button == MouseButton::Left {
-            self.mark(spot, cx);
-        } else {
-            self.select(spot, window, cx);
-        }
+        self.mark(spot, cx);
         if let Some(spot) = self.spot() {
             let Some((_, item)) = self.selected.clone() else { return };
             let Some(start) = self.look(spot).map(|look| look.start) else { return };
             if event.button == MouseButton::Left && !self.is_operating {
                 let grip = ms.saturating_sub(start);
                 self.held = Some(Held::Item { spot, item, at: event.position, grip, start: None });
-            } else {
+            } else if event.button == MouseButton::Left {
                 self.open_editor(window, cx);
                 self.reveal_selected(window, cx);
             }

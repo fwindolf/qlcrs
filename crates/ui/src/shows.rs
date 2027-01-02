@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::*;
@@ -88,6 +89,8 @@ pub struct Shows {
     is_operating: bool,
     /// The menu opened with the last click, so no tooltip may cover it.
     has_menu: bool,
+    /// The menu of the items while it is open. It would vanish if an editor took its place.
+    menu: Option<(WeakEntity<PopupMenu>, Subscription)>,
     /// Items have no number of their own, so the item itself tells where it is later.
     selected: Option<(Spot, TimelineItem)>,
     /// Where the selected text starts.
@@ -156,6 +159,7 @@ impl Shows {
             is_track_chosen: false,
             is_operating: false,
             has_menu: false,
+            menu: None,
             selected: None,
             note: None,
             snaps: false,
@@ -360,7 +364,8 @@ impl Shows {
     /// is there.
     pub fn show_on_stage(&mut self, is_shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_shown = is_shown;
-        if !is_shown && self.held.take().is_some() {
+        // Both end without a word when the page goes.
+        if !is_shown && (self.held.take().is_some() | self.menu.take().is_some()) {
             self.open_editor(window, cx);
         }
         let is_alone = is_shown && self.position(cx).is_none();
@@ -454,7 +459,8 @@ impl Shows {
     /// The editor of the selected item, which stays as it is if it is there already. Opens once the
     /// mouse lets go, as in QLC+, because the timeline changes its size.
     fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.held.is_some() {
+        let has_menu = self.menu.as_ref().is_some_and(|(menu, _)| menu.upgrade().is_some());
+        if self.held.is_some() || has_menu {
             return;
         }
         let id = self.selected.as_ref().map(|(_, item)| item.function);

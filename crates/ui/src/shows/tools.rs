@@ -706,6 +706,16 @@ impl Shows {
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
+        let opened = cx.entity();
+        this.update(cx, |this, cx| {
+            let closed =
+                cx.subscribe_in(&opened, window, |this, _, _: &DismissEvent, window, cx| {
+                    this.menu = None;
+                    this.open_editor(window, cx);
+                    this.reveal_selected(window, cx);
+                });
+            this.menu = Some((opened.downgrade(), closed));
+        });
         let page = this.read(cx);
         let Some((_, item)) = &page.selected else {
             return menu.menu_with_disabled(

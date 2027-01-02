@@ -869,6 +869,34 @@ fn show_edit_double_click(name: &str, is_operating: bool) {
     });
 }
 
+/// The editor does not take the place of the menu that a right click opens.
+fn show_edit_menu(name: &str, is_closed_by_click: bool) {
+    on_timeline(name, |screen, cx| {
+        cx.simulate_window_resize(screen.window, size(px(1280.0), px(800.0)));
+        add_late(screen, 30_000, cx);
+        draw(screen, cx);
+        // The first entry moves the item there.
+        point_at(screen, 1, 14_000, cx);
+        let position = screen.center(on(1, 1), cx);
+        let button = MouseButton::Right;
+        mouse(screen, MouseDownEvent { button, position, ..Default::default() }, cx);
+        draw(screen, cx);
+        assert!(!is_there(screen, "name", cx), "the menu would vanish with its place");
+        if is_closed_by_click {
+            let button = MouseButton::Left;
+            mouse(screen, MouseDownEvent { button, position, ..Default::default() }, cx);
+            draw(screen, cx);
+            assert!(!is_there(screen, "name", cx), "nothing moves below the pointer");
+            let_go(screen, position, cx);
+        } else {
+            screen.press(&["down", "enter"], cx);
+            screen.wait(cx, |session| starts(session, 1) == [(CIRCLE, 0), (CIRCLE, 14_000)]);
+        }
+        draw(screen, cx);
+        assert!(is_there(screen, "name", cx), "once the menu is closed");
+    });
+}
+
 /// Beside the timeline there is no room for an inspector, too.
 fn show_edit_narrow() {
     on_timeline("story-show-edit-narrow", |screen, cx| {
@@ -907,6 +935,8 @@ fn show_edit_narrow() {
 
 fn show_edit_item() {
     show_edit_narrow();
+    show_edit_menu("story-show-edit-menu", false);
+    show_edit_menu("story-show-edit-menu-closed", true);
     show_edit_double_click("story-show-double", false);
     show_edit_double_click("story-show-double-live", true);
     show_reveal_edited("story-show-reveal", false);
