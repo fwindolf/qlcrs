@@ -1,7 +1,5 @@
 //! Dragging functions and folders into other folders.
 
-use std::time::Duration;
-
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use qlcrs_language::tr;
@@ -10,14 +8,8 @@ use super::Functions;
 use super::folders::path_of;
 use crate::shared::function_rows::function_of;
 use crate::shared::steady::steady;
-use crate::shared::tree::scroll_by;
+use crate::shared::tree::{OPENS_AFTER, keep_scrolling, step_at_edge};
 use crate::theme::colours;
-
-/// How long the pointer stays on a closed folder until it opens.
-const OPENS_AFTER: Duration = Duration::from_millis(500);
-const SCROLLS_EVERY: Duration = Duration::from_millis(80);
-/// In rems, how near to an edge the list scrolls, and how far each time.
-const EDGE: f32 = 1.5;
 
 /// A row on its way into a folder. With it goes what is selected together with it.
 #[derive(Clone)]
@@ -41,8 +33,8 @@ impl Render for Carried {
 #[derive(Clone, PartialEq)]
 pub enum Held {
     On(SharedString),
-    AtTop,
-    AtBottom,
+    /// The list moves so far each time.
+    AtEdge(Pixels),
 }
 
 impl Functions {
@@ -86,15 +78,14 @@ impl Functions {
                     this.move_to(&moved, &target, cx);
                 });
             })
-            .on_drag_move(move |event: &DragMoveEvent<Dragged>, window, cx| {
+            .on_drag_move(move |event: &DragMoveEvent<Dragged>, _, cx| {
                 if event.bounds.contains(&event.event.position) {
                     holds.update(cx, |this, cx| {
-                        let is_at_edge =
-                            matches!(this.held, Some((Held::AtTop | Held::AtBottom, _)));
+                        let is_at_edge = matches!(this.held, Some((Held::AtEdge(_), _)));
                         let is_closed = this.rows.folders.contains_key(&row)
                             && !this.folders.open.contains(&row);
                         if !is_at_edge {
-                            this.hold(is_closed.then(|| Held::On(row.clone())), window, cx);
+                            this.hold(is_closed.then(|| Held::On(row.clone())), cx);
                         }
                     });
                 }
@@ -108,27 +99,21 @@ impl Functions {
                         window: &mut Window,
                         cx: &mut Context<Self>| {
             let (bounds, at) = (event.bounds, event.event.position);
-            let edge = rems(EDGE).to_pixels(window.rem_size());
-            let held = match bounds.contains(&at) {
-                true if at.y < bounds.top() + edge => Some(Held::AtTop),
-                true if at.y > bounds.bottom() - edge => Some(Held::AtBottom),
-                _ => None,
-            };
-            let was_at_edge = matches!(this.held, Some((Held::AtTop | Held::AtBottom, _)));
+            let held = step_at_edge(bounds, at, window).map(Held::AtEdge);
+            let was_at_edge = matches!(this.held, Some((Held::AtEdge(_), _)));
             if held.is_some() || was_at_edge || !bounds.contains(&at) {
-                this.hold(held, window, cx);
+                this.hold(held, cx);
             }
         };
         list.on_drag_move(cx.listener(listener))
     }
 
     /// The drag stays there from now on.
-    fn hold(&mut self, held: Option<Held>, window: &Window, cx: &mut Context<Self>) {
+    fn hold(&mut self, held: Option<Held>, cx: &mut Context<Self>) {
         if self.held.as_ref().map(|(held, _)| held) == held.as_ref() {
             return;
         }
         self.held = held.map(|held| {
-            let step = rems(EDGE).to_pixels(window.rem_size());
             let task = match held.clone() {
                 Held::On(folder) => cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(OPENS_AFTER).await;
@@ -140,27 +125,10 @@ impl Functions {
                         }
                     });
                 }),
-                Held::AtTop => Self::keep_scrolling(step, cx),
-                Held::AtBottom => Self::keep_scrolling(-step, cx),
+                Held::AtEdge(step) => keep_scrolling(&self.tree, step, cx),
             };
             (held, task)
         });
-    }
-
-    fn keep_scrolling(step: Pixels, cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(SCROLLS_EVERY).await;
-                let goes_on = this.update(cx, |this, cx| {
-                    scroll_by(&this.tree, step, cx);
-                    cx.notify();
-                    cx.has_active_drag()
-                });
-                if !goes_on.unwrap_or(false) {
-                    return;
-                }
-            }
-        })
     }
 
     /// Ends a drag without a drop. Gives whether there was one.

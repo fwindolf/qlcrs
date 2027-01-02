@@ -142,6 +142,8 @@ fn remap_fixtures() {
 }
 
 fn remap_channel() {
+    lines_are_dragged();
+    a_list_scrolls_for_a_line();
     in_remap("qlcrs-story-remap-channel", |screen, folder, cx| {
         screen.click("add-target", cx);
         type_into(screen, "dimmer-channels", "4", cx);
@@ -196,6 +198,125 @@ fn remap_channel() {
         screen.press(&["escape"], cx);
         screen.click("Discard", cx);
         assert!(!is_there(screen, "connections", cx));
+    });
+}
+
+fn lines_are_dragged() {
+    in_remap("qlcrs-story-remap-drag", |screen, folder, cx| {
+        let drag = |from: &'static str, to: &'static str, cx: &mut TestAppContext| {
+            cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.drag_to(SharedString::from(from), SharedString::from(to), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        screen.click("add-target", cx);
+        type_into(screen, "dimmer-channels", "4", cx);
+        type_into(screen, "fixture-name", "New", cx);
+        accept_inner(screen, "dimmer-channels", cx);
+        // Only with the tick. If it did connect, the new one would get the old name.
+        drag("source-fixture 1", "target-fixture 1", cx);
+        screen.click("drag-lines", cx);
+        // Escape ends the drag and not the window.
+        let from = screen.center(SharedString::from("source-fixture 1"), cx);
+        send(screen, MouseDownEvent { position: from, click_count: 1, ..Default::default() }, cx);
+        hold_at(screen, from + point(px(20.0), px(0.0)), cx);
+        assert!(cx.update(|cx| cx.has_active_drag()));
+        screen.press(&["escape"], cx);
+        assert!(!cx.update(|cx| cx.has_active_drag()));
+        assert!(is_there(screen, "connections", cx) && !is_there(screen, "Discard", cx));
+        // A row of the same list and another kind of row take nothing.
+        drag("source-fixture 1", "source-fixture 0", cx);
+        // A closed fixture opens for a channel that is held on it, not for a fixture.
+        let opens_for = |from: &'static str, cx: &mut TestAppContext| {
+            let from = screen.center(SharedString::from(from), cx);
+            let down = MouseDownEvent { position: from, click_count: 1, ..Default::default() };
+            send(screen, down, cx);
+            hold_at(screen, from + point(px(20.0), px(0.0)), cx);
+            let onto = screen.center(SharedString::from("target-fixture 1"), cx);
+            hold_at(screen, onto, cx);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            let is_open = is_there(screen, SharedString::from("target-channel 1 2"), cx);
+            screen.press(&["escape"], cx);
+            is_open
+        };
+        assert!(!opens_for("source-fixture 1", cx));
+        click(screen, "source-fixture 1", cx);
+        screen.press(&["right"], cx);
+        assert!(opens_for("source-channel 1 0", cx));
+        drag("source-fixture 1", "target-channel 1 2", cx);
+        // From the right to the left, too, and for single channels.
+        click(screen, "source-fixture 0", cx);
+        screen.press(&["right"], cx);
+        drag("target-channel 1 3", "source-channel 0 1", cx);
+        let show = remapped(screen, folder.clone(), cx);
+        assert_eq!(scene(&show), [(1, 3, 9)]);
+        assert!(show.fixtures.values().all(|fixture| fixture.name == "New"));
+        // The tick stays for the next time.
+        screen.click("remap", cx);
+        click(screen, "source-fixture 1", cx);
+        screen.click("clone-source", cx);
+        screen.click("disconnect", cx);
+        assert!(is_there(screen, "lost", cx));
+        drag("source-fixture 1", "target-fixture 1", cx);
+        assert!(!is_there(screen, "lost", cx));
+    });
+}
+
+/// Moves there with the left button down.
+fn hold_at(screen: &Screen, position: Point<Pixels>, cx: &mut TestAppContext) {
+    // The second one reaches what the first one has changed.
+    for _ in 0..2 {
+        let pressed_button = Some(MouseButton::Left);
+        send(screen, MouseMoveEvent { position, pressed_button, ..Default::default() }, cx);
+    }
+}
+
+fn a_list_scrolls_for_a_line() {
+    in_remap("qlcrs-story-remap-edge", |screen, _, cx| {
+        let smallest = size(px(860.0), px(520.0));
+        VisualTestContext::from_window(screen.window, cx).simulate_resize(smallest);
+        screen.click("drag-lines", cx);
+        screen.click("clone-others", cx);
+        for fixture in ["source-fixture 1", "target-fixture 1"] {
+            click(screen, fixture, cx);
+            screen.press(&["right"], cx);
+        }
+        let center =
+            |id: &'static str, cx: &mut TestAppContext| screen.center(SharedString::from(id), cx);
+        let tops = |cx: &mut TestAppContext| {
+            ["source-fixture 1", "target-fixture 1"].map(|id| center(id, cx).y)
+        };
+        let wait = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        };
+        let from = center("source-fixture 1", cx);
+        send(screen, MouseDownEvent { position: from, click_count: 1, ..Default::default() }, cx);
+        hold_at(screen, from + point(px(20.0), px(0.0)), cx);
+        let gap = cx
+            .update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("connections").bounds()
+            })
+            .unwrap();
+        let x = center("target-fixture 1", cx).x;
+        let before = tops(cx);
+        hold_at(screen, point(x, gap.bottom() - px(5.0)), cx);
+        wait(cx);
+        let lower = tops(cx);
+        assert!(lower[1] < before[1] && lower[0] == before[0], "{before:?} {lower:?}");
+        hold_at(screen, point(x, gap.top() + px(5.0)), cx);
+        wait(cx);
+        assert_eq!(tops(cx), before);
+        // Nothing moves any more once the line is gone.
+        hold_at(screen, point(x, gap.bottom() - px(5.0)), cx);
+        screen.press(&["escape"], cx);
+        wait(cx);
+        let after = tops(cx);
+        wait(cx);
+        assert_eq!(tops(cx), after);
     });
 }
 
