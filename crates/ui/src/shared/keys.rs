@@ -51,6 +51,11 @@ pub fn names_of(keystroke: &Keystroke, held: Modifiers) -> Vec<String> {
     [name + &key].into_iter().chain(other).collect()
 }
 
+/// Escape alone. Together with other keys it stops all functions, also while the user types.
+pub fn is_escape(keystroke: &Keystroke) -> bool {
+    keystroke.key == "escape" && !keystroke.modifiers.modified()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

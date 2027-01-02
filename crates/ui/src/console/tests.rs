@@ -1143,3 +1143,99 @@ fn one_value_is_given_to_all_selected_buttons(cx: &mut TestAppContext) {
     screen.settle(cx);
     screen.session.read_with(cx, |session, _| assert_eq!(fades(session), before.0));
 }
+
+/// Two buttons for two functions in a window that has room for the properties beside the console.
+fn beside(test: &str, cx: &mut TestAppContext) -> Screen {
+    let widgets = vec![
+        (A, widget((20, 40), 7, button(WARM, "F9"))),
+        (B, widget((140, 40), 8, button(PALETTES, "F8"))),
+    ];
+    let screen = design(test, widgets, cx);
+    screen.show_modern(cx);
+    screen
+}
+
+fn type_fade(screen: &Screen, text: &str, cx: &mut TestAppContext) {
+    screen.click("fade-in", cx);
+    screen.press(&["main-a"], cx);
+    screen.write(text, cx);
+}
+
+fn fade_times(session: &Session) -> [u32; 2] {
+    [WARM, PALETTES].map(|id| session.now().show.functions[&id].speed.fade_in)
+}
+
+#[gpui_kit::test]
+fn a_typed_time_is_for_the_buttons_it_was_typed_for(cx: &mut TestAppContext) {
+    let screen = beside("typed-for", cx);
+    let [_, other] = screen.session.read_with(cx, |session, _| fade_times(session));
+    screen.click(on(A), cx);
+    type_fade(&screen, "1s250ms", cx);
+    screen.click(on(B), cx);
+    screen.wait(cx, |session| fade_times(session) == [1250, other]);
+    screen.settle(cx);
+    // The click gave the keys back to the console.
+    screen.press(&["delete"], cx);
+    screen.wait(cx, |session| !session.now().show.console.contains_key(&B));
+    screen.session.read_with(cx, |session, _| assert_eq!(fade_times(session), [1250, other]));
+}
+
+#[gpui_kit::test]
+fn escape_puts_a_typed_time_back(cx: &mut TestAppContext) {
+    let screen = beside("typed-escape", cx);
+    let before = screen.session.read_with(cx, |session, _| fade_times(session));
+    screen.click(on(A), cx);
+    type_fade(&screen, "1s250ms", cx);
+    screen.press(&["escape"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert_eq!(fade_times(session), before));
+    // The button is still selected, and the keys are for the console again.
+    screen.press(&["delete"], cx);
+    screen.wait(cx, |session| !session.now().show.console.contains_key(&A));
+}
+
+#[gpui_kit::test]
+fn enter_gives_the_keys_back_to_the_console(cx: &mut TestAppContext) {
+    let screen = beside("typed-enter", cx);
+    let [_, other] = screen.session.read_with(cx, |session, _| fade_times(session));
+    screen.click(on(A), cx);
+    type_fade(&screen, "1s250ms", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| fade_times(session) == [1250, other]);
+    screen.settle(cx);
+    screen.press(&["delete"], cx);
+    screen.wait(cx, |session| !session.now().show.console.contains_key(&A));
+}
+
+#[gpui_kit::test]
+fn a_typed_time_does_not_reach_the_next_project(cx: &mut TestAppContext) {
+    let (screen, _) = open("typed-next", cx);
+    screen.show_modern(cx);
+    screen.click("Virtual Console", cx);
+    // It is in the next project, too.
+    let warm = screen.session.read_with(cx, |session, _| {
+        let console = &session.now().show.console;
+        *console.iter().find(|(_, widget)| widget.function() == Some(WARM)).unwrap().0
+    });
+    let before = screen.session.read_with(cx, |session, _| fade_times(session));
+    screen.click(on(warm), cx);
+    type_fade(&screen, "1s250ms", cx);
+    let opened = screen.session.read_with(cx, |session, _| session.opened);
+    screen.session.update(cx, |session, cx| session.open(project(), cx));
+    screen.wait(cx, |session| session.opened != opened);
+    screen.settle(cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| assert_eq!(fade_times(session), before));
+}
+
+#[gpui_kit::test]
+fn the_key_for_stop_all_works_while_a_time_is_typed(cx: &mut TestAppContext) {
+    let screen = beside("typed-stop", cx);
+    screen.click(on(A), cx);
+    let start = LiveAction::Start(WARM);
+    screen.session.update(cx, |session, cx| session.act(start, cx));
+    screen.wait(cx, |session| !session.now().live.active.is_empty());
+    type_fade(&screen, "1s250ms", cx);
+    screen.press(&["main-shift-escape"], cx);
+    screen.wait(cx, |session| session.now().live.active.is_empty());
+}

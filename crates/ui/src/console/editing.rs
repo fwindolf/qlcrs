@@ -202,6 +202,7 @@ impl Console {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_fields(window, cx);
         let spot = self.spot(self.on_board(event.position, cx), cx);
         self.editing.clicks.insert(spot.frame, spot.at);
         self.editing.awaited.clear();
@@ -522,10 +523,22 @@ impl Console {
 
     /// What is like the widget that was selected last, as far as it is seen.
     pub(super) fn alike(&self, cx: &App) -> Vec<(Likeness, BTreeSet<WidgetId>)> {
+        self.only_seen(self.like_last(cx), cx)
+    }
+
+    /// Also on pages that are not open.
+    pub(super) fn like_last(&self, cx: &App) -> Vec<(Likeness, BTreeSet<WidgetId>)> {
         let show = &self.session.read(cx).now().show;
         let Some(&last) = self.editing.selected.last() else { return Vec::new() };
-        let all = Meanings::of(show).like(show, last).into_iter();
-        let seen = all.map(|(likeness, mut ids)| {
+        Meanings::of(show).like(show, last).into_iter().collect()
+    }
+
+    pub(super) fn only_seen(
+        &self,
+        all: Vec<(Likeness, BTreeSet<WidgetId>)>,
+        cx: &App,
+    ) -> Vec<(Likeness, BTreeSet<WidgetId>)> {
+        let seen = all.into_iter().map(|(likeness, mut ids)| {
             ids.retain(|id| self.seen_at(*id, cx).is_some());
             (likeness, ids)
         });
@@ -609,6 +622,8 @@ impl Console {
     /// Closes the questions about a project that is not open any more.
     pub(super) fn forget_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = Editing::default();
+        self.captioned.clear();
+        self.drop_typed(window, cx);
         self.cues = CueViews::default();
         // Nothing that is held goes on in another show, which has not heard of its beginning either.
         (self.held, self.repeat, self.wheel, self.typing) = (None, None, None, None);

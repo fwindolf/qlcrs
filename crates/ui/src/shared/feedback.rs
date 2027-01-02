@@ -3,6 +3,7 @@
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use qlcrs_core::{Feedback, InputProfile, InputProtocol, KeyLight, PadLights, Paint, Signal};
 use qlcrs_language::{text, tr, translate};
@@ -143,10 +144,12 @@ pub fn light_square(
     div()
         .id(("light-colour", usize::from(value)))
         .role(Role::Button)
-        .size_5()
+        .size_6()
         .rounded_sm()
-        .border_1()
-        .border_color(if is_chosen { colours(cx).ink } else { colours(cx).edge })
+        .map(|square| match is_chosen {
+            true => square.border_3().border_color(colours(cx).edit_ink),
+            false => square.border_1().border_color(colours(cx).edge),
+        })
         .bg(rgb(colour))
         .tab_index(0)
         .cursor_pointer()

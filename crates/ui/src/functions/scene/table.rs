@@ -323,7 +323,9 @@ impl SceneEditor {
                     part.when(at == 0, |part| part.rounded_l(radius))
                         .when(at == end, |part| part.rounded_r(radius))
                 });
-                cell.px_1().child(h_flex().flex_1().h(rems(0.875)).children(parts))
+                // White could not be told from a light ground.
+                let bar = h_flex().flex_1().h(rems(0.875)).rounded(radius).border_1();
+                cell.px_1().child(bar.border_color(look.edge).children(parts))
             }
             _ => {
                 let Some(def) = show.channel(id, first.1) else { return cell };

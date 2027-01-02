@@ -125,20 +125,33 @@ impl AgentForm {
     }
 
     /// Sends only what the user has changed, and only once.
-    pub fn take(&mut self, cx: &mut App) {
+    pub fn take(&mut self, cx: &mut Context<Self>) {
         let now = self.session.read(cx).now().agents.mode;
         let mode = self.mode.take().filter(|mode| *mode != now).map(Request::SetAgentMode);
         let is_changed = |list| self.removed.iter().any(|(other, _)| *other == list);
         let released =
             is_changed(List::Released).then(|| Request::SetReleased(self.all(List::Released, cx)));
         let locks = is_changed(List::Locks).then(|| self.all(List::Locks, cx));
-        for (list, scope) in std::mem::take(&mut self.removed) {
-            if list == List::Released {
-                self.taken.insert(scope);
-            }
+        let removed = std::mem::take(&mut self.removed).into_iter();
+        let taken: Vec<_> =
+            removed.filter(|(list, _)| *list == List::Released).map(|(_, scope)| scope).collect();
+        self.taken.extend(taken.iter().cloned());
+        if let Some(released) = released {
+            let answer = self.session.update(cx, |session, cx| session.question(released, cx));
+            cx.spawn(async move |this, cx| {
+                if answer.await.is_ok() {
+                    return;
+                }
+                // The user was told. Agents still need not ask for it.
+                _ = this.update(cx, |this, cx| {
+                    this.taken.retain(|scope| !taken.contains(scope));
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         self.session.update(cx, |session, cx| {
-            for request in mode.into_iter().chain(released) {
+            if let Some(request) = mode {
                 session.ask(request, cx);
             }
             if let Some(locks) = locks {

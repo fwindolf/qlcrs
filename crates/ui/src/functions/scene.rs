@@ -48,6 +48,7 @@ use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::follow::follow_mouse;
 use crate::shared::function_tree::name_of;
 use crate::shared::head_light::{Dark, Lit, light};
+use crate::shared::keys::is_escape;
 use crate::shared::marking::Marked;
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{address_of, divider, empty, number, switch, tool, toolbar};
@@ -291,7 +292,7 @@ impl SceneEditor {
         let this = cx.weak_entity();
         let escape = cx.intercept_keystrokes({
             move |event, _, cx| {
-                if event.keystroke.key != "escape" {
+                if !is_escape(&event.keystroke) {
                     return;
                 }
                 let cancelled = this.update(cx, |this, cx| {

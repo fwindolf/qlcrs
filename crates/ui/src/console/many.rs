@@ -2,7 +2,7 @@
 //! for all of them.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -10,12 +10,14 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{InputProfile, Likeness, Setting, Show, WidgetId, WidgetKind, duration};
-use qlcrs_language::{text, tr, translate};
+use qlcrs_language::{count, text, tr, translate};
 
 use super::Console;
 use super::tools::Do;
 use crate::functions::form::label;
+use crate::session::Status;
 use crate::shared::feedback::light_square;
+use crate::shared::keys::is_escape;
 use crate::shared::trigger::profile_of;
 use crate::shared::typed_field::TypedField;
 use crate::theme::colours;
@@ -25,13 +27,26 @@ const LIGHTS: [(&str, &str); 2] = [("pad-off", text!("Off")), ("pad-on", text!("
 /// Of a field for a time.
 const FIELD: Rems = rems(8.0);
 /// Sixteen lights in a row, as the tables of the makers have them.
-const LIGHTS_WIDTH: Rems = rems(24.0);
+const LIGHTS_WIDTH: Rems = rems(28.0);
+
+/// What the search for things that are alike depends on.
+struct Searched {
+    /// Only its place, so that nothing is kept longer than the session needs it.
+    show: Weak<Show>,
+    ids: Vec<WidgetId>,
+    is_connected: bool,
+}
 
 pub(super) struct Many {
-    /// What the rest was found for. That takes too long for every picture.
-    found_for: Option<(Arc<Show>, Vec<WidgetId>)>,
+    /// What `found`, `swaps` and `others` were found for. That takes too long for every picture.
+    searched: Option<Searched>,
+    /// Also what is on pages that are not open.
+    found: Vec<(Likeness, BTreeSet<WidgetId>)>,
     alike: Vec<(Likeness, BTreeSet<WidgetId>)>,
     swaps: Vec<(&'static str, &'static str, Do)>,
+    /// How many widgets that are not selected start the same functions.
+    others: usize,
+    shared: Vec<Vec<Setting>>,
     fades: [TypedField; 2],
     /// Which of [`LIGHTS`] the user chooses now.
     open: Option<usize>,
@@ -66,16 +81,37 @@ impl Many {
     pub fn new(window: &mut Window, cx: &mut Context<Console>) -> (Self, Vec<Subscription>) {
         let fades = [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx)));
         let taken = fades.each_ref().map(|field| {
-            cx.subscribe(field, |this, _, event, cx| {
+            cx.subscribe_in(field, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     this.keep_typed(cx);
+                }
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.leave_fields(window, cx);
                 }
             })
         });
         let fades = fades.map(TypedField::new);
-        let this =
-            Self { found_for: None, alike: Vec::new(), swaps: Vec::new(), fades, open: None };
-        (this, taken.into())
+        // The field does not pass it on, and it would deselect the widgets.
+        let this = cx.weak_entity();
+        let escape = cx.intercept_keystrokes(move |event, window, cx| {
+            let is_ours = is_escape(&event.keystroke)
+                && this.update(cx, |this, cx| this.forget_typed(window, cx)).unwrap_or(false);
+            if is_ours {
+                cx.stop_propagation();
+            }
+        });
+        let this = Self {
+            searched: None,
+            found: Vec::new(),
+            alike: Vec::new(),
+            swaps: Vec::new(),
+            others: 0,
+            shared: Vec::new(),
+            fades,
+            open: None,
+        };
+        let taken = taken.into_iter().chain([escape]).collect();
+        (this, taken)
     }
 }
 
@@ -85,38 +121,58 @@ impl Console {
         if !self.has_inspector || !self.is_designing() {
             return;
         }
-        let (show, selected) = (self.session.read(cx).ahead(), &self.editing.selected);
-        let is_known = self.many.found_for.as_ref().is_some_and(|(known, ids)| {
-            ids == selected && (Arc::ptr_eq(known, &show) || **known == *show)
+        let ids: BTreeSet<_> = self.editing.selected.iter().copied().collect();
+        let session = self.session.read(cx);
+        let searched = Searched {
+            show: Arc::downgrade(&session.now().show),
+            ids: self.editing.selected.clone(),
+            is_connected: session.status == Status::Connected,
+        };
+        let is_known = self.many.searched.as_ref().is_some_and(|known| {
+            Weak::ptr_eq(&known.show, &searched.show)
+                && (&known.ids, known.is_connected) == (&searched.ids, searched.is_connected)
         });
-        if is_known {
-            return;
+        self.many.shared = Setting::shared(&session.ahead(), &ids);
+        if !is_known {
+            let show = session.now().show.clone();
+            let functions: BTreeSet<_> =
+                ids.iter().filter_map(|id| show.console.get(id)?.function()).collect();
+            let others = show.console.iter().filter(|(id, widget)| {
+                !ids.contains(id) && widget.function().is_some_and(|it| functions.contains(&it))
+            });
+            self.many.others = others.count();
+            self.many.found = self.like_last(cx);
+            let swaps = [
+                ("swap-places", text!("Swap places…"), Do::SwapPlaces),
+                ("swap-fixtures", text!("Swap fixtures…"), Do::SwapLamps),
+            ];
+            self.many.swaps =
+                swaps.into_iter().filter(|(_, _, what)| self.can(*what, cx)).collect();
+            self.many.searched = Some(searched);
         }
-        let ids: BTreeSet<_> = selected.iter().copied().collect();
-        let shared = Setting::shared(&show, &ids);
-        let times = [now_of(&shared, fade_in), now_of(&shared, fade_out)];
-        for (field, times) in self.many.fades.iter_mut().zip(times) {
-            let text = match times.as_deref() {
-                Some([time]) => duration::write(*time),
-                _ => String::new(),
-            };
-            field.show(text, window, cx);
-        }
-        let mut alike = self.alike(cx);
-        // Nothing would change.
+        // Another page can be open by now. What is selected already would change nothing.
+        let mut alike = self.only_seen(self.many.found.clone(), cx);
         alike.retain(|(_, all)| *all != ids);
         self.many.alike = alike;
-        let swaps = [
-            ("swap-places", text!("Swap places…"), Do::SwapPlaces),
-            ("swap-fixtures", text!("Swap fixtures…"), Do::SwapLamps),
-        ];
-        self.many.swaps = swaps.into_iter().filter(|(_, _, what)| self.can(*what, cx)).collect();
-        self.many.found_for = Some((show, self.editing.selected.clone()));
+        let times = [now_of(&self.many.shared, fade_in), now_of(&self.many.shared, fade_out)];
+        for (field, times) in self.many.fades.iter_mut().zip(times) {
+            let (text, hint) = match times.as_deref() {
+                Some([time]) => (duration::write(*time), ""),
+                _ => (String::new(), tr!("Mixed")),
+            };
+            field.show(text, window, cx);
+            field.input.update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        }
     }
 
     /// The times that were typed for these widgets.
     pub(super) fn take_fades(&mut self, ids: &[WidgetId], cx: &mut Context<Self>) {
         let typed = self.many.fades.each_mut().map(|field| field.take(cx));
+        if typed.iter().all(Option::is_none) {
+            return;
+        }
+        // A text that is no time goes away again.
+        cx.notify();
         if !self.is_designing() || ids.is_empty() {
             return;
         }
@@ -130,8 +186,34 @@ impl Console {
             let names = super::editing::names(&show, ids);
             self.edit(format!("{}: {names}", translate(name)), commands, cx);
         }
-        // A text that is no time goes away again.
-        self.many.found_for = None;
+    }
+
+    /// Gives the keys back to the console if a field beside it has them. What was typed there stays.
+    pub(super) fn leave_fields(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut fields = [&self.caption].into_iter().chain(&self.many.fades);
+        let is_inside =
+            fields.any(|field| field.input.read(cx).focus_handle(cx).is_focused(window));
+        if is_inside {
+            self.focus.focus(window, cx);
+        }
+        is_inside
+    }
+
+    /// Puts back what stands in the fields beside the console. Gives `false` if the user is not in one of them.
+    fn forget_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.leave_fields(window, cx) {
+            return false;
+        }
+        self.drop_typed(window, cx);
+        cx.notify();
+        true
+    }
+
+    /// What was typed for widgets of another show is for nobody.
+    pub(super) fn drop_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for field in [&mut self.caption].into_iter().chain(&mut self.many.fades) {
+            field.forget(window, cx);
+        }
     }
 
     /// Selects everything that is alike in something.
@@ -156,6 +238,7 @@ impl Console {
         })
     }
 
+    /// Puts one half in the place of the other.
     pub(super) fn swap_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let button = |&(id, name, what): &(&'static str, &'static str, Do)| {
             let button = Button::new(id).outline().label(translate(name));
@@ -168,22 +251,31 @@ impl Console {
     }
 
     /// The times of the functions behind the selected buttons.
-    pub(super) fn fade_rows(&self, show: &Show, cx: &App) -> Option<impl IntoElement + use<>> {
-        let ids = self.editing.selected.iter().copied().collect();
-        let shared = Setting::shared(show, &ids);
-        let times = [now_of(&shared, fade_in)?, now_of(&shared, fade_out)?];
-        let rows = FADES.into_iter().zip(&self.many.fades).zip(times);
-        let rows = rows.map(|(((id, name), field), times)| {
+    pub(super) fn fade_rows(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        now_of(&self.many.shared, fade_in)?;
+        let rows = FADES.into_iter().zip(&self.many.fades).map(|((id, name), field)| {
             let name = translate(name);
             let input = Input::new(&field.input).aria_label(name);
             h_flex()
-                .gap_2()
+                .justify_between()
                 .child(label(name, cx))
-                .child(div().flex_1())
-                .children((times.len() > 1).then(|| label(tr!("Mixed"), cx)))
-                .child(div().id(id).test_support().w(FIELD).child(input))
+                .child(div().id(id).test_support().w(FIELD).flex_shrink_0().child(input))
         });
-        Some(v_flex().gap_2().children(rows.collect::<Vec<_>>()))
+        let others = self.many.others;
+        let others = (others > 0).then(|| {
+            let text = count!(
+                others,
+                "Another widget starts the same function",
+                "{count} other widgets start the same functions"
+            );
+            div()
+                .id("others")
+                .test_support()
+                .text_xs()
+                .text_color(colours(cx).ink_muted)
+                .child(text)
+        });
+        Some(v_flex().gap_2().children(rows.collect::<Vec<_>>()).children(others))
     }
 
     /// What the pads of the selected buttons show.
@@ -192,9 +284,8 @@ impl Console {
         show: &Show,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let ids = self.editing.selected.iter().copied().collect();
         let lights = &palette(show, &self.editing.selected)?.colours;
-        let shared = Setting::shared(show, &ids);
+        let shared = &self.many.shared;
         let off = |setting: &Setting| match setting {
             Setting::PadOff(signal) => Some(signal.value),
             _ => None,
@@ -203,7 +294,7 @@ impl Console {
             Setting::PadOn(signal) => Some(signal.value),
             _ => None,
         };
-        let now = [now_of(&shared, off)?, now_of(&shared, on)?];
+        let now = [now_of(shared, off)?, now_of(shared, on)?];
         let rows = LIGHTS.into_iter().zip(now).enumerate().map(|(state, ((id, name), mut now))| {
             // Two can differ only in how bright they are.
             now.dedup();

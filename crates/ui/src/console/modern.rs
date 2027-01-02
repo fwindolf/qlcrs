@@ -168,12 +168,9 @@ impl Console {
                 _ => None,
             })
             .collect();
-        let caption = caption.children(self.alike_row(cx));
         let mut parts = vec![caption.into_any_element()];
         if let Some(buttons) = buttons {
             parts.extend(self.about_buttons(&buttons, &ids, cx));
-            parts.extend(self.fade_rows(&show, cx).map(IntoElement::into_any_element));
-            parts.extend(self.light_rows(&show, cx).map(IntoElement::into_any_element));
         }
         let background = common(widgets.iter().map(|widget| widget.style.background));
         let mixed = background.is_none().then(|| label(tr!("Mixed"), cx));
@@ -191,9 +188,12 @@ impl Console {
             }))
             .child(tools(&LOOKS, cx));
         parts.push(colour.into_any_element());
+        parts.extend(self.light_rows(&show, cx).map(IntoElement::into_any_element));
         let [cut, copy, paste] = CLIPBOARD;
         let [front, back] = STACKING;
         parts.push(tools(&[cut, copy, paste, front, back, DELETE], cx).into_any_element());
+        // At the end, because it is not the same for all widgets, and the rest would move.
+        parts.extend(self.alike_row(cx).map(IntoElement::into_any_element));
         parts.extend(self.swap_row(cx).map(IntoElement::into_any_element));
         let more = Button::new("properties")
             .outline()
@@ -220,7 +220,11 @@ impl Console {
             && let ButtonAction::Toggle { function, .. } | ButtonAction::Flash { function, .. } =
                 button.action
         {
-            parts.push(self.function_of(*id, function, cx).into_any_element());
+            let function = self.function_of(*id, function, cx).children(self.fade_rows(cx));
+            parts.push(function.into_any_element());
+        } else if let Some(fades) = self.fade_rows(cx) {
+            let all = v_flex().gap_2().child(label(tr!("Functions"), cx)).child(fades);
+            parts.push(all.into_any_element());
         }
         let options = OnPress::ALL.map(|(_, id, name)| (SharedString::from(id), name));
         let chosen = press.and_then(|press| OnPress::ALL.iter().position(|it| it.0 == press));

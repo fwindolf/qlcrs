@@ -242,9 +242,12 @@ impl Console {
         let caption = cx.new(|cx| InputState::new(window, cx));
         let mut subscriptions = vec![
             active,
-            cx.subscribe_in(&caption, window, |this, _, event, _, cx| {
+            cx.subscribe_in(&caption, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     this.keep_typed(cx);
+                }
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.leave_fields(window, cx);
                 }
             }),
             cx.observe_in(&cx.entity(), window, |this, _, window, cx| {

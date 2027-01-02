@@ -132,7 +132,11 @@ impl App {
             let sign = div().id("needs-attention").test_support().child(warning());
             sign.tooltip(move |window, cx| Tooltip::new(waits.clone()).build(window, cx))
         });
-        let count = (held > 0).then(|| number(held.to_string()).text_color(colours.edit_ink));
+        let count = (held > 0).then(|| {
+            let sign = div().id("held").child(number(held.to_string()));
+            sign.text_color(colours.edit_ink)
+                .tooltip(move |window, cx| Tooltip::new(tr!("{held} held", held)).build(window, cx))
+        });
         Button::new("areas-menu")
             .ghost()
             .label(translate(now.look().0))

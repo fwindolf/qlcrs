@@ -731,7 +731,7 @@ fn matrix_of(function: &Function) -> Option<&Matrix> {
 fn line(name: SharedString, field: impl IntoElement, cx: &App) -> Div {
     h_flex()
         .gap_2()
-        .child(label(name.clone(), cx).w(relative(0.4)))
+        .child(label(name.clone(), cx).w(relative(0.45)))
         .child(div().id(name).test_support().flex_1().min_w_0().child(field))
 }
 

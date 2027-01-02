@@ -466,7 +466,7 @@ fn ask_for_key(window: &mut Window, cx: &mut App, then: impl Fn(String, &mut App
                 return;
             }
             let keystroke = &event.keystroke;
-            if keystroke.key == "escape" && !keystroke.modifiers.modified() {
+            if keys::is_escape(keystroke) {
                 return;
             }
             cx.stop_propagation();
