@@ -24,6 +24,8 @@ pub enum Skin {
 #[serde(default)]
 pub struct Settings {
     pub skin: Skin,
+    /// Whether the tour of the modern look was started or declined, so that nobody offers it again.
+    pub knows_tour: bool,
     /// Its code. Nothing until the user chooses, so the window speaks like the system.
     pub language: Option<String>,
     /// Nothing until the user chooses. The window looks like the system so far.

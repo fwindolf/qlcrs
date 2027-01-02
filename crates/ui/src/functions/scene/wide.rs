@@ -7,6 +7,7 @@ use gpui_kit::component::tab::TabBar;
 use super::*;
 use crate::functions::inspector::has_inspector;
 use crate::shared::panel::panel;
+use crate::shared::spot::{Spot, Spotted as _};
 
 /// The faders, and the most that they take of a low window.
 const BAND: Rems = rems(18.0);
@@ -66,7 +67,7 @@ impl SceneEditor {
         let left = v_flex()
             .size_full()
             .gap(sizes(cx).page_gap)
-            .child(panel(work, cx).flex_1().min_h_0())
+            .child(panel(work, cx).flex_1().min_h_0().spot(Spot::SceneFixtures))
             .child(band);
         div()
             .flex()
@@ -85,8 +86,8 @@ impl SceneEditor {
             .gap_x_2()
             .gap_y_1()
             .child(div().flex_1().min_w(rems(10.0)).child(self.name.clone()))
-            .child(self.view_tabs(cx))
-            .child(h_flex().gap_1().children(self.group_buttons(cx)))
+            .child(div().child(self.view_tabs(cx)).spot(Spot::SceneViews))
+            .child(h_flex().gap_1().children(self.group_buttons(cx)).spot(Spot::SelectionGroups))
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -95,7 +96,7 @@ impl SceneEditor {
                     .children(self.speeds_tool(cx))
                     .child(self.blind_tool(cx))
                     .children(self.chaser_tool(cx))
-                    .child(self.more_menu(cx)),
+                    .child(div().child(self.more_menu(cx)).spot(Spot::SceneMore)),
             )
     }
 

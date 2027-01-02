@@ -8,6 +8,7 @@ use gpui_kit::component::popover::Popover;
 
 use crate::functions::inspector::has_inspector;
 use crate::shared::parts::{menu_line, menu_row};
+use crate::shared::spot::{Spot, Spotted as _};
 use crate::theme::Colours;
 
 /// Below this width, only the page that is open has a name.
@@ -49,29 +50,36 @@ impl App {
         let file = group()
             .child(self.save_tool(cx))
             .child(between())
-            .child(undo)
-            .child(between())
-            .child(redo);
+            .child(h_flex().child(undo).child(between()).child(redo).spot(Spot::History));
         // As wide as what is beside the work, and above it.
         let is_above = has_inspector(window, cx);
         let show = group()
             .when(is_above, |it| it.flex_1().min_w_0())
             .child(
-                self.search_tool(roomy, !is_above, cx)
-                    .when(is_above, |it| it.flex_1().min_w_0().px_2()),
+                h_flex()
+                    .when(is_above, |it| it.flex_1().min_w_0())
+                    .child(
+                        self.search_tool(roomy, !is_above, cx)
+                            .when(is_above, |it| it.flex_1().min_w_0().px_2()),
+                    )
+                    .spot(Spot::Search),
             )
             .child(between())
-            .child(stop)
-            .child(fade)
+            .child(h_flex().child(stop).child(fade).spot(Spot::Stop))
             .child(between())
-            .child(blackout);
+            .child(div().child(blackout).spot(Spot::Blackout));
         h_flex()
             .h(sizes(cx).bar)
             .flex_shrink_0()
             .px(sizes(cx).page_gap)
             .gap(sizes(cx).page_gap)
             .bg(title)
-            .child(group().child(self.project_menu(window, cx)))
+            .child(
+                group()
+                    .on_key_down(cx.listener(Self::tour_key))
+                    .child(self.project_menu(window, cx))
+                    .spot(Spot::Project),
+            )
             .child(file)
             .child(
                 h_flex()
@@ -94,9 +102,14 @@ impl App {
                         }
                     })
                     .map(|areas| match shown {
-                        Shown::Menu => areas.child(self.areas_menu(cx)),
+                        Shown::Menu => {
+                            areas.child(div().child(self.areas_menu(cx)).spot(Spot::Areas))
+                        }
                         _ => areas.child(
-                            group().p(AROUND_AREAS).children(self.tabs(shown == Shown::Names, cx)),
+                            group()
+                                .p(AROUND_AREAS)
+                                .children(self.tabs(shown == Shown::Names, cx))
+                                .spot(Spot::Areas),
                         ),
                     }),
             )
@@ -107,7 +120,12 @@ impl App {
                     .gap(sizes(cx).page_gap)
                     .when(is_above, |it| it.w(sizes(cx).inspector))
                     .child(show)
-                    .child(self.mode_switch(cx).when(!operating, |button| button.primary())),
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .child(self.mode_switch(cx).when(!operating, |button| button.primary()))
+                            .spot(Spot::Mode),
+                    ),
             )
     }
 
@@ -244,31 +262,38 @@ impl App {
                 .child(self.recent(cx))
                 .into_any_element(),
             menu_row(self.save_as_tool(cx), translate(SAVE_AS)).into_any_element(),
-            menu_line(cx).into_any_element(),
         ];
         let [monitor, address, screen] = self.tools(cx);
         let [function, console] = self.live_edit(cx);
+        let row = |tool, name| div().child(menu_row(tool, name));
         v_flex()
             .w(rems(20.0))
-            .children(files)
-            .child(menu_row(monitor, translate(MONITOR)))
-            .child(menu_row(address, translate(ADDRESS_TOOL)))
-            .child(menu_row(screen, translate(FULL_SCREEN)))
+            .spot(Spot::Menu)
+            .child(v_flex().children(files).spot(Spot::Files))
             .child(menu_line(cx))
-            .child(menu_row(self.dump_tool(cx), translate(DUMP)))
-            .child(menu_row(function, translate(LIVE_EDIT)))
-            .child(menu_row(console, translate(LIVE_EDIT_CONSOLE)))
+            .child(row(monitor, translate(MONITOR)).spot(Spot::Monitor))
+            .child(row(address, translate(ADDRESS_TOOL)).spot(Spot::AddressTool))
+            .child(row(screen, translate(FULL_SCREEN)).spot(Spot::FullScreen))
             .child(menu_line(cx))
+            .child(
+                v_flex()
+                    .child(menu_row(self.dump_tool(cx), translate(DUMP)))
+                    .child(menu_row(function, translate(LIVE_EDIT)))
+                    .child(menu_row(console, translate(LIVE_EDIT_CONSOLE)))
+                    .spot(Spot::Live),
+            )
+            .child(menu_line(cx))
+            .child(menu_row(self.tour_tool(cx), translate(TOUR)))
             .map(|menu| match has_inspector(window, cx) {
                 true => menu
                     .child(menu_row(self.settings_tool(cx), tr!("Settings")))
-                    .child(menu_row(self.manual_tool(cx), tr!("Manual of QLC+"))),
+                    .child(row(self.manual_tool(cx), tr!("Manual of QLC+")).spot(Spot::Manual)),
                 false => menu.child(
                     h_flex()
                         .gap_1()
                         .child(theme_switch(cx))
                         .child(look_menu(cx))
-                        .child(help_menu(cx)),
+                        .child(div().child(help_menu(cx)).spot(Spot::Manual)),
                 ),
             })
     }

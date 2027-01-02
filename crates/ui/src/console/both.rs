@@ -16,6 +16,7 @@ use crate::launch::Launch;
 use crate::session::{Session, Status};
 use crate::shared::dialog::choose;
 use crate::shared::parts::{divider, tool, toolbar};
+use crate::shared::spot::{Spot, Spotted as _};
 
 const ADD: &str = text!("Add a second console");
 /// For undo.
@@ -368,7 +369,7 @@ impl Render for Consoles {
         let bar = is_first.map(|is_first| self.bar(is_first, cx));
         v_flex()
             .size_full()
-            .children(bar)
+            .children(bar.map(|bar| div().flex_shrink_0().child(bar).spot(Spot::SecondConsole)))
             .child(div().flex_1().min_h_0().child(self.shown().clone()))
     }
 }
@@ -380,17 +381,14 @@ impl EventEmitter<AddSpare> for Console {}
 
 impl Console {
     /// Beside the console, because it is needed most during a show.
-    pub(super) fn add_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+    pub(super) fn add_button(&self, cx: &mut Context<Self>) -> Option<Div> {
         let session = self.session.read(cx);
         let has_one = session.now().show.spare.is_some() || session.is_for_spare();
         (!has_one && !session.is_kiosk()).then(|| {
-            tool(
-                "add-console",
-                QlcIcon::Console,
-                translate(ADD),
-                session.status == Status::Connected,
-            )
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(AddSpare)))
+            let is_connected = session.status == Status::Connected;
+            let add = tool("add-console", QlcIcon::Console, translate(ADD), is_connected)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(AddSpare)));
+            v_flex().child(add).spot(Spot::SecondConsole)
         })
     }
 }

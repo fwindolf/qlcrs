@@ -34,7 +34,7 @@ use gpui_kit::component::tree::{TreeEvent, TreeState, tree};
 use gpui_kit::component::{SelectionChange, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Command, FunctionId};
+use qlcrs_core::{Command, FunctionId, FunctionKind};
 use qlcrs_language::{count, heard, tr};
 
 use self::central::show_central_colours;
@@ -128,6 +128,17 @@ pub struct Functions {
     reveal: bool,
     /// The menu of what can be made, which only the modern look has.
     is_menu_open: bool,
+}
+
+/// Whether the tour can explain something with a function of this kind.
+pub type Fits = fn(&FunctionKind) -> bool;
+
+/// How a function came into the editor that the tour explains something with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Example {
+    WasOpen,
+    Opened,
+    Missing,
 }
 
 impl Functions {
@@ -544,6 +555,12 @@ impl Functions {
         }
     }
 
+    pub fn show_tiles(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, editor)) = &self.editor {
+            editor.show_tiles(cx);
+        }
+    }
+
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
         if let Some((_, editor)) = &self.editor {
             editor.finish_typing(cx);
@@ -596,6 +613,31 @@ impl Functions {
         self.bring(ids, window, cx);
         self.reveal = true;
         self.list(cx);
+    }
+
+    /// Opens a function of this kind, unless one is open. It is not put on stage: "Blind" is on. Says what came of it.
+    pub fn show_example(
+        &mut self,
+        fits: Fits,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Example {
+        let functions = &self.rows.show.functions;
+        let open = self.editor.as_ref().and_then(|(id, _)| functions.get(id));
+        if open.is_some_and(|function| fits(&function.kind)) {
+            return Example::WasOpen;
+        }
+        let Some(id) = functions.iter().find(|(_, it)| fits(&it.kind)).map(|(&id, _)| id) else {
+            return Example::Missing;
+        };
+        let is_shown = self.is_shown;
+        self.show_on_stage(false, cx);
+        self.bring_to_sight(BTreeSet::from([id]), window, cx);
+        if let Some((_, editor)) = &self.editor {
+            editor.go_blind(cx);
+        }
+        self.show_on_stage(is_shown, cx);
+        Example::Opened
     }
 
     /// Where the keyboard is when the page opens.

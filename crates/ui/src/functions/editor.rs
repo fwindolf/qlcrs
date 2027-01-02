@@ -138,6 +138,13 @@ impl Editor {
         faders.map(|it| it.update(cx, |it, cx| it.turn_tab(forward, cx))).is_some()
     }
 
+    /// The fixtures of a scene in their colors, whatever it showed before.
+    pub fn show_tiles(&self, cx: &mut App) {
+        if let Self::Scene(editor) = self {
+            editor.update(cx, |editor, cx| editor.show_tiles(cx));
+        }
+    }
+
     /// Ends what it shows on stage without a function.
     pub fn go_blind(&self, cx: &mut App) {
         if let Some(faders) = self.faders(cx) {

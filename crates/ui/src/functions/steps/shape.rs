@@ -9,6 +9,7 @@ use qlcrs_language::tr;
 
 use super::StepsEditor;
 use super::rules::{Part, Steps};
+use crate::shared::spot::{Spot, Spotted as _};
 use crate::theme::{colours, sizes};
 
 /// In rems.
@@ -166,6 +167,7 @@ impl StepsEditor {
         };
         div()
             .id("step-strip")
+            .spot(Spot::Steps)
             .test_support()
             .aria_label(tr!("Steps"))
             .cursor_pointer()

@@ -7,6 +7,7 @@ use super::*;
 use crate::functions::inspector::has_inspector;
 use crate::shared::panel::{after, before, panel, split};
 use crate::shared::parts::{menu_line, menu_row};
+use crate::shared::spot::{Spot, Spotted as _};
 
 /// The list at first, and at least.
 const LIST_WIDTH: [Rems; 2] = [rems(21.0), rems(15.0)];
@@ -80,9 +81,9 @@ impl Functions {
             .gap_1()
             .border_t_1()
             .border_color(colours(cx).line)
-            .child(menu)
+            .child(div().child(menu).spot(Spot::NewFunction))
             .child(div().flex_1())
-            .children(self.selection_tools(cx))
+            .child(h_flex().gap_1().children(self.selection_tools(cx)).spot(Spot::ListedFunctions))
     }
 
     fn new_menu(&self, cx: &mut Context<Self>) -> Div {

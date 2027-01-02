@@ -116,7 +116,8 @@ The list on the left, the work in the middle. A screen that is not mentioned her
 - In a narrow window these four are arranged as in Classic.
 - **Settings** are a page, not a dialog, and what is chosen there counts at once. The list on the left has those of the show above those of the computer. A narrow window has the dialogs of Classic.
 - **Search** (Ctrl K) is always in the bar. It finds functions, widgets and fixtures: Enter opens what was found, Ctrl Enter starts or stops it, and Tab goes to the next kind. In Shows, Ctrl K locks the selected item, as in QLC+, and during a show all keys belong to the console, so that only the button searches.
-- **Operate** colours the bar on top with `operate-bar`. What plays is green everywhere, where Classic has orange.
+- **The tour** is for somebody who knows QLC+ 4, and the only place that explains what works as expected. Its page has three lists: what has changed, where to find it and what is new. A click on a topic goes to the place in the window. A line in `edit-ink` is around it, and a card beside it says how it was, how it is and why. The window works as usual meanwhile. The card never covers the bar, and is gone in operate mode. It is offered once, when somebody comes to this look, and then is in the menu of the project. What changes a place or a step in this look changes its topic, in `crates/ui/src/app/tour/topics.rs`.
+- **Operate** colours the bar on top with `operate-bar`. What plays is green everywhere, where Classic has orange. Only the console keeps an orange border for what something else has started.
 
 ## Nested things
 

@@ -38,6 +38,7 @@ use crate::shared::follow::follow_mouse;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::panel::{panel, whole};
 use crate::shared::parts::{divider, switch, tool, toolbar, universe_name};
+use crate::shared::spot::{Spot, Spotted as _};
 use crate::theme::{colours, sizes};
 
 actions!(desk, [NextField, PreviousField, CancelField]);
@@ -824,7 +825,7 @@ impl Render for Desk {
                 match stack {
                     Some(stack) => page
                         .child(panel(desk.size_full(), cx).flex_1().min_w_0())
-                        .child(panel(stack, cx).w(STACK_WIDTH).flex_shrink_0()),
+                        .child(panel(stack, cx).w(STACK_WIDTH).flex_shrink_0().spot(Spot::Cues)),
                     None => page.child(whole(desk.size_full(), cx)),
                 }
             }))

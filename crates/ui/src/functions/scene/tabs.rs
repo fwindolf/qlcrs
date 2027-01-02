@@ -76,6 +76,10 @@ impl SceneEditor {
         first.chain(groups).chain([(View::Fixtures, fixtures)]).collect()
     }
 
+    pub fn show_tiles(&mut self, cx: &mut Context<Self>) {
+        self.show_view(View::Tiles, None, cx);
+    }
+
     pub(super) fn show_view(
         &mut self,
         view: View,

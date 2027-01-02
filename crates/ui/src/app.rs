@@ -12,6 +12,7 @@ mod preferences;
 mod saving;
 #[cfg(test)]
 mod tests;
+mod tour;
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -41,6 +42,7 @@ use self::notices::{Listed, Silent};
 use self::preferences::{Chapter, Preferences};
 pub use self::saving::may_close;
 use self::saving::{ask_to_save, save};
+use self::tour::{TOUR, Tour};
 use crate::agents::{are_known, ask_about_agents};
 use crate::arguments::Options;
 use crate::console::{self, Consoles};
@@ -213,6 +215,9 @@ pub struct App {
     open_list: Option<Listed>,
     /// The menu of the project, which only the modern look has.
     is_menu_open: bool,
+    /// Of the modern look.
+    tour: Option<Tour>,
+    tour_focus: FocusHandle,
     /// What does not play although it should, and whose notice the user has closed.
     known_silent: Vec<Silent>,
     /// The user has started a new project, and works on it although it is empty.
@@ -309,6 +314,8 @@ impl App {
             own: Place { window: window.window_handle(), app: cx.weak_entity() },
             open_list: None,
             is_menu_open: false,
+            tour: None,
+            tour_focus: cx.focus_handle(),
             known_silent: Vec::new(),
             focus,
             left: None,
@@ -363,6 +370,7 @@ impl App {
 
     pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.close_settings(cx);
+        self.close_topics(cx);
         if self.show_detached(page, cx) {
             return;
         }
@@ -622,7 +630,7 @@ impl App {
         let held = live.simple_desk.values.len();
         let is_classic = theme::skin(cx) == Skin::Classic;
         let plays = live.simple_desk.playbacks.values().any(|it| it.cue.is_some());
-        let on = self.page == page && self.settings.is_none();
+        let on = self.page == page && self.settings.is_none() && !self.shows_topics(cx);
         let (name, icon) = page.look();
         let label = translate(name);
         let (has_icon, has_name) = (is_classic || !(roomy || on), is_classic || roomy || on);
@@ -1150,6 +1158,18 @@ impl App {
         ]
     }
 
+    /// Nothing is open yet, so there are no pages.
+    fn is_waiting_for_show(&self, cx: &gpui_kit::App) -> bool {
+        let session = self.session.read(cx);
+        let now = session.now();
+        !session.is_kiosk()
+            && !self.is_new
+            && self.main.is_none()
+            && now.project.is_none()
+            && now.show.functions.is_empty()
+            && now.show.fixtures.is_empty()
+    }
+
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session.read(cx);
         let opening = session.is_opening();
@@ -1167,31 +1187,23 @@ impl App {
                     .into_any_element()
             }
             Status::Connecting => empty(tr!("Starting"), None, cx).into_any_element(),
-            _ if !session.is_kiosk()
-                && !self.is_new
-                && self.main.is_none()
-                && session.now().project.is_none()
-                && session.now().show.functions.is_empty()
-                && session.now().show.fixtures.is_empty() =>
-            {
-                empty(
-                    tr!("Open a show"),
-                    Some(tr!("QLCrs opens .qxw projects of QLC+ 4 and 5.")),
-                    cx,
-                )
-                .child(button("open-first", tr!("Open project")).mt_2().loading(opening).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.choose_project(window, cx);
-                    }),
-                ))
-                .child(
-                    Button::new("new-first")
-                        .label(tr!("New project"))
-                        .disabled(opening)
-                        .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
-                )
-                .into_any_element()
-            }
+            _ if self.is_waiting_for_show(cx) => empty(
+                tr!("Open a show"),
+                Some(tr!("QLCrs opens .qxw projects of QLC+ 4 and 5.")),
+                cx,
+            )
+            .child(button("open-first", tr!("Open project")).mt_2().loading(opening).on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.choose_project(window, cx);
+                }),
+            ))
+            .child(
+                Button::new("new-first")
+                    .label(tr!("New project"))
+                    .disabled(opening)
+                    .on_click(cx.listener(|this, _, window, cx| this.new_project(window, cx))),
+            )
+            .into_any_element(),
             _ => match self.page {
                 Page::Fixtures => self.fixtures.clone().into_any_element(),
                 Page::Functions => self.functions.clone().into_any_element(),
@@ -1210,7 +1222,13 @@ impl Render for App {
         let is_kiosk = self.session.read(cx).is_kiosk();
         let is_whole = !is_kiosk && self.main.is_none();
         let is_modern = theme::skin(cx) == Skin::Modern;
-        let context = KeyContext::parse(&self.context(cx)).unwrap_or_default();
+        // The arrows would move widgets while an open menu or the card of the tour has the keyboard.
+        let is_covered = self.is_menu_open || self.tour_focus.contains_focused(window, cx);
+        let context = match is_covered {
+            true => CONTEXT.into(),
+            false => self.context(cx),
+        };
+        let context = KeyContext::parse(&context).unwrap_or_default();
         v_flex()
             .track_focus(&self.focus)
             .key_context(context)
@@ -1330,6 +1348,7 @@ impl Render for App {
                 true => framed(
                     match self.settings.as_ref().filter(|_| is_modern) {
                         Some(settings) => settings.clone().into_any_element(),
+                        None if self.shows_topics(cx) => self.topics(cx).into_any_element(),
                         None => self.content(cx),
                     },
                     cx,
@@ -1341,6 +1360,7 @@ impl Render for App {
                 view.child(self.agents(cx))
             })
             .when(is_whole && !is_modern, |view| view.child(self.tab_bar(window, cx)))
+            .when(is_whole, |view| view.children(self.tour_card(cx)))
     }
 }
 
@@ -1394,8 +1414,11 @@ fn look_menu(cx: &mut Context<App>) -> impl IntoElement + use<> {
                     let app = app.clone();
                     let item = PopupMenuItem::new(name).checked(now == skin);
                     menu.item(item.on_click(move |_, _, cx| {
-                        app.update(cx, |app, cx| app.close_menu(cx));
                         theme::change_skin(skin, cx);
+                        app.update(cx, |app, cx| {
+                            app.close_menu(cx);
+                            app.offer_tour(cx);
+                        });
                     }))
                 },
             )

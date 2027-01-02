@@ -76,6 +76,7 @@ use crate::shared::follow::follow_mouse;
 use crate::shared::keys;
 use crate::shared::panel::{has_panels, panel};
 use crate::shared::scaled::{scaled, unit};
+use crate::shared::spot::{Spot, Spotted as _};
 use crate::shared::typed_field::TypedField;
 use crate::theme::{self, colours};
 
@@ -734,6 +735,7 @@ impl Render for Console {
                             .relative()
                             .bg(colours(cx).page)
                             .child(scrolled)
+                            .spot(Spot::Console)
                             // Before the scroll bars, so that they get their clicks first.
                             .child(self.follow_pointer(cx))
                             .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
@@ -746,6 +748,7 @@ impl Render for Console {
         let page = match beside {
             Some(beside) => {
                 let about = panel(beside, cx).w(theme::sizes(cx).inspector).flex_shrink_0();
+                let about = about.spot(Spot::AboutWidgets);
                 let board = div().flex_1().min_w_0().child(board);
                 let page = h_flex().size_full().items_stretch().gap(theme::sizes(cx).page_gap);
                 page.child(board).child(about).into_any_element()

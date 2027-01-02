@@ -13,6 +13,7 @@ use crate::functions::inspector::inspector;
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::panel::beside as side_by_side;
 use crate::shared::panel::{after, before, panel, split};
+use crate::shared::spot::{Spot, Spotted as _};
 
 /// The list at first, and at least.
 const LIST_WIDTH: [Rems; 2] = [rems(24.0), rems(19.0)];
@@ -103,7 +104,7 @@ impl Fixtures {
             .gap_1()
             .border_t_1()
             .border_color(colours(cx).line)
-            .child(add)
+            .child(div().child(add).spot(Spot::NewFixture))
             .child(div().flex_1());
         let (foot, middle, right) = match self.in_channels {
             true => (foot.children([all.up, all.down, all.properties, all.delete]), beside, None),
@@ -112,7 +113,8 @@ impl Fixtures {
                     .gap_1()
                     .children([all.properties])
                     .child(all.group)
-                    .children([all.ungroup, all.delete]);
+                    .children([all.ungroup, all.delete])
+                    .spot(Spot::AboutFixtures);
                 let middle = match &self.beside {
                     Beside::Group(..) => beside,
                     _ => self.addresses([all.channels, all.remap], cx).into_any_element(),
@@ -181,7 +183,7 @@ impl Fixtures {
             .child(number(used).flex_shrink_0().text_sm().text_color(look.ink_muted))
             .child(div().flex_1())
             .children(switch)
-            .child(h_flex().gap_1().children(tools));
+            .child(h_flex().gap_1().children(tools).spot(Spot::Channels));
         let mut lines: Vec<Vec<AnyElement>> =
             (0..UNIVERSE_SIZE / COLUMNS).map(|_| Vec::new()).collect();
         for part in parts(&self.show, universe) {
@@ -202,7 +204,7 @@ impl Fixtures {
                 .child(first)
                 .child(cells.border_1().border_color(look.line).children(parts))
         });
-        v_flex().size_full().child(header).child(
+        v_flex().size_full().spot(Spot::Addresses).child(header).child(
             v_flex()
                 .id("addresses")
                 .test_support()

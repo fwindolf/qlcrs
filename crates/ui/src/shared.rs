@@ -35,6 +35,7 @@ pub mod range_picker;
 pub mod scaled;
 pub mod script_field;
 pub mod sent_dialog;
+pub mod spot;
 pub mod steady;
 pub mod swatches;
 pub mod tree;

@@ -36,6 +36,7 @@ use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::panel::{after, before, panel, split};
 use crate::shared::parts::{divider, tool, toolbar, universe_name};
+use crate::shared::spot::{Spot, Spotted as _};
 use crate::shared::tree::{id_of, item_of, tree_row};
 use crate::shared::trigger::names_of;
 use crate::theme::{colours, sizes};
@@ -483,7 +484,7 @@ impl Render for Devices {
                 .child(name)
                 .child(self.passthrough_view(cx))
                 .child(div().flex_1())
-                .child(tabs);
+                .child(div().child(tabs).spot(Spot::DeviceTabs));
             let width = LIST_WIDTH.to_pixels(window.rem_size());
             let (beside, about) = match self.tab {
                 Tab::Profile => {
@@ -523,7 +524,7 @@ impl Render for Devices {
             .child(self.passthrough_view(cx));
         let beside = v_flex()
             .size_full()
-            .child(h_flex().flex_shrink_0().p_2().child(tabs))
+            .child(h_flex().flex_shrink_0().p_2().child(div().child(tabs).spot(Spot::DeviceTabs)))
             .child(div().flex_1().min_h_0().child(beside));
         let width = (window.viewport_size().width * 0.42).min(px(600.0));
         v_flex()

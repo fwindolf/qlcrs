@@ -9,6 +9,7 @@ use qlcrs_language::tr;
 use super::{Console, Held};
 use crate::settings::{change, settings};
 use crate::shared::parts::number;
+use crate::shared::spot::{Spot, Spotted as _};
 use crate::theme::{colours, fits_console};
 
 const SMALLEST: f32 = 0.2;
@@ -182,7 +183,7 @@ impl Console {
             .border_color(colours(cx).line)
             .children(shows_master.then(|| self.draw_master(low, cx)))
             .when(!self.has_inspector, |side| {
-                side.child(Self::zoom_bar(low, cx)).children(self.add_button(cx))
+                side.child(Self::zoom_bar(low, cx).spot(Spot::Zoom)).children(self.add_button(cx))
             })
     }
 

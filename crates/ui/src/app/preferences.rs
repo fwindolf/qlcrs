@@ -9,6 +9,7 @@ use crate::agents::AgentForm;
 use crate::console::{Changed, Console, Settings as ConsoleSettings};
 use crate::functions::inspector::segments;
 use crate::shared::panel::panel;
+use crate::shared::spot::{Spot, Spotted as _};
 use crate::theme::change_skin;
 
 /// Of the list on the left.
@@ -224,6 +225,7 @@ impl Render for Preferences {
             .overflow_y_scroll()
             .child(div().p_4().child(content));
         h_flex()
+            .spot(Spot::Settings)
             .id("preferences")
             .test_support()
             .track_focus(&self.focus)
@@ -249,6 +251,7 @@ impl App {
     ) {
         self.close_menu(cx);
         self.finish_typing(cx);
+        self.close_topics(cx);
         let (session, console) = (self.session.clone(), self.console.read(cx).shown().clone());
         let settings = cx.new(|cx| Preferences::new(session, console, chapter, window, cx));
         cx.subscribe_in(&settings, window, |this, _, _: &Closed, window, cx| {

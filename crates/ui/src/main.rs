@@ -60,8 +60,9 @@ fn main() {
             let last = session.clone();
             cx.on_app_quit(move |cx| last.update(cx, |session, cx| session.finish(cx))).detach();
             cx.new(|cx| {
-                let app = App::new(session, window, cx);
+                let mut app = App::new(session, window, cx);
                 app.place_close_button(options.close_button, cx);
+                app.offer_tour(cx);
                 app
             })
         })

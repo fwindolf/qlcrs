@@ -13,6 +13,7 @@ use crate::shared::duration;
 use crate::shared::function_tree::kind_of;
 use crate::shared::panel::{after, before, panel, split};
 use crate::shared::parts::number;
+use crate::shared::spot::{Spot, Spotted as _};
 use crate::shared::swatches::swatches;
 use crate::theme::{Colours, colours, sizes};
 
@@ -36,7 +37,7 @@ impl Shows {
             .child(all.show)
             .child(all.new)
             .child(div().flex_1())
-            .child(self.add_menu(cx))
+            .child(div().child(self.add_menu(cx)).spot(Spot::AddToShow))
             .child(all.paste);
         let has_first = self.foot_has_click.clone();
         let foot = bar()
@@ -67,7 +68,7 @@ impl Shows {
         let main = v_flex()
             .size_full()
             .child(head)
-            .child(div().flex_1().min_h_0().overflow_hidden().child(timeline))
+            .child(div().flex_1().min_h_0().overflow_hidden().child(timeline).spot(Spot::Timeline))
             .child(foot);
         // The timeline keeps the whole width. All parts are always there, for the reasons in `render`.
         let editor = match cards {

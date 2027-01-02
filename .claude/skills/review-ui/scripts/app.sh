@@ -12,7 +12,8 @@
 #   app.sh stop                ends the window, its engine and the screen
 #
 # QLCRS_REVIEW_LOOK=Modern starts in the modern look, and QLCRS_REVIEW_DARK=true or false with
-# it chooses the theme. QLCRS_REVIEW_NAME is any word that keeps a second window apart.
+# it chooses the theme. The tour of that look is not offered then.
+# QLCRS_REVIEW_NAME is any word that keeps a second window apart.
 # QLCRS_REVIEW_RESOURCES names a folder of QLC+ with fixtures; the default is resources/ of this repository.
 set -euo pipefail
 
@@ -57,7 +58,7 @@ start)
         mkdir -p "$state/qlcrs"
         theme=''
         [ -z "${QLCRS_REVIEW_DARK:-}" ] || theme=", \"is_dark\": $QLCRS_REVIEW_DARK"
-        echo "{\"skin\": \"$QLCRS_REVIEW_LOOK\"$theme}" > "$state/qlcrs/window.json"
+        echo "{\"skin\": \"$QLCRS_REVIEW_LOOK\", \"knows_tour\": true$theme}" > "$state/qlcrs/window.json"
     fi
     "$root/target/debug/qlcrs" --socket "$(basename "$state")" \
         --resources "${QLCRS_REVIEW_RESOURCES:-$root/resources}" "$project" > "$state/qlcrs.log" 2>&1 &
