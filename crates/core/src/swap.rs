@@ -51,7 +51,8 @@ fn is_same_kind(a: &Widget, b: &Widget) -> bool {
 }
 
 impl Swap {
-    /// The places of `one` and `other` that belong together: in frames that look alike, and there at the same place.
+    /// The places of `one` and `other` that belong together: in frames that look alike, and there at the same place, or
+    /// in the same order if the colours then fit better.
     pub fn between(
         show: &Show,
         meanings: &Meanings,
@@ -67,7 +68,7 @@ impl Swap {
         let mut tries = Vec::new();
         for (a, our) in ours.iter().enumerate() {
             for (b, their) in theirs.iter().enumerate() {
-                let pairs = our.pairs(their, &show.console);
+                let pairs = our.pairs(their, &show.console, Some(meanings));
                 if our.frame.is_some() == their.frame.is_some() && !pairs.is_empty() {
                     let is_same = our.aspects == their.aspects;
                     let left = our.widgets.len().abs_diff(their.widgets.len());
@@ -143,7 +144,7 @@ impl Swap {
                 aspects: BTreeSet::new(),
             };
             match console[&a].frame() {
-                Some(_) => swap.pairs.extend(block(a).pairs(&block(b), console)),
+                Some(_) => swap.pairs.extend(block(a).pairs(&block(b), console, None)),
                 None => swap.pairs.push((a, b)),
             }
         }
@@ -301,9 +302,38 @@ fn blocks(show: &Show, meanings: &Meanings, lamps: &BTreeSet<FixtureId>) -> Vec<
 }
 
 impl Block {
-    fn pairs(&self, other: &Self, console: &Console) -> Vec<(WidgetId, WidgetId)> {
+    /// With `meanings` the order in a row counts more than the place if it gives more widgets a partner of the same
+    /// colour.
+    fn pairs(
+        &self,
+        other: &Self,
+        console: &Console,
+        meanings: Option<&Meanings>,
+    ) -> Vec<(WidgetId, WidgetId)> {
+        let match_up = |one: &BTreeSet<WidgetId>, two: &BTreeSet<WidgetId>| {
+            let mut pairs = same_places(console, one, two);
+            let Some(meanings) = meanings else { return pairs };
+            let sure = |pairs: &[(WidgetId, WidgetId)]| {
+                let is_sure = |&&(a, b): &&(WidgetId, WidgetId)| {
+                    let both = meanings.widget(a).zip(meanings.widget(b));
+                    both.is_some_and(|(a, b)| !a.colours.is_empty() && a.does_the_same(b))
+                };
+                pairs.iter().filter(is_sure).count()
+            };
+            for by_order in same_order(console, one, two) {
+                let is_here = |pair: &(WidgetId, WidgetId)| {
+                    by_order.iter().any(|(a, b)| *a == pair.0 || *b == pair.1)
+                };
+                let here: Vec<_> = pairs.iter().copied().filter(is_here).collect();
+                if sure(&by_order) > sure(&here) {
+                    pairs.retain(|pair| !is_here(pair));
+                    pairs.extend(by_order);
+                }
+            }
+            pairs
+        };
         let Some(frames) = self.frame.zip(other.frame) else {
-            return same_places(console, &self.widgets, &other.widgets);
+            return match_up(&self.widgets, &other.widgets);
         };
         let children = |block: &Self, frame| -> BTreeSet<_> {
             let widgets = block.widgets.iter().copied();
@@ -313,7 +343,7 @@ impl Block {
         while let Some((a, b)) = open.pop() {
             pairs.push((a, b));
             let [one, two] = [children(self, a), children(other, b)];
-            for pair in same_places(console, &one, &two) {
+            for pair in match_up(&one, &two) {
                 match console[&pair.0].frame() {
                     Some(_) => open.push(pair),
                     None => pairs.push(pair),
@@ -354,6 +384,49 @@ fn places<'a>(
         }
         (x, y, 0)
     }
+}
+
+/// Widgets beside each other.
+type Row = Vec<(Place, WidgetId)>;
+
+/// The pairs of each row from left to right, for the rows that have the same kinds of widgets on both sides.
+fn same_order(
+    console: &Console,
+    one: &BTreeSet<WidgetId>,
+    two: &BTreeSet<WidgetId>,
+) -> Vec<Vec<(WidgetId, WidgetId)>> {
+    let rows = |ids: &BTreeSet<WidgetId>| {
+        let place = places(console, ids);
+        let mut sorted: Vec<_> = ids.iter().map(|id| (place(*id), *id)).collect();
+        sorted.sort_by_key(|((x, y, page), id)| (*page, *y, *x, *id));
+        let mut rows = Vec::<Row>::new();
+        for (at, id) in sorted {
+            let half = i64::from(console[&id].area.height) / 2;
+            match rows.last_mut() {
+                Some(row)
+                    if row[0].0.2 == at.2 && i64::from(at.1) - i64::from(row[0].0.1) < half =>
+                {
+                    row.push((at, id));
+                }
+                _ => rows.push(vec![(at, id)]),
+            }
+        }
+        for row in &mut rows {
+            row.sort_by_key(|((x, ..), id)| (*x, *id));
+        }
+        rows
+    };
+    let (ours, theirs) = (rows(one), rows(two));
+    if ours.len() != theirs.len() {
+        return Vec::new();
+    }
+    let in_row = |(ours, theirs): (Row, Row)| {
+        let is_alike = ours.len() == theirs.len();
+        let pairs: Vec<_> = ours.into_iter().zip(theirs).map(|((_, a), (_, b))| (a, b)).collect();
+        let mut kinds = pairs.iter().map(|(a, b)| is_same_kind(&console[a], &console[b]));
+        (is_alike && kinds.all(|it| it)).then_some(pairs)
+    };
+    ours.into_iter().zip(theirs).filter_map(in_row).collect()
 }
 
 /// Those that are at the same place, seen from the corner of what is there on each side.

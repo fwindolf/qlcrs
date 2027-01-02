@@ -27,6 +27,7 @@ use super::rows::{
 };
 use super::{mark_sign, words_of};
 use crate::app::{Redo, Undo};
+use crate::console::compare_consoles;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::monitor::GoBack;
@@ -49,23 +50,13 @@ pub fn bindings() -> Vec<KeyBinding> {
     ]
 }
 
-type Open<T> = Rc<dyn Fn(T, &mut App)>;
-
-/// The console before and after the task with this name.
-pub type Consoles = (SharedString, [Arc<Show>; 2]);
-
-/// What the main window does for this one.
-#[derive(Clone)]
-pub struct Opens {
-    /// Goes to a function or a widget.
-    pub part: Open<Part>,
-    pub consoles: Open<Consoles>,
-}
+/// Goes to a function or a widget in the main window.
+type Open = Rc<dyn Fn(Part, &mut App)>;
 
 pub struct Changes {
     session: Entity<Session>,
     go_back: GoBack,
-    opens: Opens,
+    open_part: Open,
     /// What the rows were made from.
     show: Option<Arc<Show>>,
     agents: AgentState,
@@ -83,7 +74,7 @@ pub struct Changes {
 pub fn open(
     session: Entity<Session>,
     go_back: GoBack,
-    opens: Opens,
+    open_part: Open,
     cx: &mut App,
 ) -> Task<Result<AnyWindowHandle>> {
     let options = WindowOptions {
@@ -97,7 +88,7 @@ pub fn open(
     };
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         window.observe_window_appearance(|_, cx| crate::theme::apply(cx)).detach();
-        cx.new(|cx| Changes::new(session, go_back, opens, window, cx))
+        cx.new(|cx| Changes::new(session, go_back, open_part, window, cx))
     });
     cx.spawn(async move |_| Ok(opened.await?.0))
 }
@@ -106,7 +97,7 @@ impl Changes {
     fn new(
         session: Entity<Session>,
         go_back: GoBack,
-        opens: Opens,
+        open_part: Open,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -119,7 +110,7 @@ impl Changes {
         let mut this = Self {
             session,
             go_back,
-            opens,
+            open_part,
             show: None,
             agents: AgentState::default(),
             looks: BTreeMap::new(),
@@ -309,12 +300,10 @@ impl Changes {
                 .child(QlcIcon::Console.image())
                 .accessibility_label(tr!("Show the console before and after"))
                 .tooltip(tr!("Show the console before and after"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     let session = this.session.read(cx);
                     let shows = shows_of(session.now(), &session.agents, number, waits);
-                    let (show, name) = (this.opens.consoles.clone(), name.clone());
-                    // The main window may ask this one for something.
-                    cx.defer(move |cx| show((name, shows), cx));
+                    compare_consoles(name.clone(), shows, window, cx);
                 }))
         });
         line.id(id)
@@ -387,7 +376,7 @@ impl Changes {
                 .tooltip(name)
                 .accessibility_label(name)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let show = this.opens.part.clone();
+                    let show = this.open_part.clone();
                     // The main window may ask this one for something.
                     let part = part.clone();
                     cx.defer(move |cx| show(part, cx));

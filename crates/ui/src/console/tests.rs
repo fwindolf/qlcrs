@@ -1034,4 +1034,45 @@ fn two_lamps_change_places_in_one_step(cx: &mut TestAppContext) {
     act(Do::SwapPlaces, cx);
     screen.click("take", cx);
     assert_eq!(captions(cx), ["Outer 1", "Outer 0", "Inner 1", "Inner 0"]);
+    screen.press(&["main-z"], cx);
+    assert_eq!(captions(cx), before);
+
+    // In two frames, each for one lamp. The frames themselves have none.
+    let frames = [WidgetId(950), WidgetId(951)];
+    let put_in = |frame: WidgetId, id: u32, place, cx: &mut TestAppContext| {
+        screen.session.update(cx, |session, cx| {
+            let id = WidgetId(id);
+            let old = session.now().show.console[&id].clone();
+            let area = Area { x: place, y: 60 + 120 * (id.0 as i32 % 10), ..old.area };
+            let command = Command::PutWidget(id, Widget { parent: Some(frame), area, ..old });
+            session.edit("Move".into(), vec![command], cx);
+        });
+        screen.settle(cx);
+    };
+    let commands = (0..).zip(frames).map(|(at, id)| {
+        let kind = WidgetKind::Frame(super::edits::frame(false));
+        let mut frame = Widget { caption: "Lamp".into(), ..widget((20 + 400 * at, 20), 0, kind) };
+        (frame.area.width, frame.area.height) = (300, 300);
+        Command::PutWidget(id, frame)
+    });
+    let commands = commands.collect();
+    screen.session.update(cx, |session, cx| session.edit("Prepare".into(), commands, cx));
+    screen.settle(cx);
+    for (frame, id) in [(frames[0], 900), (frames[0], 901), (frames[1], 910), (frames[1], 911)] {
+        put_in(frame, id, 20, cx);
+    }
+    screen.click(on(frames[0]), cx);
+    act(Do::SwapLamps, cx);
+    screen.click("take", cx);
+    assert_eq!(captions(cx), ["Inner 0", "Inner 1", "Outer 0", "Outer 1"]);
+
+    // Nobody can tell which of two lamps in a frame is meant.
+    put_in(frames[0], 911, 180, cx);
+    act(Do::SwapLamps, cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        assert!(window.try_find("console-before").is_none());
+    })
+    .unwrap();
 }

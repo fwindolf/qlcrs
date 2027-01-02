@@ -84,6 +84,14 @@ fn wheel_colour(channel: &ChannelDef, value: u8) -> Option<u32> {
 }
 
 impl Meaning {
+    /// Whether both do the same, each to its own lamps.
+    pub(crate) fn does_the_same(&self, other: &Self) -> bool {
+        let has_all = |a: &Self, b: &Self| {
+            a.colours.iter().all(|one| b.colours.iter().any(|two| is_close(*one, *two)))
+        };
+        self.aspects == other.aspects && has_all(self, other) && has_all(other, self)
+    }
+
     fn add(&mut self, other: &Self) {
         self.lamps.extend(&other.lamps);
         self.aspects.extend(&other.aspects);

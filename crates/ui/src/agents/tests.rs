@@ -634,15 +634,16 @@ fn the_console_is_shown_before_and_after_a_task(cx: &mut TestAppContext) {
     let task = agent.start(vec![Command::PutWidget(BUTTON, button)]);
     screen.wait(cx, |session| !session.now().agents.waiting.is_empty());
     let changes = review(&screen, cx);
-    assert!(!is_there(&screen, "console-after", cx));
+    assert!(!is_there(&changes, "console-after", cx));
     changes.click(ElementId::Name(format!("console-waiting-{task}").into()), cx);
     for picture in ["console-before", "console-after"] {
-        assert!(is_there(&screen, picture, cx), "{picture}");
+        assert!(is_there(&changes, picture, cx), "{picture}");
     }
+    assert!(!is_there(&screen, "console-after", cx), "nothing may cover the console");
     // Made ones, too.
-    screen.click("take", cx);
+    changes.click("take", cx);
     changes.click("accept", cx);
     screen.wait(cx, |session| session.now().agents.waiting.is_empty());
     changes.click(ElementId::Name(format!("console-made-{task}").into()), cx);
-    assert!(is_there(&screen, "console-after", cx));
+    assert!(is_there(&changes, "console-after", cx));
 }

@@ -283,6 +283,40 @@ fn lamps_change_places_with_everything_but_the_controls() {
 }
 
 #[test]
+fn rows_with_other_gaps_are_paired_by_colour() {
+    const COLOURS: [[u8; 4]; 5] =
+        [[255, 0, 0, 0], [0, 255, 0, 0], [0, 0, 255, 0], [255, 120, 0, 0], [255, 0, 255, 0]];
+    let functions = [LEFT, RIGHT].into_iter().flat_map(|lamp| COLOURS.map(|it| mix(lamp, it)));
+    // A list of colours with their places for each lamp, and a second row of the same kind below.
+    let pairs_of = |rows: [&[(u32, i32)]; 4]| {
+        let mut history = show(functions.clone().collect());
+        let widgets = (0..).zip(rows).flat_map(|(row, all)| {
+            all.iter().map(move |&(colour, x)| {
+                let (id, y) = (10 * (row + 1) + colour, [0, 400, 60, 460][row as usize]);
+                (id, at(x, y, "", pad(PAGE, 5 * (row % 2) + colour + 1, id, 1)))
+            })
+        });
+        put(&mut history, widgets);
+        let show = history.show();
+        let swap = Swap::between(show, &Meanings::of(show), &[LEFT].into(), &[RIGHT].into());
+        swap.pairs.iter().map(|(a, b)| (a.0, b.0)).collect::<BTreeSet<_>>()
+    };
+    let pairs = |[one, two]: [&[(u32, i32)]; 2]| pairs_of([one, two, &[], &[]]);
+    let row = |gap: i32| [0, 1, 2, 3, 4].map(|at| (at as u32, at * gap));
+    let all: BTreeSet<_> = (0..5).map(|at| (10 + at, 20 + at)).collect();
+    assert_eq!(pairs([&row(70), &row(80)]), all);
+    assert_eq!(pairs([&row(60), &row(90)]), all);
+    // A gap in the row is a place, too.
+    let (mut one, mut two) = (row(70).to_vec(), row(70).to_vec());
+    (_, _) = (one.remove(1), two.remove(3));
+    assert_eq!(pairs([&one, &two]), [(10, 20), (12, 22), (14, 24)].into());
+    // Each row is looked at by itself.
+    let below = [(30, 40), (32, 42), (34, 44)];
+    let both = all.iter().copied().chain(below).collect::<BTreeSet<_>>();
+    assert_eq!(pairs_of([&row(60), &row(90), &one, &two]), both);
+}
+
+#[test]
 fn rows_in_one_frame_change_places() {
     let mut history = show(vec![
         mix(LEFT, [255, 0, 0, 0]),

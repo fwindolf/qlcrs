@@ -22,12 +22,17 @@ const OUTLINE: Pixels = px(3.0);
 const HEADER: f32 = 40.0;
 /// No picture is larger than the console itself.
 const LARGEST: f32 = 1.0;
-/// Left free around the widgets, in pixels.
-const MARGIN: i32 = 8;
+/// Left free around what is shown, in pixels of the console: enough to recognize the place.
+const MARGIN: i32 = 60;
+/// The same where the console ends.
+const EDGE: i32 = 8;
 /// In rems: what is around the pictures in a dialog, with its title and buttons, and between them.
 const AROUND: Size<f32> = size(7.0, 14.0);
 const GAP: f32 = 1.0;
 const TITLE: f32 = 2.0;
+/// A list of choices beside them, in rems, and the most of the window that it takes.
+const CHOICES: f32 = 18.0;
+const MOST_CHOICES: f32 = 0.25;
 /// How wide a dialog with pictures is: all but this.
 const BESIDE: f32 = 4.0;
 
@@ -99,6 +104,7 @@ struct Picture<'a> {
     show: &'a Show,
     opened: &'a Opened,
     marks: &'a Marks,
+    zoom: f32,
 }
 
 /// From its left and top edge to its right and bottom one, in pixels of the console.
@@ -120,9 +126,41 @@ impl Extent {
         }
     }
 
+    fn of((x, y): (i32, i32), (width, height): (u32, u32), margin: i32) -> Self {
+        Self {
+            left: x.saturating_sub(margin),
+            top: y.saturating_sub(margin),
+            right: x.saturating_add_unsigned(width).saturating_add(margin),
+            bottom: y.saturating_add_unsigned(height).saturating_add(margin),
+        }
+    }
+
+    /// What both have in common.
+    fn within(self, other: Self) -> Self {
+        Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        }
+    }
+
     fn size(self) -> Size<f32> {
         let length = |from: i32, to: i32| to.saturating_sub(from).max(1) as f32;
         size(length(self.left, self.right), length(self.top, self.bottom))
+    }
+
+    /// Takes in more around it while there is room for that.
+    fn grown(self, room: Size<Pixels>, zoom: f32) -> Self {
+        let size = self.size();
+        let more = |room: Pixels, length: f32| ((room / px(zoom) - length) / 2.0).max(0.0) as i32;
+        let (x, y) = (more(room.width, size.width), more(room.height, size.height));
+        Self {
+            left: self.left.saturating_sub(x),
+            top: self.top.saturating_sub(y),
+            right: self.right.saturating_add(x),
+            bottom: self.bottom.saturating_add(y),
+        }
     }
 
     /// How much smaller it has to be drawn to fit.
@@ -160,21 +198,33 @@ impl Picture<'_> {
         top
     }
 
-    /// The room that the widgets take, without what is empty around them.
-    fn extent(&self) -> Extent {
-        let areas = self.top().into_iter().map(|(_, widget)| {
-            let (Area { x, y, .. }, (width, height)) = (widget.area, size_of(widget));
-            Extent {
-                left: x.saturating_sub(MARGIN),
-                top: y.saturating_sub(MARGIN),
-                right: x.saturating_add_unsigned(width).saturating_add(MARGIN),
-                bottom: y.saturating_add_unsigned(height).saturating_add(MARGIN),
+    /// The room that everything marked takes that can be seen. `None` if that is nothing.
+    fn extent(&self) -> Option<Extent> {
+        let mut found = Vec::new();
+        let mut open: Vec<_> = self.top().into_iter().map(|it| (it, (0, 0))).collect();
+        while let Some(((id, widget), (left, top))) = open.pop() {
+            let Area { x, y, .. } = widget.area;
+            let (x, y) = (x.saturating_add(left), y.saturating_add(top));
+            if self.marks.contains_key(&id) {
+                found.push(Extent::of((x, y), size_of(widget), MARGIN));
             }
-        });
-        areas.reduce(Extent::with).unwrap_or(Extent { left: 0, top: 0, right: 1, bottom: 1 })
+            if widget.frame().is_some_and(|frame| !frame.collapsed) {
+                open.extend(self.inside(Some(id)).into_iter().map(|it| (it, (x, y))));
+            }
+        }
+        found.into_iter().reduce(Extent::with)
     }
 
-    fn draw(&self, extent: Extent, zoom: f32, cx: &App) -> Div {
+    /// The room that all widgets take.
+    fn whole(&self) -> Option<Extent> {
+        let of = |(_, widget): (WidgetId, &Widget)| {
+            Extent::of((widget.area.x, widget.area.y), size_of(widget), EDGE)
+        };
+        self.top().into_iter().map(of).reduce(Extent::with)
+    }
+
+    fn draw(&self, extent: Extent, cx: &App) -> Div {
+        let zoom = self.zoom;
         let Size { width, height } = extent.size();
         let page = self.opened.page.and_then(|page| self.show.console.get(&page));
         let around = Around::nothing(cx);
@@ -215,7 +265,7 @@ impl Picture<'_> {
             };
             // One line around a frame says it for all that is in it.
             if !is_bright {
-                outlines.push(outline(widget, line, cx));
+                outlines.push(self.outline(widget, line, cx));
             }
         }
         // Nothing covers them.
@@ -261,7 +311,14 @@ impl Picture<'_> {
                     .h(unit(HEADER))
                     .p(unit(4.0))
                     .when(!is_bright, |header| header.opacity(OFF))
-                    .child(name.child(SharedString::from(widget.caption.clone())))
+                    .child(
+                        name.gap(unit(8.0))
+                            .child(SharedString::from(widget.caption.clone()))
+                            .children(frame.pages.as_ref().map(|_| {
+                                let page = self.opened.frames.get(&id).copied().unwrap_or_default();
+                                tr!("Page: {number}", number = page + 1)
+                            })),
+                    )
             });
             let children = match frame.collapsed {
                 true => Vec::new(),
@@ -278,7 +335,7 @@ impl Picture<'_> {
             return element
                 .rounded(sizes(cx).radius_frame)
                 .border_1()
-                .border_color(line)
+                .border_color(if is_bright { line } else { Rgba { a: OFF, ..line } })
                 .children(header)
                 .children(children)
                 .into_any_element();
@@ -288,6 +345,9 @@ impl Picture<'_> {
             .items_center()
             .justify_center()
             .when(!is_bright, |element| element.opacity(OFF))
+            .when(matches!(widget.kind, WidgetKind::Slider(_)), |element| {
+                element.items_end().pb(unit(4.0)).child(track(cx))
+            })
             .child(caption_within(widget, &own, 0.0))
             .map(|element| match widget.kind {
                 WidgetKind::Label => element.children(rim(widget, &own)),
@@ -295,16 +355,35 @@ impl Picture<'_> {
             })
             .into_any_element()
     }
+
+    /// Around the widget, because it would cover the caption of a small one.
+    fn outline(&self, widget: &Widget, line: Rgba, cx: &App) -> AnyElement {
+        let beyond = (OUTLINE / px(self.zoom)).ceil() as i32;
+        let (Area { x, y, .. }, (width, height)) = (widget.area, size_of(widget));
+        let area = Area { x: x.saturating_sub(beyond), y: y.saturating_sub(beyond), ..widget.area };
+        let wider = |length: u32| length.saturating_add_signed(beyond.saturating_mul(2));
+        // The dark line keeps it visible on any colour, as around the buttons of the console.
+        place(area, (wider(width), wider(height)))
+            .border(OUTLINE)
+            .border_color(line)
+            .rounded(sizes(cx).radius_frame)
+            .child(
+                div()
+                    .size_full()
+                    .border_1()
+                    .border_color(colours(cx).console_outline)
+                    .rounded(sizes(cx).radius_frame),
+            )
+            .into_any_element()
+    }
 }
 
-fn outline(widget: &Widget, line: Rgba, cx: &App) -> AnyElement {
-    // The dark line keeps it visible on any colour, as around the buttons of the console.
-    place(widget.area, size_of(widget))
-        .border_1()
-        .border_color(colours(cx).console_outline)
-        .rounded(sizes(cx).radius_frame)
-        .child(div().size_full().border(OUTLINE).border_color(line).rounded(sizes(cx).radius_frame))
-        .into_any_element()
+/// What tells a slider from a button.
+fn track(cx: &App) -> Div {
+    let line = div().absolute().top(unit(10.0)).bottom(unit(30.0)).w(unit(4.0));
+    let handle = div().absolute().top(relative(0.5)).left(unit(-8.0)).w(unit(20.0)).h(unit(10.0));
+    let handle = handle.rounded(sizes(cx).radius_sm).bg(colours(cx).console_off);
+    line.bg(colours(cx).console_outline).child(handle)
 }
 
 /// How wide a dialog with pictures should be.
@@ -312,21 +391,28 @@ pub fn dialog_width(window: &Window) -> Pixels {
     window.viewport_size().width - window.rem_size() * BESIDE
 }
 
+/// How wide the list of choices beside the pictures is.
+pub fn choices_width(window: &Window) -> Pixels {
+    (window.rem_size() * CHOICES).min(window.viewport_size().width * MOST_CHOICES)
+}
+
 /// The console before a change and after it, as large as a dialog has room for.
 pub struct Comparison {
-    /// What stands beside it in the dialog, in rems.
-    pub beside: f32,
+    /// Whether a list of choices stands beside it in the dialog.
+    pub has_choices: bool,
     shows: [Arc<Show>; 2],
     marks: [Marks; 2],
     /// As few as show everything that is marked.
     views: Vec<Opened>,
     view: usize,
+    /// What the two colours of the lines mean.
+    pub names: Option<[SharedString; 2]>,
 }
 
 impl Comparison {
-    pub fn new(beside: f32) -> Self {
+    pub fn new() -> Self {
         let (shows, marks, views) = Default::default();
-        Self { beside, shows, marks, views, view: 0 }
+        Self { has_choices: false, shows, marks, views, view: 0, names: None }
     }
 
     pub fn set(&mut self, shows: [Arc<Show>; 2], marks: [Marks; 2]) {
@@ -356,9 +442,9 @@ impl Comparison {
         (all > 1).then(|| {
             h_flex()
                 .gap_2()
-                .child(turn("previous-view", IconName::ChevronLeft, tr!("Previous page"), previous))
-                .child(tr!("{number} of {count} pages", number = at + 1, count = all))
-                .child(turn("next-view", IconName::ChevronRight, tr!("Next page"), next))
+                .child(turn("previous-view", IconName::ChevronLeft, tr!("Previous view"), previous))
+                .child(tr!("View {number} of {count}", number = at + 1, count = all))
+                .child(turn("next-view", IconName::ChevronRight, tr!("Next view"), next))
         })
     }
 }
@@ -368,36 +454,66 @@ impl Render for Comparison {
         let length = |rems: f32| window.rem_size() * rems;
         let screen = window.viewport_size();
         let pages = self.pages(cx);
-        let above = if pages.is_some() { TITLE + GAP } else { 0.0 };
-        let width = screen.width - length(AROUND.width + self.beside);
+        let names = self.names.clone().map(|[one, other]| {
+            let sign = |line, name| {
+                let inner = div().size_full().border_1().border_color(colours(cx).console_outline);
+                let sign = div().size_4().flex_shrink_0().border(OUTLINE).border_color(line);
+                let sign = sign.child(inner);
+                h_flex().gap_2().min_w_0().child(sign).child(div().truncate().child(name))
+            };
+            let (one, other) =
+                (sign(colours(cx).pair_one, one), sign(colours(cx).pair_other, other));
+            h_flex().gap_4().min_w_0().child(one).child(other)
+        });
+        let is_told = pages.is_some() || names.is_some();
+        let above = if is_told { TITLE + GAP } else { 0.0 };
+        let beside = if self.has_choices { choices_width(window) + length(GAP) } else { px(0.0) };
+        let width = screen.width - length(AROUND.width) - beside;
         let height = (screen.height - length(AROUND.height + above)).max(length(10.0));
         let opened = self.views.get(self.view).cloned().unwrap_or_default();
         let [before, after] = [0, 1].map(|at| Picture {
             show: &self.shows[at],
             opened: &opened,
             marks: &self.marks[at],
+            zoom: LARGEST,
         });
         // The same for both, so that nothing seems to move that does not.
-        let extent = before.extent().with(after.extent());
+        let both = |one: Option<Extent>, other: Option<Extent>| {
+            one.into_iter().chain(other).reduce(Extent::with)
+        };
+        let whole = both(before.whole(), after.whole());
+        let whole = whole.unwrap_or(Extent { left: 0, top: 0, right: 1, bottom: 1 });
+        // A widget can reach beyond its frame.
+        let extent = both(before.extent(), after.extent()).unwrap_or(whole).within(whole);
         let below = size(width, (height - length(GAP)) / 2.0 - length(TITLE));
         let beside = size((width - length(GAP)) / 2.0, height - length(TITLE));
         let [by_rows, by_columns] = [below, beside].map(|room| extent.zoom(room));
+        let zoom = by_rows.max(by_columns);
+        let is_below = by_rows >= by_columns;
+        let extent = extent.grown(if is_below { below } else { beside }, zoom).within(whole);
         let pane = |id: &'static str, name: &'static str, picture: Picture| {
+            let picture = Picture { zoom, ..picture };
             v_flex()
                 .id(id)
                 .test_support()
                 .role(Role::Image)
                 .aria_label(name)
                 .child(div().h(rems(TITLE)).font_weight(FontWeight::SEMIBOLD).child(name))
-                .child(picture.draw(extent, by_rows.max(by_columns), cx))
+                .child(picture.draw(extent, cx))
         };
         let panes = div()
             .flex()
             .gap(rems(GAP))
-            .when(by_rows >= by_columns, |panes| panes.flex_col())
+            .when(is_below, |panes| panes.flex_col())
             .child(pane("console-before", tr!("Before"), before))
             .child(pane("console-after", tr!("After"), after));
-        v_flex().gap(rems(GAP)).children(pages).child(panes)
+        let told = is_told.then(|| {
+            let line = h_flex().h(rems(TITLE)).flex_shrink_0().gap_4().children(names);
+            line.child(div().flex_1()).children(pages)
+        });
+        // The buttons of the dialog stay where they are.
+        let all = v_flex().w(width).h(height + length(above)).overflow_hidden();
+        all.gap(rems(GAP)).children(told).child(panes)
     }
 }
 
@@ -413,7 +529,7 @@ pub fn compare_consoles(
         let differs = console.iter().filter(|(id, widget)| other.get(id) != Some(widget));
         differs.map(|(id, _)| (*id, Mark::One)).collect()
     });
-    let mut comparison = Comparison::new(0.0);
+    let mut comparison = Comparison::new();
     comparison.set(shows, marks);
     let (content, width) = (cx.new(|_| comparison), dialog_width(window));
     show(title, content, width, window, cx);

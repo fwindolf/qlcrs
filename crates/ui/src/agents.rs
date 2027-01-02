@@ -21,7 +21,7 @@ use qlcrs_core::Part;
 use qlcrs_language::{count, tr};
 
 pub use self::band::Band;
-pub use self::changes::{Opens, bindings, open};
+pub use self::changes::{bindings, open};
 pub use self::ledger::{Does, Ledger, Mark, waiting_count};
 pub use self::locks::{folder_scope, lock_item, lock_sign, locks_moved, switch_lock};
 pub use self::rows::names_of_parts;
