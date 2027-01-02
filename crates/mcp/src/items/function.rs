@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use qlcrs_api::{IdKind, LibraryKey};
 use qlcrs_core::{
     Audio, Axis, Blend, Chaser, Command, Drives, Efx, EfxFixture, Function, FunctionId,
-    FunctionKind, Matrix, MatrixDrives, MatrixPicture, MatrixText, Part, PatternRef, RunOrder,
-    Scene, Script, Sequence, Shape, Show, Speed, SpeedSource, Spread, Tempo, Timing, Video,
-    VideoView,
+    FunctionKind, MATRIX_COLOURS, Matrix, MatrixDrives, MatrixPicture, MatrixText, Part,
+    PatternRef, RunOrder, Scene, Script, Sequence, Shape, Show, Speed, SpeedSource, Spread, Tempo,
+    Timing, Video, VideoView,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -80,6 +80,8 @@ struct MatrixFields {
     /// For the pattern `Image`.
     picture: Option<String>,
     colours: Option<Vec<Rgb>>,
+    /// By the place of the colour, counted from 1.
+    follows: Option<BTreeMap<String, Option<String>>>,
     drives: Option<MatrixDrives>,
     order: Option<RunOrder>,
     backward: Option<bool>,
@@ -124,6 +126,7 @@ pub fn add(draft: &mut Draft, kind: &str, mut fields: Fields) -> Result<Part, St
         }
         "efx" => FunctionKind::Efx(Efx::default()),
         "rgb_matrix" => FunctionKind::Matrix(Matrix {
+            followed: BTreeMap::new(),
             group: None,
             pattern: PatternRef::Plain,
             properties: BTreeMap::new(),
@@ -299,8 +302,33 @@ impl MatrixFields {
         }
         set(&mut matrix.properties, self.properties);
         let colours = self.colours.map(|it| it.into_iter().map(|Rgb(colour)| colour).collect());
+        let is_new = colours.is_some();
         set(&mut matrix.colours, colours);
+        let mut follows_any = false;
+        for (place, colour) in self.follows.into_iter().flatten() {
+            let number = place.parse().map_err(|_| format!("\"{place}\" is no number."))?;
+            let index: u8 = from_one(number, "colour")?;
+            if index >= MATRIX_COLOURS {
+                return Err(format!("A matrix has up to {MATRIX_COLOURS} colours."));
+            }
+            let Some(colour) = colour else {
+                matrix.followed.remove(&index);
+                continue;
+            };
+            let id = draft.central_colour(&colour)?;
+            let own = matrix.colours.get(usize::from(index)).copied().flatten();
+            if is_new && own.is_some_and(|own| own != draft.show.central_colours[&id].rgb) {
+                return Err(format!(
+                    "Colour {place} in `colours` is another one than that which it `follows`. Leave out one of them."
+                ));
+            }
+            matrix.follow(&draft.show, index, id);
+            follows_any = true;
+        }
         set(&mut matrix.drives, self.drives);
+        if follows_any && matrix.drives != MatrixDrives::Colour {
+            return Err("Only a matrix that drives colours can follow one.".into());
+        }
         set(&mut matrix.order, self.order);
         set(&mut matrix.backward, self.backward);
         Ok(())
@@ -319,6 +347,17 @@ impl MatrixFields {
             text,
             picture,
             colours: Some(matrix.colours.iter().copied().map(Rgb).collect()),
+            follows: Some(
+                matrix
+                    .followed
+                    .iter()
+                    .map(|(index, id)| {
+                        let name = label(show, Part::CentralColour(*id));
+                        ((u32::from(*index) + 1).to_string(), Some(name))
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .filter(|all| !all.is_empty()),
             drives: Some(matrix.drives),
             order: Some(matrix.order),
             backward: Some(matrix.backward),

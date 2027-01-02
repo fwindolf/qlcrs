@@ -332,6 +332,7 @@ fn video(source: String) -> FunctionKind {
 /// A new matrix, with the speed that it has in QLC+.
 pub fn matrix(group: Option<GroupId>, pattern: PatternRef) -> (Speed, FunctionKind) {
     let matrix = Matrix {
+        followed: Default::default(),
         group,
         pattern,
         properties: Default::default(),

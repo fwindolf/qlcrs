@@ -1914,6 +1914,17 @@ impl Runner {
         }
     }
 
+    /// The same, and draws its step again.
+    pub fn repaint(&mut self, id: FunctionId, matrix: &Matrix) {
+        self.recolour(id, matrix);
+        let Some(loaded) = self.matrices.get(&id).filter(|loaded| loaded.is_ready()) else {
+            return;
+        };
+        if let Some(Run { state: State::Matrix(progress), .. }) = self.runs.get_mut(&id) {
+            progress.adapt(matrix, loaded);
+        }
+    }
+
     /// Gives a matrix the pattern that it has now, see [`LoadedMatrix::switch`]. Returns false if the
     /// pattern cannot be loaded.
     pub fn switch_pattern(

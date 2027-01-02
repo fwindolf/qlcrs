@@ -297,6 +297,7 @@ const COLUMNS: &str = r#"(function () {
 
 fn matrix(pattern: PatternRef, colour: u32, order: RunOrder, backward: bool) -> Function {
     let matrix = Matrix {
+        followed: BTreeMap::new(),
         group: Some(PARS),
         pattern,
         properties: BTreeMap::new(),

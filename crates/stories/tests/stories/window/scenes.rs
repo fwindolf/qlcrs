@@ -13,7 +13,8 @@ pub fn tests() -> Vec<Test> {
         scene_to_chaser,
         central_colour_follow,
         central_colour_change,
-        central_colour_scene
+        central_colour_scene,
+        central_colour_wheel
     ]
 }
 
@@ -243,7 +244,8 @@ fn with_colour(screen: &Screen, cx: &mut TestAppContext) {
     let values = [HEAD, OTHER].map(|id| (id, BTreeMap::from([(0, 9)])));
     light_only(screen, colours.into(), values, cx);
     watch(screen, cx);
-    let colour = CentralColour { name: "Color 1".into(), rgb: 0xff8000 };
+    let colour =
+        CentralColour { name: "Color 1".into(), rgb: 0xff8000, ..CentralColour::default() };
     apply(screen, vec![Command::PutCentralColour(COLOUR, colour)], cx);
     screen.wait(cx, |session| !session.now().show.central_colours.is_empty());
 }
@@ -367,7 +369,8 @@ fn central_colour_scene() {
             assert_eq!(session.now().show.central_colours[&COLOUR].rgb, 0xff8000);
         });
         // The same scene can change another one, too.
-        let other = CentralColour { name: "Colour 2".into(), rgb: 0xff };
+        let other =
+            CentralColour { name: "Colour 2".into(), rgb: 0xff, ..CentralColour::default() };
         apply(screen, vec![Command::PutCentralColour(CentralColourId(2), other)], cx);
         until_there(screen, "add-set", cx);
         screen.click("add-set", cx);
@@ -380,5 +383,53 @@ fn central_colour_scene() {
             let sets = &session.now().show.functions[&id].scene().unwrap().sets_colours;
             *sets == [(COLOUR, 0xff), (CentralColourId(2), 0xff0000)].into()
         });
+    });
+}
+
+/// A lamp that only has a wheel with red, orange and blue.
+fn central_colour_wheel() {
+    in_editor("story-central-wheel", |screen, cx| {
+        let slot = |min: u8, name: &str, rgb| Capability {
+            min,
+            max: min + 9,
+            name: name.into(),
+            shows: Some(Shows::Colour(rgb, None)),
+            ..Capability::default()
+        };
+        let wheel = ChannelDef {
+            group: ChannelGroup::Colour,
+            capabilities: vec![
+                slot(0, "Red", 0xe01010),
+                slot(10, "Orange", 0xff9020),
+                slot(20, "Blue", 0x2020ff),
+            ],
+            ..ChannelDef::default()
+        };
+        let red = BTreeMap::from([(0, 2)]);
+        light_only(screen, vec![wheel], [(HEAD, red)], cx);
+        let at = |wanted: u8| {
+            move |session: &Session| {
+                session.now().show.functions[&PALETTES].scene().unwrap().values[&HEAD][&0] == wanted
+            }
+        };
+        let colour =
+            CentralColour { name: "Color 1".into(), rgb: 0xff8000, ..CentralColour::default() };
+        apply(screen, vec![Command::PutCentralColour(COLOUR, colour)], cx);
+        screen.wait(cx, |session| !session.now().show.central_colours.is_empty());
+        follow_colour(screen, cx);
+        screen.wait(cx, at(14));
+        // Somebody finds that the red of this wheel fits better.
+        screen.click("follow-colour", cx);
+        until_there(screen, "all-central-colours", cx);
+        screen.click("all-central-colours", cx);
+        until_there(screen, "wheel-1-/-ff8000", cx);
+        screen.click("wheel-1-/-ff8000", cx);
+        until_there(screen, ("slot", 5_usize), cx);
+        screen.click(("slot", 5_usize), cx);
+        screen.wait(cx, at(4));
+        screen.click("wheel-1-/-ff8000", cx);
+        until_there(screen, ("slot", 0_usize), cx);
+        screen.click(("slot", 0_usize), cx);
+        screen.wait(cx, at(14));
     });
 }

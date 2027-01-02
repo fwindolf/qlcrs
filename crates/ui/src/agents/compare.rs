@@ -337,6 +337,10 @@ fn of_functions(lookup: &Lookup, before: &Function, after: &Function, all: &mut 
             all.entries(tr!("Fixtures"), &old.fixtures, &new.fixtures);
             old.fixtures.clone_from(&new.fixtures);
         }
+        (FunctionKind::Matrix(old), FunctionKind::Matrix(new)) => {
+            all.changed(tr!("Central colors"), old.followed != new.followed);
+            old.followed.clone_from(&new.followed);
+        }
         (old, new) => {
             let types = [&*old, new].map(|kind| kind_of(kind).label());
             if all.add(tr!("Type"), types[0], types[1]) {

@@ -115,6 +115,7 @@ mod tests {
             pattern: PatternRef::Plain,
             properties: Default::default(),
             colours,
+            followed: Default::default(),
             drives: MatrixDrives::Colour,
             order: RunOrder::Loop,
             backward: false,

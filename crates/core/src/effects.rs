@@ -235,7 +235,7 @@ impl<'a> Builder<'a> {
             let step = |function| ChaserStep { function, speed, note: String::new() };
             let timing = Timing { fade_in: SpeedSource::Common, ..Timing::default() };
             let chaser = Chaser { steps: scenes.into_iter().map(step).collect(), timing };
-            self.add_with(name, "Colour change", speed, FunctionKind::Chaser(chaser));
+            self.add_with(name, "Color change", speed, FunctionKind::Chaser(chaser));
         }
 
         self.efx(name, "Rainbow", lamps, Drives::Colour, Shape::Circle, Spread::Asymmetric);
@@ -312,6 +312,7 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let matrix = Matrix {
+                followed: BTreeMap::new(),
                 group: Some(group),
                 pattern: PatternRef::Script(script),
                 properties: settings,

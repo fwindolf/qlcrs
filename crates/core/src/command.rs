@@ -779,8 +779,7 @@ impl Command {
                         channel: *channel,
                     });
                 }
-                let mixers = show.mixers(*fixture).into_iter().map(|(channel, _)| channel);
-                let mixers: BTreeSet<_> = mixers.collect();
+                let coloured = show.coloured(*fixture, &CentralColour::default());
                 let function = show.functions.get_mut(scene_id);
                 let function = function.ok_or(CommandError::UnknownFunction(*scene_id))?;
                 let before = function.scene().ok_or(CommandError::NotAScene(*scene_id))?;
@@ -802,7 +801,7 @@ impl Command {
                     Some(value) => values.insert(*channel, *value),
                     None => values.remove(channel),
                 };
-                if old != *value && mixers.contains(channel) {
+                if old != *value && coloured.contains_key(channel) {
                     scene.followers.remove(fixture);
                 }
                 Ok(vec![undo_new.unwrap_or(Self::SetSceneChannel {

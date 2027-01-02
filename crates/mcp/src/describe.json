@@ -166,7 +166,8 @@
   "central_colour": {
     "fields": {
       "name": "Text.",
-      "colour": "Such as \"#ff8800\"."
+      "colour": "Such as \"#ff8800\".",
+      "wheels": "Fixtures with a colour wheel turn to the most similar colour that it has. To choose another one: list of {fixture_type, colour, shows}, where `shows` is the name of a range of the wheel and `colour` the central colour that it is for."
     },
     "example": [
       {
@@ -177,7 +178,7 @@
         }
       }
     ],
-    "note": "Fixtures follow it in scenes, see `follows` of a scene. Another colour here changes all of them, also in the light. To change it only for as long as a scene runs, such as with a button, use `changes_colours` of a scene. QLC+ does not know it and plays the colours as they were saved."
+    "note": "Fixtures follow it in scenes, see `follows` of a scene, and so do the colours of an RGB matrix. Another colour here changes all of them, also in the light. To change it only for as long as a scene runs, such as with a button, use `changes_colours` of a scene. QLC+ does not know it and plays the colours as they were saved."
   },
   "universe": {
     "fields": {
@@ -502,6 +503,7 @@
       "text": "For the pattern Text.",
       "picture": "File for the pattern Image.",
       "colours": "List of colours.",
+      "follows": "By the place in `colours`, counted from 1, the central colour that it gets its value from, such as {\"1\": \"Colour 1\"}. null lets it keep the colour that it has. Another value in `colours` ends it, too.",
       "drives": "Colour, Dimmer, White, Amber, Uv or Shutter.",
       "order": "Loop, Once, PingPong or Random.",
       "backward": "true or false."

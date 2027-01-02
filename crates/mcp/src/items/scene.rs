@@ -93,9 +93,11 @@ pub fn change_followers(
             followers.remove(&id);
             continue;
         };
-        if draft.show.mixers(id).is_empty() {
+        if !draft.show.can_follow(id) {
             let name = fixture_label(&draft.show, id);
-            return Err(format!("{name} cannot mix colours, so it cannot follow one."));
+            return Err(format!(
+                "{name} can neither mix colours nor has it a wheel with known ones, so it cannot follow one."
+            ));
         }
         follow(&draft.show, (values, followers), [id], draft.central_colour(&colour)?);
     }

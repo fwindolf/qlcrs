@@ -16,9 +16,9 @@ use crate::{
     Beats, Blend, CentralColourId, ChannelGroup, ChannelsGroupId, Colour, Cue, CueProgress,
     CueStack, CueStackId, DayTime, DmxChannel, Drives, Efx, Fixture, FixtureId, Function,
     FunctionId, FunctionKind, GroupInput, Head, Levels, Listener, ListenerId, MATRIX_COLOURS,
-    Matrix, MatrixDrives, Merge, PadRange, Passthrough, PatternRef, PatternSource, Pixels,
-    PresetAction, Program, Scene, Show, SimpleDeskAction, SimpleDeskState, Sound, SoundId, Speed,
-    Staged, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind, gradient,
+    Matrix, MatrixDrives, MatrixWidget, Merge, PadRange, Passthrough, PatternRef, PatternSource,
+    Pixels, PresetAction, Program, Scene, Show, SimpleDeskAction, SimpleDeskState, Sound, SoundId,
+    Speed, Staged, UNIVERSE_SIZE, Values, Widget, WidgetId, WidgetKind, gradient,
 };
 
 /// A show reduced to what playback needs, with every channel resolved to its DMX address.
@@ -568,6 +568,9 @@ impl Plan {
             let Some(function) = self.functions.get_mut(&user) else { continue };
             for (values, followers) in function.followers_mut() {
                 self.colours.paint(values, followers);
+            }
+            if let FunctionKind::Matrix(matrix) = &mut function.kind {
+                matrix.paint(|id| self.colours.now.get(&id).copied());
             }
         }
         changed
@@ -1478,15 +1481,16 @@ impl Playback {
             }
         }
         self.live_matrices.retain(|id, LiveMatrix { edited, live }| {
-            let is_same = plan.functions.get(id).is_some_and(
-                |function| matches!(&function.kind, FunctionKind::Matrix(own) if own == edited),
-            );
-            is_same && plan.has_pattern(&live.pattern)
+            // It can have the colours that a scene had set.
+            edited.paint(|colour| plan.colours.now.get(&colour).copied());
+            let own = plan.functions.get(id).and_then(Function::matrix);
+            own == Some(&*edited) && plan.has_pattern(&live.pattern)
         });
         if !self.live_colours.is_empty() {
             Arc::make_mut(&mut plan).recolour(&self.live_colours);
         }
-        for (&id, LiveMatrix { live, .. }) in &self.live_matrices {
+        for (&id, LiveMatrix { live, .. }) in &mut self.live_matrices {
+            live.paint(|colour| plan.colours.now.get(&colour).copied());
             Arc::make_mut(&mut plan).set_matrix(id, live.clone());
         }
         plan
@@ -1508,10 +1512,7 @@ impl Playback {
 
     /// A matrix as it looks right now.
     pub(crate) fn matrix(&self, id: FunctionId) -> Option<&Matrix> {
-        match &self.plan.functions.get(&id)?.kind {
-            FunctionKind::Matrix(matrix) => Some(matrix),
-            _ => None,
-        }
+        self.plan.functions.get(&id)?.matrix()
     }
 
     /// Changes the looks of a matrix without an edit: from its next step on, or from its next round on.
@@ -1620,7 +1621,8 @@ impl Playback {
         let mut colours = self.matrix_colours_now(id);
         set_colour(&mut colours, index.into(), colour);
         let Some(matrix) = self.matrix(id) else { return };
-        let live = Matrix { colours, ..matrix.clone() };
+        let mut live = Matrix { colours, ..matrix.clone() };
+        live.followed.remove(&index);
         self.runner.recolour(id, &live);
         self.keep_matrix(id, live);
     }
@@ -1645,6 +1647,8 @@ impl Playback {
                 return;
             }
         }
+        let now = &self.plan.colours.now;
+        live.drop_strays(|id| now.get(&id).copied());
         self.keep_matrix(id, live);
     }
 
@@ -2461,6 +2465,25 @@ impl Playback {
         };
         let fades: BTreeMap<_, _> = changed.into_iter().map(fade_ms).collect();
         self.runner.paint(&self.plan.colours, &fades.keys().copied().collect());
+        let mut repainted = BTreeSet::new();
+        for (&id, function) in &self.plan.functions {
+            let Some(matrix) = function.matrix() else { continue };
+            if matrix.followed.values().any(|id| fades.contains_key(id)) {
+                self.runner.repaint(id, matrix);
+                repainted.insert(id);
+                if let Some(kept) = self.live_matrices.get_mut(&id) {
+                    kept.live.clone_from(matrix);
+                }
+            }
+        }
+        if !repainted.is_empty() {
+            let layout = self.plan.layout.clone();
+            self.with_desk(|desk, playback| {
+                let is_it =
+                    |it: &MatrixWidget| it.function.is_some_and(|id| repainted.contains(&id));
+                desk.look_at_matrices(&layout.console, playback, is_it);
+            });
+        }
         for change in changes {
             if let FaderChange::Start { function, values, .. } = change {
                 values.clone_from(self.runner.scene_values(&self.plan.functions, *function));
@@ -2474,16 +2497,18 @@ impl Playback {
             if followers.is_empty() {
                 continue;
             }
+            // A lamp that is still coming in does not jump to full.
+            let least = fader.fade_in_left_ms;
             let places = self.plan.colours.channels(followers).filter_map(|(id, colour, at, _)| {
-                Some((self.plan.channel(id, at)?.0, *fades.get(&colour)?))
+                let fade_ms = (*fades.get(&colour)?).max(least);
+                let fade_ms = if self.plan.colours.snaps(id) { 0 } else { fade_ms };
+                Some((self.plan.channel(id, at)?.0, fade_ms))
             });
             let places: BTreeMap<_, _> = places.collect();
             let values = self.runner.scene_values(&self.plan.functions, id);
             let force = fader.fades.iter().any(|fade| fade.force);
             for planned in self.plan.fades(values, None) {
                 let Some(&fade_ms) = places.get(&planned.index) else { continue };
-                // A lamp that is still coming in does not jump to full.
-                let fade_ms = fade_ms.max(fader.fade_in_left_ms);
                 let target = planned.target();
                 let is_it = |fade: &&mut Fade| fade.index == planned.index;
                 match fader.fades.iter_mut().find(is_it) {

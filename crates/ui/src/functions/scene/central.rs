@@ -7,17 +7,28 @@ use gpui_kit::component::{Disableable as _, Sizable as _, h_flex};
 use gpui_kit::*;
 use qlcrs_core::{
     CentralColour, CentralColourId, Command, FixtureId, Followers, Function, FunctionKind, Scene,
-    Show, follow,
+    Show, Shows, follow,
 };
 use qlcrs_language::tr;
 
-use super::{Edited, Fader, SceneEditor, channels, sequence_of, set_values};
-use crate::functions::central::{first_name, show_central_colours, sign, well};
+use super::{Channel, Edited, Fader, SceneEditor, channels, sequence_of, set_values};
+use crate::functions::central::{colour_menu, first_name, new_item, sign, well};
 use crate::icons::QlcIcon;
 use crate::shared::colour_dialog::pick_colour;
 use crate::shared::function_tree::name_of;
 use crate::shared::parts::{switch, tool};
 use crate::theme::{colours, offers_central_colours};
+
+/// What the wheel of a fixture shows, if it is one colour.
+fn wheel_colour(show: &Show, id: FixtureId, value: impl Fn(Channel) -> u8) -> Option<u32> {
+    let channel = show.wheel(id)?.channel;
+    let value = value((id, channel));
+    let mut ranges = show.channel(id, channel)?.capabilities.iter();
+    match ranges.find(|range| (range.min..=range.max).contains(&value))?.shows {
+        Some(Shows::Colour(rgb, None)) => Some(rgb),
+        _ => None,
+    }
+}
 
 impl SceneEditor {
     fn followers<'a>(&self, cx: &'a App) -> Option<&'a Followers> {
@@ -50,7 +61,9 @@ impl SceneEditor {
     ) -> Option<impl IntoElement + use<>> {
         let central = self.show(cx).central_colours.get(&self.central_of(&[fixture], cx)?)?;
         let name = SharedString::from(central.name.clone());
-        let sign = sign(central.rgb, cx).id(("follows", fixture.0 as usize)).test_support();
+        let value = |channel| self.value_of(Fader::Channel(channel), cx);
+        let seen = wheel_colour(self.show(cx), fixture, value).unwrap_or(central.rgb);
+        let sign = sign(seen, cx).id(("follows", fixture.0 as usize)).test_support();
         Some(
             sign.role(Role::Image)
                 .aria_label(name.clone())
@@ -58,15 +71,22 @@ impl SceneEditor {
         )
     }
 
+    /// The fixtures that the colour is for and that can show one.
+    fn followable(&self, cx: &App) -> Vec<FixtureId> {
+        let mut fixtures = self.scope(cx);
+        fixtures.retain(|id| self.show(cx).can_follow(*id));
+        fixtures
+    }
+
     /// Steps that are new start with values only.
     fn can_follow(&self, cx: &App) -> bool {
-        !matches!(self.edited, Edited::Step { step: None, .. }) && !self.mixing(cx).is_empty()
+        !matches!(self.edited, Edited::Step { step: None, .. }) && !self.followable(cx).is_empty()
     }
 
     /// As the other tools above the faders.
     pub(super) fn central_tool(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         offers_central_colours(self.show(cx), cx).then(|| {
-            let follows = self.any_follows(&self.mixing(cx), cx);
+            let follows = self.any_follows(&self.followable(cx), cx);
             let (name, can) = (tr!("Follow a central color"), self.can_follow(cx));
             switch("follow-colour", QlcIcon::CentralColours, name, can, follows, cx)
                 .dropdown_menu(self.central_menu(cx))
@@ -79,7 +99,7 @@ impl SceneEditor {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let show = self.show(cx);
-        let fixtures = self.mixing(cx);
+        let fixtures = self.followable(cx);
         let now = self.central_of(&fixtures, cx);
         let now = now.and_then(|id| show.central_colours.get(&id));
         let name = match now {
@@ -88,7 +108,7 @@ impl SceneEditor {
             None => SharedString::from(tr!("Own color")),
         };
         let sign = now.map(|it| sign(it.rgb, cx));
-        offers_central_colours(show, cx).then(|| {
+        (offers_central_colours(show, cx) && !fixtures.is_empty()).then(|| {
             Button::new("follow-colour")
                 .small()
                 .accessibility_label(tr!("Follow a central color"))
@@ -106,43 +126,20 @@ impl SceneEditor {
         let this = cx.entity();
         move |menu, _, cx| {
             let editor = this.read(cx);
-            let fixtures = editor.mixing(cx);
+            let fixtures = editor.followable(cx);
             let now = editor.central_of(&fixtures, cx);
             let is_mixed = now.is_none() && editor.any_follows(&fixtures, cx);
-            let show = editor.show(cx).clone();
-            let item = |colour: Option<CentralColourId>, name: String, rgb_now: Option<u32>| {
-                let this = this.clone();
-                let key = colour.map_or(0, |id| id.0 as usize);
-                let item = PopupMenuItem::element(move |_, cx| {
-                    let sign = match rgb_now {
-                        Some(now) => sign(now, cx),
-                        None => div().size_4(),
-                    };
-                    let row = h_flex().id(("follow", key)).test_support().gap_2();
-                    row.child(sign).child(name.clone())
-                });
-                item.checked(colour == now && !is_mixed).on_click(move |_, _, cx| {
-                    this.update(cx, |this, cx| this.follow_central(colour, cx));
-                })
-            };
-            let menu = menu.item(item(None, tr!("Own color").into(), None));
-            let menu = show.central_colours.iter().fold(menu, |menu, (id, it)| {
-                menu.item(item(Some(*id), it.name.clone(), Some(it.rgb)))
-            });
-            let session = editor.session.clone();
-            let all = PopupMenuItem::element(|_, _| {
-                div().id("all-central-colours").test_support().child(tr!("Central colors…"))
-            });
             let new = {
                 let this = this.clone();
-                let item = PopupMenuItem::element(|_, _| {
-                    div().id("new-central").test_support().child(tr!("New central color"))
-                });
-                item.on_click(move |_, _, cx| this.update(cx, |this, cx| this.follow_new(cx)))
+                new_item(move |cx| this.update(cx, |this, cx| this.follow_new(cx)))
             };
-            menu.separator().item(new).item(all.on_click(move |_, window, cx| {
-                show_central_colours(session.clone(), window, cx);
-            }))
+            let take = {
+                let this = this.clone();
+                move |colour, cx: &mut App| {
+                    this.update(cx, |this, cx| this.follow_central(colour, cx));
+                }
+            };
+            colour_menu(menu, &editor.session, (!is_mixed).then_some(now), new, take, cx)
         }
     }
 
@@ -156,12 +153,19 @@ impl SceneEditor {
     /// Makes a central colour of the one that the chosen fixtures have, and lets them follow it.
     fn follow_new(&mut self, cx: &mut Context<Self>) {
         self.end_control(cx);
-        let Some(&first) = self.mixing(cx).first() else { return };
+        let fixtures = self.followable(cx);
+        // One that mixes knows better what it shows.
+        let first = self.mixing(cx).first().or(fixtures.first()).copied();
+        let Some(first) = first else { return };
         let value = |channel| self.value_of(Fader::Channel(channel), cx);
-        let rgb = channels::colour_of(self.show(cx), first, value).unwrap_or(0);
+        let mixed = channels::colour_of(self.show(cx), first, value);
+        let rgb = mixed.or_else(|| wheel_colour(self.show(cx), first, value)).unwrap_or(0xff_ffff);
         let mut show = (*self.session.read(cx).ahead()).clone();
         let id = show.next_central_colour_id();
-        let add = Command::PutCentralColour(id, CentralColour { name: first_name(id), rgb });
+        let add = Command::PutCentralColour(
+            id,
+            CentralColour { name: first_name(id), rgb, ..CentralColour::default() },
+        );
         if show.apply(std::slice::from_ref(&add)).is_ok() {
             self.follow_in(&show, Some(id), Some(add), cx);
         }
@@ -175,7 +179,7 @@ impl SceneEditor {
         add: Option<Command>,
         cx: &mut Context<Self>,
     ) {
-        let fixtures = self.mixing(cx);
+        let fixtures = self.followable(cx);
         let (Edited::Scene(id) | Edited::Step { sequence: id, .. }) = self.edited;
         let Some(before) = show.functions.get(&id) else { return };
         let mut function = before.clone();
@@ -232,16 +236,19 @@ impl SceneEditor {
                 .label(tr!("Add color"))
                 .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, _| {
-                    others.iter().cloned().fold(menu, |menu, (id, CentralColour { name, rgb })| {
-                        let item = PopupMenuItem::element(move |_, cx| {
-                            let row = h_flex().id(("add-set", id.0 as usize)).test_support();
-                            row.gap_2().child(sign(rgb, cx)).child(name.clone())
-                        });
-                        let this = this.clone();
-                        menu.item(item.on_click(move |_, window, cx| {
-                            this.update(cx, |this, cx| this.change_set(id, window, cx));
-                        }))
-                    })
+                    others.iter().cloned().fold(
+                        menu,
+                        |menu, (id, CentralColour { name, rgb, .. })| {
+                            let item = PopupMenuItem::element(move |_, cx| {
+                                let row = h_flex().id(("add-set", id.0 as usize)).test_support();
+                                row.gap_2().child(sign(rgb, cx)).child(name.clone())
+                            });
+                            let this = this.clone();
+                            menu.item(item.on_click(move |_, window, cx| {
+                                this.update(cx, |this, cx| this.change_set(id, window, cx));
+                            }))
+                        },
+                    )
                 })
         });
         let sets = scene.sets_colours.iter().filter_map(|(&id, &colour)| {
@@ -255,7 +262,7 @@ impl SceneEditor {
             Some(
                 h_flex()
                     .id(("sets", key))
-                    .gap_2()
+                    .gap_1()
                     .child(well.on_click(change))
                     .child(
                         div()
@@ -267,7 +274,8 @@ impl SceneEditor {
                             })
                             .child(name),
                     )
-                    .child(remove),
+                    .child(remove)
+                    .children(self.wheels.fields(&self.session, id, colour, true, cx)),
             )
         });
         let sets: Vec<_> = sets.collect();
@@ -276,9 +284,14 @@ impl SceneEditor {
                 .id("sets-colours")
                 .test_support()
                 .flex_wrap()
+                // The fixtures below need the room.
+                .flex_shrink_0()
+                .max_h(rems(5.0))
+                .overflow_y_scroll()
                 .px_3()
                 .py_1()
-                .gap_4()
+                .gap_x_4()
+                .gap_y_1()
                 .border_b_1()
                 .border_color(colours(cx).line)
                 .child(div().text_sm().text_color(colours(cx).ink_muted).child(tr!("Changes")))
@@ -288,7 +301,7 @@ impl SceneEditor {
     }
 
     fn change_set(&mut self, id: CentralColourId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(CentralColour { name, rgb }) = self.show(cx).central_colours.get(&id).cloned()
+        let Some(CentralColour { name, rgb, .. }) = self.show(cx).central_colours.get(&id).cloned()
         else {
             return;
         };

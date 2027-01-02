@@ -595,7 +595,8 @@ fn a_step_follows_a_central_colour_beside_the_table(cx: &mut TestAppContext) {
     let screen = open_table("step-follows", cx);
     screen.show_modern(cx);
     screen.session.update(cx, |session, cx| {
-        let colour = CentralColour { name: "Colour 1".into(), rgb: 0xff8000 };
+        let colour =
+            CentralColour { name: "Colour 1".into(), rgb: 0xff8000, ..CentralColour::default() };
         let command = Command::PutCentralColour(CentralColourId(1), colour);
         session.edit("Add a colour".into(), vec![command], cx);
     });

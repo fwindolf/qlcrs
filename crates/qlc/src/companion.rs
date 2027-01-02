@@ -20,7 +20,7 @@ use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_pro
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -148,6 +148,9 @@ struct UserRest {
     followers: Vec<Followers>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sets: BTreeMap<CentralColourId, u32>,
+    /// For the colours of a matrix, by their place.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    painted: BTreeMap<u8, CentralColourId>,
 }
 
 impl ColoursRest {
@@ -164,8 +167,10 @@ impl ColoursRest {
             let has_any = all.iter().any(|(_, followers)| !followers.is_empty());
             let followers = all.iter().filter(|_| has_any).map(|(_, all)| in_file(all)).collect();
             let sets = function.scene().map(|scene| scene.sets_colours.clone()).unwrap_or_default();
+            let painted = function.matrix().map(|it| it.followed.clone()).unwrap_or_default();
+            let uses_any = has_any || !sets.is_empty() || !painted.is_empty();
             let (function, name) = (function_in_file(*id), function.name.clone());
-            (has_any || !sets.is_empty()).then_some(UserRest { function, name, followers, sets })
+            uses_any.then_some(UserRest { function, name, followers, sets, painted })
         });
         let users = users.collect();
         let all = show.central_colours.clone();
@@ -524,7 +529,7 @@ impl Companion {
             for followers in &mut followers {
                 followers.retain(|fixture, _| show.fixtures.contains_key(fixture));
             }
-            let completed = function.clone().following(show, &followers, &user.sets);
+            let completed = function.clone().following(show, &followers, &user.sets, &user.painted);
             let is_same = function.name == user.name;
             let Some((completed, is_complete)) = completed.filter(|_| is_same) else {
                 lost.push(colours_of(&user.name));

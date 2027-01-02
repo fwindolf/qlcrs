@@ -297,6 +297,7 @@ impl SceneEditor {
         let Some(&first) = set.first() else { return cell.border_color(look.line) };
         let cell = cell.bg(look.hover).text_color(look.ink);
         let value = |channel| self.value_of(Fader::Channel(channel), cx);
+        let central = self.central_of(&[id], cx).and_then(|id| show.central_colours.get(&id));
         match aspects {
             [Aspect::Position] => {
                 let (at, _) = position::now(show, &[id], value);
@@ -325,8 +326,7 @@ impl SceneEditor {
                 });
                 // White could not be told from a light ground.
                 let bar = h_flex().flex_1().h(rems(0.875)).rounded(radius).border_1();
-                let name = self.central_of(&[id], cx).and_then(|id| show.central_colours.get(&id));
-                let name = name.map(|central| {
+                let name = central.map(|central| {
                     let ink = readable_on(rgb(colour));
                     let name = div().absolute().inset_0().px_1().text_xs().truncate();
                     name.line_height(relative(1.0)).text_color(ink).child(central.name.clone())
@@ -339,8 +339,13 @@ impl SceneEditor {
                 let ranges = self.ranges(first, def, cx);
                 let sign = ranges.and_then(|ranges| ranges.picture(rems(1.0), cx));
                 let more = (set.len() > 1).then(|| format!("+{}", set.len() - 1));
+                // The sign shows which colour of its wheel this is.
+                let name = match central.filter(|_| aspects == [Aspect::Colour]) {
+                    Some(central) => central.name.clone(),
+                    None => said(def, value(first)),
+                };
                 cell.children(sign)
-                    .child(div().min_w_0().truncate().child(said(def, value(first))))
+                    .child(div().min_w_0().truncate().child(name))
                     .children(more.map(|more| number(more).text_color(look.ink_muted)))
             }
         }

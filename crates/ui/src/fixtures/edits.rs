@@ -93,6 +93,7 @@ mod tests {
         let file = include_str!("../../../qlc/tests/show.qxw");
         let mut show = read_project(file, &Library::default()).unwrap().show;
         let matrix = Matrix {
+            followed: Default::default(),
             group: Some(GROUP),
             pattern: PatternRef::Plain,
             properties: BTreeMap::new(),

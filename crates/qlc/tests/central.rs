@@ -12,6 +12,7 @@ const FRONT: FixtureId = FixtureId(0);
 const WARM: FunctionId = FunctionId(3);
 const STEPS: FunctionId = FunctionId(9);
 const BOUND: FunctionId = FunctionId(10);
+const LETTERS: FunctionId = FunctionId(22);
 const BLUE: FunctionId = FunctionId(90);
 const ONE: CentralColourId = CentralColourId(1);
 
@@ -27,7 +28,9 @@ fn in_qlc(file: &str) -> &str {
 /// The lamp follows in a scene and in the second step of a sequence, and a new scene sets the colour.
 fn with_colour(import: &Import) -> Show {
     let mut show = import.show.clone();
-    let colour = CentralColour { name: "Colour 1".into(), rgb: 0x0102fd };
+    let def = show.fixtures[&FRONT].def.clone();
+    let pick = WheelPick { def, rgb: 0x0102fd, value: 12 };
+    let colour = CentralColour { name: "Colour 1".into(), rgb: 0x0102fd, wheel_picks: vec![pick] };
     show.apply(&[Command::PutCentralColour(ONE, colour)]).unwrap();
     let mut warm = show.functions[&WARM].clone();
     let FunctionKind::Scene(scene) = &mut warm.kind else { panic!("not a scene") };
@@ -51,6 +54,10 @@ fn with_colour(import: &Import) -> Show {
     };
     let functions = [(WARM, warm), (BOUND, bound), (STEPS, steps), (BLUE, blue)];
     show.apply(&functions.map(|(id, function)| Command::PutFunction(id, function))).unwrap();
+    let mut letters = show.functions[&LETTERS].clone();
+    let FunctionKind::Matrix(matrix) = &mut letters.kind else { panic!("not a matrix") };
+    matrix.follow(&show, 0, ONE);
+    show.apply(&[Command::PutFunction(LETTERS, letters)]).unwrap();
     show
 }
 
@@ -80,6 +87,9 @@ fn qlc_gets_the_values_and_the_rest_comes_back() {
         };
         assert_eq!(values(&plain), values(&show));
     }
+    let painted = |show: &Show| show.functions[&LETTERS].matrix().unwrap().clone();
+    assert_eq!(painted(&plain).colours[0], Some(0x0102fd));
+    assert!(painted(&plain).followed.is_empty() && !painted(&show).followed.is_empty());
     let back = read(in_qlc(&file), &companion);
     assert_eq!(back.show, show);
 }
@@ -101,6 +111,15 @@ fn what_somebody_changed_in_qlc_does_not_follow_any_more() {
     assert_eq!(back.show, other);
     assert!(back.skipped.contains(&lost("Warm")), "{:?}", back.skipped);
     assert!(!back.skipped.contains(&lost("Steps")), "{:?}", back.skipped);
+
+    let mut other = show.clone();
+    let mut letters = show.functions[&LETTERS].clone();
+    let FunctionKind::Matrix(matrix) = &mut letters.kind else { panic!("not a matrix") };
+    matrix.colours[0] = Some(0xff0000);
+    other.apply(&[Command::PutFunction(LETTERS, letters)]).unwrap();
+    let back = read(in_qlc(&import.original.write(&other)), &companion);
+    assert_eq!(back.show, other);
+    assert!(back.skipped.contains(&lost("Letters")), "{:?}", back.skipped);
 
     // Another function has the number by now.
     let renamed = in_qlc(&file).replace("Name=\"Blue\"", "Name=\"Green\"");

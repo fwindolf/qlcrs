@@ -67,6 +67,7 @@ fn reads_matrices() {
 
     let function = &show.functions[&FunctionId(20)];
     let matrix = Matrix {
+        followed: BTreeMap::new(),
         group: Some(GroupId(4)),
         pattern: PatternRef::Script("Test pattern".into()),
         properties: [("orientation".into(), "Vertical".into())].into(),

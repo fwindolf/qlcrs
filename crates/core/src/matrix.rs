@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::beat::BeatClock;
 use crate::playback::pixel_parts;
 use crate::{
-    FixtureId, Function, FunctionKind, GroupId, Levels, Listener, MOST_BANDS, RunOrder,
-    RunningScript, Show, Tempo, Values,
+    CentralColourId, FixtureId, Function, FunctionKind, GroupId, Levels, Listener, MOST_BANDS,
+    RunOrder, RunningScript, Show, Tempo, Values,
 };
 
 /// Draws a pattern on a fixture group. A step lasts as long as the duration of the function.
@@ -22,6 +22,9 @@ pub struct Matrix {
     /// As 0xRRGGBB. The first two are the start and the end of a colour fade over all steps.
     /// Empty means red for simple scripts, and the script's own colours for the others.
     pub colours: Vec<Option<u32>>,
+    /// Which of them follow a central colour, by their place. Their values are always those of that colour.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub followed: BTreeMap<u8, CentralColourId>,
     pub drives: MatrixDrives,
     /// `Random` is the same as `Loop`.
     pub order: RunOrder,

@@ -56,7 +56,7 @@ mod triggers;
 mod universes;
 
 pub use beat::{BeatSource, Beats, Bpm};
-pub use central::{CentralColour, CentralColourId, Followers, follow};
+pub use central::{CentralColour, CentralColourId, Followers, Wheel, WheelPick, WheelSlot, follow};
 pub use channels_group::{ChannelsGroup, ChannelsGroupId, GroupInput};
 pub use clock::{ClockAction, ClockState, DayTime};
 pub use command::{Command, CommandError};

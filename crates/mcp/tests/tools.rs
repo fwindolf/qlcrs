@@ -3,8 +3,9 @@ mod common;
 use common::*;
 use qlcrs_api::{AgentMode, Request, WaitingChange};
 use qlcrs_core::{
-    ButtonAction, Command, Function, FunctionId, FunctionKind, LiveAction, Part, Scope, Show,
-    SpareConsole, Widget, WidgetId, WidgetKind,
+    ButtonAction, Capability, ChannelDef, ChannelGroup, Command, DefKey, Fixture, FixtureDef,
+    FixtureId, FixtureMode, Function, FunctionId, FunctionKind, LiveAction, Part, Scope, Show,
+    Shows, SpareConsole, Widget, WidgetId, WidgetKind,
 };
 use qlcrs_qlc::{Library, read_layout, read_profile};
 use serde_json::{Value, json};
@@ -278,6 +279,77 @@ fn a_mistake_in_an_edit_names_what_works() {
         assert!(refused.contains(hint), "{refused}");
         assert!(refused.ends_with("Nothing was changed."), "{refused}");
     }
+}
+
+#[test]
+fn matrices_and_wheels_follow_a_colour() {
+    let (mut user, mut agent) = start("wheels");
+    let slot = |min: u8, name: &str, rgb| Capability {
+        min,
+        max: min + 9,
+        name: name.into(),
+        shows: Some(Shows::Colour(rgb, None)),
+        ..Capability::default()
+    };
+    let wheel = ChannelDef {
+        group: ChannelGroup::Colour,
+        capabilities: vec![slot(0, "Red", 0xff0000), slot(10, "Blue", 0x0000ff)],
+        ..ChannelDef::default()
+    };
+    let modes = vec![FixtureMode { channels: vec![0], ..FixtureMode::default() }];
+    let def = FixtureDef {
+        manufacturer: "Test".into(),
+        model: "Head".into(),
+        channels: vec![wheel],
+        modes,
+        ..FixtureDef::default()
+    };
+    let fixture_type = DefKey::of(&def).0;
+    let fixture = Fixture {
+        name: "Head".into(),
+        def: DefKey::of(&def),
+        mode: String::new(),
+        universe: 0,
+        address: 400,
+        merge: Default::default(),
+        no_fade: Default::default(),
+        modifiers: Default::default(),
+    };
+    user.edit(vec![
+        Command::PutDefinition(def.into()),
+        Command::PutFixture(FixtureId(400), fixture),
+    ]);
+    agent.catch_up();
+    let edit = |operations: Value| json!({ "new_task": "Colours", "operations": operations });
+    let answer = agent.call(
+        "edit",
+        edit(json!([
+            { "add": { "kind": "central_colour", "name": "Colour 1", "colour": "#ff8000" } },
+            { "add": {
+                "kind": "rgb_matrix", "name": "Plain", "pattern": "Plain Color",
+                "colours": [], "follows": { "2": "Colour 1" },
+            } },
+        ])),
+    );
+    let (colour, matrix) = (answer["new"][0].clone(), answer["new"][1].clone());
+    let get = |agent: &mut Agent, item: &Value| {
+        agent.call("get", json!({ "items": [item] }))["items"][0]["fields"].clone()
+    };
+    assert_eq!(get(&mut agent, &matrix)["colours"], json!(["#ff0000", "#ff8000"]));
+    assert_eq!(get(&mut agent, &matrix)["follows"], json!({ "2": colour }));
+    let change = |item: &Value, to: Value| edit(json!([{ "change": item, "to": to }]));
+    let both = json!({ "colours": ["#ff0000", "#00ff00"], "follows": { "2": "Colour 1" } });
+    let refused = agent.fail("edit", change(&matrix, both));
+    assert!(refused.contains("another one"), "{refused}");
+    agent.call("edit", change(&matrix, json!({ "follows": { "2": null } })));
+    assert_eq!(get(&mut agent, &matrix)["colours"][1], "#ff8000");
+    assert!(get(&mut agent, &matrix).get("follows").is_none());
+
+    let wheels = |shows| json!({ "wheels": [{ "fixture_type": fixture_type, "colour": "#ff8000", "shows": shows }] });
+    agent.call("edit", change(&colour, wheels("Blue")));
+    assert_eq!(get(&mut agent, &colour)["wheels"], wheels("Blue")["wheels"]);
+    let refused = agent.fail("edit", change(&colour, wheels("Pink")));
+    assert!(refused.contains("only has: Red, Blue"), "{refused}");
 }
 
 #[test]

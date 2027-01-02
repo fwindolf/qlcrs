@@ -144,6 +144,7 @@ fn plain(colour: u32) -> Matrix {
         pattern: PatternRef::Plain,
         properties: Default::default(),
         colours: vec![Some(colour)],
+        followed: BTreeMap::new(),
         drives: MatrixDrives::Colour,
         order: RunOrder::Loop,
         backward: false,
@@ -525,6 +526,98 @@ fn a_matrix_keeps_its_live_looks_after_a_restart() {
     assert_eq!(reopened(&history), Some(GREEN));
     history.apply("test", "Blue", vec![Command::PutFunction(MATRIX, matrix(plain(0xff)))]).unwrap();
     assert_eq!(reopened(&history), Some(0xff), "an edit of the matrix wins");
+}
+
+const CENTRAL: CentralColourId = CentralColourId(1);
+const OTHER_CENTRAL: CentralColourId = CentralColourId(2);
+const SETTER: FunctionId = FunctionId(3);
+
+/// The columns follow a red central colour and a blue one, and a scene makes the first green. The matrix runs.
+fn following() -> (History, Playback) {
+    let (mut history, mut playback) = console(matrix(columns()));
+    let central = |rgb| CentralColour { rgb, ..CentralColour::default() };
+    let colours = vec![
+        Command::PutCentralColour(CENTRAL, central(RED)),
+        Command::PutCentralColour(OTHER_CENTRAL, central(0xff)),
+    ];
+    history.apply("test", "Colours", colours).unwrap();
+    let mut columns = columns();
+    columns.follow(history.show(), 0, CENTRAL);
+    columns.follow(history.show(), 1, OTHER_CENTRAL);
+    let setter = Scene { sets_colours: [(CENTRAL, GREEN)].into(), ..Scene::default() };
+    let functions = vec![
+        Command::PutFunction(MATRIX, matrix(columns)),
+        Command::PutFunction(SETTER, function(FunctionKind::Scene(setter))),
+    ];
+    history.apply("test", "Follow", functions).unwrap();
+    playback.set_plan(Arc::new(Plan::new(history.show())));
+    playback.act(Start(MATRIX));
+    play(&mut playback, 2);
+    (history, playback)
+}
+
+fn is_plain(playback: &Playback) -> bool {
+    board_state(playback).on.contains(&3)
+}
+
+#[test]
+fn live_looks_stay_while_a_scene_sets_their_colour() {
+    let (mut history, mut playback) = following();
+    playback.act(Start(SETTER));
+    play(&mut playback, 2);
+    playback.operate(DeskAction::Matrix(BOARD, MatrixAction::Press(3)));
+    play(&mut playback, 2);
+    assert!(is_plain(&playback));
+    assert_eq!(board_state(&playback).colours[0], Some(GREEN));
+
+    let saved = serde_json::to_string(&playback.saved()).unwrap();
+    let plan = |history: &History| Arc::new(Plan::new(history.show()));
+    let mut again = Playback::default().with_patterns(Box::new(Scripts));
+    assert!(again.restore(plan(&history), serde_json::from_str(&saved).unwrap(), Duration::ZERO));
+    play(&mut again, 2);
+    assert!(is_plain(&again));
+    assert_eq!(head(&mut again), [0, 255]);
+
+    // The scene does not run any more.
+    let mut reopened = Playback::default().with_patterns(Box::new(Scripts));
+    reopened.restore_looks(&serde_json::from_str(&saved).unwrap());
+    reopened.set_plan(plan(&history));
+    reopened.restore_desk(true, again.desk());
+    reopened.act(Start(MATRIX));
+    play(&mut reopened, 2);
+    assert!(is_plain(&reopened));
+    assert_eq!(head(&mut reopened), [255, 0]);
+
+    let rename = Command::PutFunction(SCENE, scene(&[]));
+    history.apply("test", "Something else", vec![rename]).unwrap();
+    playback.set_plan(plan(&history));
+    play(&mut playback, 2);
+    assert!(is_plain(&playback), "other edits leave it");
+    playback.act(Stop(SETTER));
+    play(&mut playback, 2);
+    assert_eq!(head(&mut playback), [255, 0]);
+}
+
+#[test]
+fn a_colour_from_the_console_does_not_follow_any_more() {
+    let (_, mut playback) = following();
+    playback.operate(DeskAction::Matrix(BOARD, MatrixAction::Colour(1, Some(0x11))));
+    play(&mut playback, 2);
+    playback.act(Start(SETTER));
+    play(&mut playback, 2);
+    assert_eq!(board_state(&playback).colours[..2], [Some(GREEN), Some(0x11)]);
+    playback.operate(DeskAction::Matrix(BOARD, MatrixAction::Colour(0, Some(0x22))));
+    playback.act(Stop(SETTER));
+    play(&mut playback, 2);
+    assert_eq!(board_state(&playback).colours[..2], [Some(0x22), Some(0x11)]);
+}
+
+#[test]
+fn a_matrix_without_colours_stays_red_when_the_second_one_follows() {
+    let (history, _) = following();
+    let mut empty = Matrix { colours: Vec::new(), ..columns() };
+    empty.follow(history.show(), 1, OTHER_CENTRAL);
+    assert_eq!(empty.colours, [Some(RED), Some(0xff)]);
 }
 
 #[test]

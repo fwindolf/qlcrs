@@ -1,14 +1,17 @@
 //! The window with the central colours of the show.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_api::Request;
 use qlcrs_core::{
-    CentralColour, CentralColourId, Command, Function, FunctionId, FunctionKind, Scene, Show,
+    CentralColour, CentralColourId, Command, DefKey, Function, FunctionId, FunctionKind, Scene,
+    Show, Wheel, WheelPick,
 };
 use qlcrs_language::{count, tr};
 
@@ -25,13 +28,15 @@ use crate::shared::swatches::name_of_colour;
 use crate::theme::{Colours, colours, sizes};
 
 const WIDTH: Rems = rems(52.0);
-const HEIGHT: Rems = rems(24.0);
+const HEIGHT: Rems = rems(40.0);
 /// What the dialog needs beside the list.
 const AROUND: Rems = rems(16.0);
 const NAME: Rems = rems(14.0);
+const SLOTS: Rems = rems(20.0);
 
 struct CentralColours {
     session: Entity<Session>,
+    wheels: Wheels,
     names: BTreeMap<CentralColourId, Entity<NameField>>,
     focus: FocusHandle,
 }
@@ -84,6 +89,157 @@ pub fn well(
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
 }
 
+/// The choice between an own colour and the central ones. `now` is the one that is used, if all use the same.
+pub fn colour_menu(
+    menu: PopupMenu,
+    session: &Entity<Session>,
+    now: Option<Option<CentralColourId>>,
+    new: PopupMenuItem,
+    take: impl Fn(Option<CentralColourId>, &mut App) + Clone + 'static,
+    cx: &App,
+) -> PopupMenu {
+    let item = |colour: Option<CentralColourId>, name: String, is: Option<u32>| {
+        let take = take.clone();
+        let key = colour.map_or(0, |id| id.0 as usize);
+        let item = PopupMenuItem::element(move |_, cx| {
+            let sign = match is {
+                Some(is) => sign(is, cx),
+                None => div().size_4(),
+            };
+            h_flex().id(("follow", key)).test_support().gap_2().child(sign).child(name.clone())
+        });
+        item.checked(now == Some(colour)).on_click(move |_, _, cx| take(colour, cx))
+    };
+    let show = session.read(cx).now().show.clone();
+    let menu = menu.item(item(None, tr!("Own color").into(), None));
+    let menu = show
+        .central_colours
+        .iter()
+        .fold(menu, |menu, (id, it)| menu.item(item(Some(*id), it.name.clone(), Some(it.rgb))));
+    let session = session.clone();
+    let all = PopupMenuItem::element(|_, _| {
+        div().id("all-central-colours").test_support().child(tr!("Central colors…"))
+    });
+    menu.separator().item(new).item(all.on_click(move |_, window, cx| {
+        show_central_colours(session.clone(), window, cx);
+    }))
+}
+
+/// For [`colour_menu`]: makes a central colour of the one that is there.
+pub fn new_item(make: impl Fn(&mut App) + 'static) -> PopupMenuItem {
+    let item = PopupMenuItem::element(|_, _| {
+        div().id("new-central").test_support().child(tr!("New central color"))
+    });
+    item.on_click(move |_, _, cx| make(cx))
+}
+
+/// The colour wheels that follow each central colour, one for each type of fixture.
+#[derive(Default)]
+pub struct Wheels {
+    show: Option<Arc<Show>>,
+    all: BTreeMap<CentralColourId, Vec<Wheel>>,
+}
+
+impl Wheels {
+    pub fn follow(&mut self, show: &Arc<Show>) {
+        if self.show.as_ref().is_some_and(|old| Arc::ptr_eq(old, show)) {
+            return;
+        }
+        let followers = show.functions.values().flat_map(Function::followers);
+        let followers: BTreeSet<_> =
+            followers.flat_map(|(_, all)| all.iter().map(|(id, colour)| (*colour, *id))).collect();
+        let mut seen = BTreeSet::new();
+        let mut all = BTreeMap::<_, BTreeMap<_, _>>::new();
+        for (colour, id) in followers {
+            let Some(fixture) = show.fixtures.get(&id) else { continue };
+            if seen.insert((colour, &fixture.def, &fixture.mode))
+                && let Some(wheel) = show.wheel(id)
+            {
+                all.entry(colour).or_default().insert(wheel.def.clone(), wheel);
+            }
+        }
+        self.all = all.into_iter().map(|(id, all)| (id, all.into_values().collect())).collect();
+        self.show = Some(show.clone());
+    }
+
+    /// For each type of fixture with a colour wheel that follows this colour: what the wheel shows for `colour`, which
+    /// can be changed. A short field only has the sign.
+    pub fn fields(
+        &self,
+        session: &Entity<Session>,
+        id: CentralColourId,
+        colour: u32,
+        is_short: bool,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let show = session.read(cx).now().show.clone();
+        let Some(central) = show.central_colours.get(&id) else { return Vec::new() };
+        let field = |wheel: &Wheel| {
+            let slot = wheel.slot(colour, &central.wheel_picks).clone();
+            let is_picked = |pick: &WheelPick| pick.def == wheel.def && pick.rgb == colour;
+            let is_picked = central.wheel_picks.iter().any(is_picked);
+            let title = show.definitions.get(&wheel.def).map(|def| def.title()).unwrap_or_default();
+            let shown = match is_picked {
+                true => tr!("{color}, picked", color = slot.name),
+                false => slot.name.clone(),
+            };
+            let name = tr!("Color wheel of {fixture}: {color}", fixture = title, color = shown);
+            let session = session.clone();
+            let wheel = wheel.clone();
+            Button::new(SharedString::from(format!("wheel-{}-{}-{colour:06x}", id.0, wheel.def.0)))
+                .small()
+                .max_w(rems(28.0))
+                .accessibility_label(name.clone())
+                .tooltip(name)
+                .child(sign(slot.rgb, cx))
+                .children(
+                    (!is_short)
+                        .then(|| div().min_w_0().truncate().child(format!("{title}: {shown}"))),
+                )
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, window, _| {
+                    let similar = wheel.slot(colour, &[]).clone();
+                    let similar =
+                        (None, similar.rgb, tr!("Most similar: {color}", color = similar.name));
+                    let all = wheel.slots.iter();
+                    let all = all.map(|slot| (Some(slot.value), slot.rgb, slot.name.clone()));
+                    let now = is_picked.then_some(slot.value);
+                    let menu = menu.scrollable(true).max_h(SLOTS.to_pixels(window.rem_size()));
+                    std::iter::once(similar).chain(all).fold(menu, |menu, (value, rgb, name)| {
+                        let key = value.map_or(0, |value| usize::from(value) + 1);
+                        let item = PopupMenuItem::element(move |_, cx| {
+                            let row = h_flex().id(("slot", key)).test_support().gap_2();
+                            row.child(sign(rgb, cx)).child(name.clone())
+                        });
+                        let (session, def) = (session.clone(), wheel.def.clone());
+                        menu.item(item.checked(value == now).on_click(move |_, _, cx| {
+                            pick_slot(&session, id, (def.clone(), colour), value, cx);
+                        }))
+                    })
+                })
+                .into_any_element()
+        };
+        self.all.get(&id).into_iter().flatten().map(field).collect()
+    }
+}
+
+fn pick_slot(
+    session: &Entity<Session>,
+    id: CentralColourId,
+    (def, rgb): (DefKey, u32),
+    value: Option<u8>,
+    cx: &mut App,
+) {
+    session.update(cx, |session, cx| {
+        let show = session.ahead();
+        let Some(mut colour) = show.central_colours.get(&id).cloned() else { return };
+        colour.wheel_picks.retain(|pick| pick.def != def || pick.rgb != rgb);
+        colour.wheel_picks.extend(value.map(|value| WheelPick { def, rgb, value }));
+        let label = tr!("Change {name}", name = colour.name);
+        session.edit(label, vec![Command::PutCentralColour(id, colour)], cx);
+    });
+}
+
 /// The scenes that set this colour, and to what.
 fn setters(show: &Show, id: CentralColourId) -> Vec<(FunctionId, u32)> {
     let set = |(function, it): (&FunctionId, &Function)| {
@@ -95,7 +251,8 @@ fn setters(show: &Show, id: CentralColourId) -> Vec<(FunctionId, u32)> {
 fn followed_in(show: &Show, id: CentralColourId) -> usize {
     let follows = |function: &&Function| {
         let mut all = function.followers().into_iter();
-        all.any(|(_, followers)| followers.values().any(|own| *own == id))
+        let paints = function.matrix().is_some_and(|it| it.followed.values().any(|own| *own == id));
+        paints || all.any(|(_, followers)| followers.values().any(|own| *own == id))
     };
     show.functions.values().filter(follows).count()
 }
@@ -108,13 +265,19 @@ impl CentralColours {
             this.names.values().for_each(|name| name.update(cx, |name, cx| name.finish(cx)));
         })
         .detach();
-        let mut this = Self { session, names: BTreeMap::new(), focus: cx.focus_handle() };
+        let mut this = Self {
+            session,
+            wheels: Wheels::default(),
+            names: BTreeMap::new(),
+            focus: cx.focus_handle(),
+        };
         this.follow(window, cx);
         this
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let show = self.session.read(cx).now().show.clone();
+        self.wheels.follow(&show);
         self.names.retain(|id, _| show.central_colours.contains_key(id));
         for &id in show.central_colours.keys() {
             self.names.entry(id).or_insert_with(|| {
@@ -137,7 +300,7 @@ impl CentralColours {
                 let id = session.ahead().next_central_colour_id();
                 let name = first_name(id);
                 let label = tr!("Add {name}", name);
-                let colour = CentralColour { name, rgb };
+                let colour = CentralColour { name, rgb, ..CentralColour::default() };
                 session.edit(label, vec![Command::PutCentralColour(id, colour)], cx);
             });
         });
@@ -145,7 +308,7 @@ impl CentralColours {
 
     fn change(&mut self, id: CentralColourId, window: &mut Window, cx: &mut Context<Self>) {
         let show = self.session.read(cx).now().show.clone();
-        let Some(CentralColour { name, rgb }) = show.central_colours.get(&id) else { return };
+        let Some(CentralColour { name, rgb, .. }) = show.central_colours.get(&id) else { return };
         let session = self.session.clone();
         pick_colour(tr!("Change {name}", name), *rgb, window, cx, move |rgb, cx| {
             session.update(cx, |session, cx| {
@@ -169,7 +332,7 @@ impl CentralColours {
 
     fn add_scene(&mut self, id: CentralColourId, window: &mut Window, cx: &mut Context<Self>) {
         let show = self.session.read(cx).now().show.clone();
-        let Some(CentralColour { name, rgb }) = show.central_colours.get(&id) else { return };
+        let Some(CentralColour { name, rgb, .. }) = show.central_colours.get(&id) else { return };
         let session = self.session.clone();
         let title = tr!("New scene that changes {name}", name);
         pick_colour(title, *rgb, window, cx, move |rgb, cx| {
@@ -237,14 +400,10 @@ impl CentralColours {
             0 => tr!("Not used").into(),
             used => count!(used, "in {count} function", "in {count} functions"),
         };
+        let wheels = self.wheels.fields(&self.session, id, colour.rgb, false, cx);
         let full_name = SharedString::from(colour.name.clone());
-        h_flex()
-            .id(("central-colour", key))
-            .test_support()
-            .py_2()
+        let line = h_flex()
             .gap_3()
-            .border_b_1()
-            .border_color(colours(cx).line)
             .child(
                 well(("colour-of", key), colour.rgb, tr!("Change the color").into(), cx)
                     .on_click(cx.listener(move |this, _, window, cx| this.change(id, window, cx))),
@@ -283,7 +442,22 @@ impl CentralColours {
                             }
                         })),
                 ),
-            )
+            );
+        let wheels = (!wheels.is_empty()).then(|| {
+            let title =
+                div().text_sm().text_color(colours(cx).ink_muted).child(tr!("Color wheels"));
+            // Below the name.
+            h_flex().pl_9().flex_wrap().gap_2().child(title).children(wheels)
+        });
+        v_flex()
+            .id(("central-colour", key))
+            .test_support()
+            .py_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(colours(cx).line)
+            .child(line)
+            .children(wheels)
     }
 }
 

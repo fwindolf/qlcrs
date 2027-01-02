@@ -35,7 +35,7 @@ fn lamp(model: &str, colours: [Colour; 3]) -> FixtureDef {
 }
 
 fn central(name: &str, rgb: u32) -> CentralColour {
-    CentralColour { name: name.into(), rgb }
+    CentralColour { name: name.into(), rgb, ..CentralColour::default() }
 }
 
 fn setter(colour: CentralColourId, rgb: u32) -> Function {
@@ -428,4 +428,200 @@ fn another_colour_counts_as_an_edit_of_what_follows() {
     assert!(matches!(&error, UndoError::BuiltOn { by, .. } if by == "Blue"), "{error}");
     history.undo().unwrap();
     assert_eq!(*history.show(), before);
+}
+
+const HEAD: FixtureId = FixtureId(12);
+const PAINT: FunctionId = FunctionId(7);
+
+/// A head at address 140 with a dimmer and a wheel: open, red, a half colour, green, blue and orange.
+fn with_wheel(history: &mut History) -> DefKey {
+    let shows = |at: u8, first: u32, second: Option<u32>| Capability {
+        min: at * 10,
+        max: at * 10 + 9,
+        name: format!("Slot {at}"),
+        shows: Some(Shows::Colour(first, second)),
+        ..Capability::default()
+    };
+    let wheel = ChannelDef {
+        group: ChannelGroup::Colour,
+        capabilities: vec![
+            shows(0, 0xffffff, None),
+            shows(1, 0xe00010, None),
+            shows(2, 0xff0000, Some(0x00ff00)),
+            shows(3, 0x10c020, None),
+            shows(4, 0x2030ff, None),
+            shows(5, 0xffa040, None),
+            Capability { min: 60, max: 69, ..shows(1, 0xe00010, None) },
+        ],
+        ..ChannelDef::default()
+    };
+    let dimmer = ChannelDef { group: ChannelGroup::Intensity, ..ChannelDef::default() };
+    let modes =
+        vec![FixtureMode { name: "3ch".into(), channels: vec![0, 1], ..FixtureMode::default() }];
+    let head = FixtureDef { model: "Head".into(), channels: vec![dimmer, wheel], modes, ..par() };
+    let key = DefKey::of(&head);
+    let fixture = Fixture { def: key.clone(), ..fixture(140) };
+    let mut wash = history.show().functions[&WASH].clone();
+    edit(history, Command::PutDefinition(Arc::new(head)));
+    edit(history, Command::PutFixture(HEAD, fixture));
+    let FunctionKind::Scene(scene) = &mut wash.kind else { unreachable!() };
+    scene.follow(history.show(), [HEAD], ONE);
+    edit(history, Command::PutFunction(WASH, wash));
+    key
+}
+
+fn wheel_of(history: &History) -> u8 {
+    history.show().functions[&WASH].scene().unwrap().values[&HEAD][&1]
+}
+
+#[test]
+fn a_wheel_takes_the_colour_that_looks_most_alike() {
+    let mut history = stage();
+    with_wheel(&mut history);
+    let wheel = history.show().wheel(HEAD).unwrap();
+    for (rgb, slot) in [
+        (ORANGE, 5),
+        (0xff0000, 1),
+        (0x300000, 1),
+        (0x0000ff, 4),
+        (0x008000, 3),
+        (0xffffff, 0),
+        (0x000000, 0),
+        (0xfff8e8, 0),
+        (0x0060ff, 4),
+    ] {
+        assert_eq!(wheel.slot(rgb, &[]).name, format!("Slot {slot}"), "for {rgb:06x}");
+    }
+    assert_eq!(wheel_of(&history), 54);
+    assert_eq!(wheel.slots.len(), 5, "each colour once");
+    assert!(history.show().wheel(LAMP).is_none(), "it mixes");
+    assert!(!history.show().can_follow(PAR));
+}
+
+#[test]
+fn somebody_can_pick_another_colour_of_a_wheel() {
+    let mut history = stage();
+    let def = with_wheel(&mut history);
+    let pick = WheelPick { def, rgb: ORANGE, value: 14 };
+    let colour = CentralColour { wheel_picks: vec![pick], ..central("Colour 1", ORANGE) };
+    edit(&mut history, Command::PutCentralColour(ONE, colour.clone()));
+    assert_eq!(wheel_of(&history), 14);
+    assert!(followers(&history).contains(&HEAD));
+    // It is only for this colour.
+    edit(&mut history, Command::PutCentralColour(ONE, CentralColour { rgb: 0xff, ..colour }));
+    assert_eq!(wheel_of(&history), 44);
+    history.undo().unwrap();
+    history.undo().unwrap();
+    assert_eq!(wheel_of(&history), 54);
+}
+
+#[test]
+fn a_wheel_turns_at_once_while_others_fade() {
+    let mut history = stage();
+    with_wheel(&mut history);
+    let mut playback = playing(&history);
+    playback.act(Start(WASH));
+    light(&mut playback, 20);
+    playback.act(Start(GREEN));
+    let frame = playback.tick(Duration::from_millis(500))[0];
+    assert_eq!(frame[141], 34);
+    assert_eq!(frame[101..104], [128, 191, 0]);
+    playback.act(Stop(GREEN));
+    assert_eq!(playback.tick(Duration::from_millis(20))[0][141], 54);
+}
+
+fn with_matrix(history: &mut History, duration: u32) {
+    let group = GroupId(1);
+    let heads = vec![GroupHead { x: 0, y: 0, fixture: LAMP, head: 0 }];
+    let of_lamp = FixtureGroup { name: "Lamp".into(), width: 1, height: 1, heads };
+    edit(history, Command::PutGroup(group, of_lamp));
+    let mut matrix = Matrix {
+        group: Some(group),
+        pattern: PatternRef::Plain,
+        properties: Default::default(),
+        colours: vec![Some(0x010203)],
+        followed: Default::default(),
+        drives: MatrixDrives::Colour,
+        order: RunOrder::Loop,
+        backward: false,
+    };
+    matrix.follow(history.show(), 0, ONE);
+    let speed = Speed { duration, ..Speed::default() };
+    let paint = Function { speed, ..function(FunctionKind::Matrix(matrix)) };
+    edit(history, Command::PutFunction(PAINT, paint));
+}
+
+fn painted(history: &History) -> Option<u32> {
+    history.show().functions[&PAINT].matrix().unwrap().colours[0]
+}
+
+#[test]
+fn a_matrix_paints_with_a_central_colour() {
+    let mut history = stage();
+    with_matrix(&mut history, 1_000_000);
+    assert_eq!(painted(&history), Some(ORANGE));
+    assert!(history.show().users_of_colour(ONE).contains(&PAINT));
+    let mut playback = playing(&history);
+    playback.act(Start(PAINT));
+    assert_eq!(light(&mut playback, 20).0, [255, 128, 0]);
+    // Although its step lasts much longer.
+    playback.act(Start(BLUE));
+    light(&mut playback, 20);
+    assert_eq!(light(&mut playback, 20).0, [0, 0, 255]);
+
+    let saved = serde_json::to_string(&playback.saved()).unwrap();
+    let mut again = Playback::default();
+    let plan = Arc::new(Plan::new(history.show()));
+    assert!(again.restore(plan, serde_json::from_str(&saved).unwrap(), Duration::ZERO));
+    light(&mut again, 20);
+    assert_eq!(light(&mut again, 20).0, [0, 0, 255]);
+    again.act(Stop(BLUE));
+    light(&mut again, 20);
+    assert_eq!(light(&mut again, 20).0, [255, 128, 0]);
+
+    edit(&mut history, Command::PutCentralColour(ONE, central("Colour 1", 0xff0000)));
+    assert_eq!(painted(&history), Some(0xff0000));
+    again.set_plan(Arc::new(Plan::new(history.show())));
+    light(&mut again, 20);
+    assert_eq!(light(&mut again, 20).0, [255, 0, 0]);
+    history.undo().unwrap();
+    assert_eq!(painted(&history), Some(ORANGE));
+}
+
+#[test]
+fn a_matrix_without_colours_does_not_follow() {
+    let white = Command::PutCentralColour(ONE, central("Colour 1", 0xff_ffff));
+    let without: [fn(&mut Function); 2] = [
+        |paint| paint.blend = Blend::Mask,
+        |paint| {
+            let FunctionKind::Matrix(matrix) = &mut paint.kind else { unreachable!() };
+            matrix.drives = MatrixDrives::Dimmer;
+        },
+    ];
+    for change in without {
+        let mut history = stage();
+        with_matrix(&mut history, 100);
+        edit(&mut history, white.clone());
+        let mut paint = history.show().functions[&PAINT].clone();
+        change(&mut paint);
+        edit(&mut history, Command::PutFunction(PAINT, paint));
+        edit(&mut history, Command::PutCentralColour(ONE, central("Colour 1", 0x0000ff)));
+        assert_eq!(painted(&history), Some(0xff_ffff));
+    }
+}
+
+#[test]
+fn a_matrix_with_another_colour_does_not_follow() {
+    let mut history = stage();
+    with_matrix(&mut history, 100);
+    let mut paint = history.show().functions[&PAINT].clone();
+    let FunctionKind::Matrix(matrix) = &mut paint.kind else { unreachable!() };
+    matrix.colours[0] = Some(0x123456);
+    edit(&mut history, Command::PutFunction(PAINT, paint));
+    assert!(history.show().functions[&PAINT].matrix().unwrap().followed.is_empty());
+    history.undo().unwrap();
+    assert_eq!(history.show().functions[&PAINT].matrix().unwrap().followed, [(0, ONE)].into());
+    edit(&mut history, Command::RemoveCentralColour(ONE));
+    assert!(history.show().functions[&PAINT].matrix().unwrap().followed.is_empty());
+    assert_eq!(painted(&history), Some(ORANGE));
 }

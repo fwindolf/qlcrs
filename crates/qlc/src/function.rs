@@ -589,6 +589,7 @@ fn read_efx(show: &Show, node: Node, lost: &mut usize) -> Efx {
 fn read_matrix(show: &Show, node: Node) -> Matrix {
     let Timing { order, backward, .. } = read_timing(node);
     let mut matrix = Matrix {
+        followed: BTreeMap::new(),
         group: None,
         pattern: PatternRef::Script("Stripes".into()),
         properties: BTreeMap::new(),

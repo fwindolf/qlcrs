@@ -55,6 +55,7 @@ fn state(session: &Session) -> &MatrixState {
 fn add(screen: &Screen, widget: Widget, cx: &mut TestAppContext) {
     let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
     let matrix = Matrix {
+        followed: BTreeMap::new(),
         group: Some(GROUP),
         pattern: PatternRef::Plain,
         drives: MatrixDrives::Colour,

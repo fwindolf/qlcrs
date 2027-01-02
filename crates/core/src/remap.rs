@@ -315,10 +315,8 @@ impl Remap {
                 for (old, colour) in std::mem::take(followers) {
                     // The new fixture may mix the same colour in another way.
                     let Some(new) = links.fixture_for(old) else { continue };
-                    let Some(rgb) = show.central_colours.get(&colour).map(|it| it.rgb) else {
-                        continue;
-                    };
-                    let mixed = self.rig.mixed(new, rgb);
+                    let Some(central) = show.central_colours.get(&colour) else { continue };
+                    let mixed = self.rig.coloured(new, central);
                     if !mixed.is_empty() {
                         values.entry(new).or_default().extend(mixed);
                         followers.insert(new, colour);

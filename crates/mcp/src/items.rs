@@ -108,7 +108,7 @@ pub fn read(show: &Show, part: &Part) -> Option<Value> {
         Part::Fixture(id) => fixture::read(show, *id)?,
         Part::Group(id) => group::read(show, show.groups.get(id)?),
         Part::Palette(id) => palette::read(show.palettes.get(id)?),
-        Part::CentralColour(id) => central_colour::read(show.central_colours.get(id)?),
+        Part::CentralColour(id) => central_colour::read(show, show.central_colours.get(id)?),
         Part::Universe(id) => universe::read(show, *id)?,
         Part::Layout(name) => controller::read(show, name)?,
         Part::Function(id) => function::read(show, show.functions.get(id)?),

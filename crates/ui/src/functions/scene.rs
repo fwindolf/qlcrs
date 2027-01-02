@@ -39,6 +39,7 @@ use qlcrs_language::{count, text, tr, translate};
 use self::channels::{Aspect, Channel, Ticked};
 use self::pads::Pads;
 use crate::app;
+use crate::functions::central::Wheels;
 use crate::functions::speeds::{Speeds, SpeedsChanged};
 use crate::functions::steps::rules::set_values;
 use crate::icons::QlcIcon;
@@ -184,6 +185,8 @@ pub struct SceneEditor {
     /// The values of a colour that somebody tries out. Only the stage has them.
     tried: Vec<(Channel, u8)>,
     speeds: Entity<Speeds>,
+    /// For the central colours that the scene sets.
+    wheels: Wheels,
     /// The fader whose value is typed at the moment, and the text that was put there first.
     typing: Option<(Fader, String)>,
     input: Entity<InputState>,
@@ -345,6 +348,7 @@ impl SceneEditor {
             lit: BTreeMap::new(),
             tried: Vec::new(),
             speeds,
+            wheels: Wheels::default(),
             typing: None,
             input,
             _escape: escape,
@@ -358,6 +362,7 @@ impl SceneEditor {
             table_scroll: UniformListScrollHandle::new(),
             low: ScrollHandle::new(),
         };
+        this.wheels.follow(&this.session.read(cx).now().show);
         this.put_on_stage(cx);
         this.show_speeds(window, cx);
         this
@@ -374,6 +379,7 @@ impl SceneEditor {
         if std::mem::replace(&mut self.runs_in_show, runs) && operating && !runs {
             self.is_live = false;
         }
+        self.wheels.follow(&self.session.read(cx).now().show);
         let fixtures = self.fixtures(cx);
         // What is no longer in the scene is not selected either, or "none" would mean "all".
         if self.awaited.iter().any(|id| fixtures.contains(id)) {

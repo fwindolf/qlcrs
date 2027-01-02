@@ -10,9 +10,10 @@ use gpui_kit::{
     TestAppContext, point, px,
 };
 use qlcrs_core::{
-    Blend, Chaser, ChaserStep, Command, FOREVER, FixtureGroup, FixtureId, Function, FunctionId,
-    FunctionKind, GroupHead, GroupId, Matrix, MatrixDrives, MatrixPicture, MatrixText, PatternRef,
-    PictureMotion, RunOrder, Scene, Sequence, Speed, SpeedSource, TextMotion, Timing,
+    Blend, CentralColour, CentralColourId, Chaser, ChaserStep, Command, FOREVER, FixtureGroup,
+    FixtureId, Function, FunctionId, FunctionKind, GroupHead, GroupId, Matrix, MatrixDrives,
+    MatrixPicture, MatrixText, PatternRef, PictureMotion, RunOrder, Scene, Sequence, Speed,
+    SpeedSource, TextMotion, Timing,
 };
 use qlcrs_ui::session::Session;
 use qlcrs_ui::testing::{Screen, own_library, project};
@@ -71,6 +72,7 @@ pub fn tests() -> Vec<Test> {
         matrix_test,
         matrix_preview,
         sequence_play,
+        central_colour_matrix,
     ]
 }
 
@@ -647,6 +649,7 @@ fn in_matrix(name: &str, story: fn(&Screen, &mut TestAppContext)) {
             heads: (0..3).map(head).collect(),
         };
         let matrix = Matrix {
+            followed: Default::default(),
             group: Some(GROUP),
             pattern: PatternRef::Script("Column".into()),
             properties: Default::default(),
@@ -750,6 +753,47 @@ fn matrix_group() {
     in_matrix("story-matrix-group", |screen, cx| {
         choose(screen, "fixture-group", 1, cx);
         wait_for_matrix(screen, |matrix| matrix.group == Some(OTHER_GROUP), cx);
+    });
+}
+
+fn central_colour_matrix() {
+    in_matrix("story-central-matrix", |screen, cx| {
+        let drives = |drives, cx: &mut TestAppContext| {
+            let mut function = screen
+                .session
+                .read_with(cx, |session, _| session.now().show.functions[&EDITED].clone());
+            let FunctionKind::Matrix(matrix) = &mut function.kind else { unreachable!() };
+            matrix.drives = drives;
+            apply(screen, vec![Command::PutFunction(EDITED, function)], cx);
+            wait_for_matrix(screen, |matrix| matrix.drives == drives, cx);
+        };
+        const ONE: CentralColourId = CentralColourId(1);
+        let orange =
+            CentralColour { name: "Color 1".into(), rgb: 0xff8000, ..CentralColour::default() };
+        apply(screen, vec![Command::PutCentralColour(ONE, orange.clone())], cx);
+        screen.wait(cx, |session| !session.now().show.central_colours.is_empty());
+        // Only how bright it is counts for dimmers.
+        assert!(!is_there(screen, "follow-color-1", cx));
+        drives(MatrixDrives::Colour, cx);
+        screen.click("follow-color-1", cx);
+        screen.settle(cx);
+        screen.click(("follow", 1_usize), cx);
+        wait_for_matrix(
+            screen,
+            |matrix| matrix.colours[0] == Some(0xff8000) && matrix.followed == [(0, ONE)].into(),
+            cx,
+        );
+        let green = CentralColour { rgb: 0x00ff00, ..orange };
+        apply(screen, vec![Command::PutCentralColour(ONE, green)], cx);
+        wait_for_matrix(screen, |matrix| matrix.colours[0] == Some(0x00ff00), cx);
+        // The second one becomes a central colour itself.
+        screen.click("follow-color-2", cx);
+        screen.settle(cx);
+        screen.click("new-central", cx);
+        wait_for_matrix(screen, |matrix| matrix.followed.len() == 2, cx);
+        // Without a colour there is nothing to follow.
+        screen.click("reset-color-2", cx);
+        wait_for_matrix(screen, |matrix| matrix.followed == [(0, ONE)].into(), cx);
     });
 }
 

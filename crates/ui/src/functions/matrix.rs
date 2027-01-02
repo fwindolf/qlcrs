@@ -12,13 +12,14 @@ use std::time::Duration;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{
-    Blend, Command, Function, FunctionId, FunctionKind, GroupId, Matrix, MatrixDrives,
-    MatrixPreview, NoSteps, PatternRef, RunOrder, Show, matrix_steps,
+    Blend, CentralColour, CentralColourId, Command, Function, FunctionId, FunctionKind, GroupId,
+    Matrix, MatrixDrives, MatrixPreview, NoSteps, PatternRef, RunOrder, Show, matrix_steps,
 };
 use qlcrs_language::{text, tr};
 use qlcrs_patterns::Patterns;
@@ -27,6 +28,7 @@ use qlcrs_script::{Description, Property};
 use self::drawn::Drawn;
 use self::preview::Preview;
 use self::rules::{MOST_COLOURS, colour, fit_colours, set_colour, to_sequence};
+use super::central::{colour_menu, first_name, new_item};
 use super::edits::changed;
 use super::form::{group, label, run_order};
 use super::inspector::watch_room;
@@ -40,7 +42,7 @@ use crate::shared::name_field::{NameField, Named};
 use crate::shared::parts::{switch, test_switch, tool, toolbar};
 use crate::shared::patterns::{self, entry};
 use crate::shared::script_field::ScriptField;
-use crate::theme::sizes;
+use crate::theme::{offers_central_colours, sizes};
 
 /// Dragging in the colour picker and typing are one edit, once the hand rests this long.
 const REST: Duration = Duration::from_millis(250);
@@ -639,6 +641,7 @@ impl MatrixEditor {
                         },
                     ),
                 )
+                .children(self.central_tool(index, cx))
                 .when(index > 0, |line| {
                     line.child(
                         tool(RESETS[index - 1], QlcIcon::Close, tr!("Reset color"), is_set)
@@ -651,6 +654,83 @@ impl MatrixEditor {
                 })
         };
         v_flex().gap_2().children(self.colours.iter().enumerate().take(self.accepted()).map(field))
+    }
+
+    /// Lets a colour of the pattern follow a central one.
+    fn central_tool(
+        &self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let (function, show) = (self.function.as_ref()?, self.session.read(cx).now().show.clone());
+        let matrix = matrix_of(function)?;
+        if !function.paints() || !offers_central_colours(&show, cx) {
+            return None;
+        }
+        let place = index as u8;
+        let now = matrix.followed.get(&place).copied();
+        let central = now.and_then(|id| show.central_colours.get(&id));
+        let name = match central {
+            Some(colour) => tr!("Follows {name}", name = colour.name),
+            None => tr!("Follow a central color").to_owned(),
+        };
+        let this = cx.entity();
+        let button = match central {
+            Some(colour) => Button::new(FOLLOWS[index])
+                .child(div().flex_1().min_w_0().truncate().child(colour.name.clone()))
+                .dropdown_caret(true)
+                .flex_1()
+                .min_w_0(),
+            None => tool(FOLLOWS[index], QlcIcon::CentralColours, "", true),
+        };
+        Some(button.accessibility_label(name.clone()).tooltip(name).dropdown_menu(
+            move |menu, _, cx| {
+                let new = {
+                    let this = this.clone();
+                    new_item(move |cx| this.update(cx, |this, cx| this.follow_new(place, cx)))
+                };
+                let take = {
+                    let this = this.clone();
+                    move |colour, cx: &mut App| {
+                        this.update(cx, |this, cx| this.follow_central(place, colour, cx));
+                    }
+                };
+                colour_menu(menu, &this.read(cx).session, Some(now), new, take, cx)
+            },
+        ))
+    }
+
+    fn follow_central(
+        &mut self,
+        place: u8,
+        colour: Option<CentralColourId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_typing(cx);
+        let show = self.session.read(cx).ahead();
+        self.change(tr!("Change the colors"), cx, |_, matrix| match colour {
+            Some(colour) => matrix.follow(&show, place, colour),
+            None => _ = matrix.followed.remove(&place),
+        });
+    }
+
+    /// Makes a central colour of the one in this place, which then follows it.
+    fn follow_new(&mut self, place: u8, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        let Some(matrix) = self.matrix() else { return };
+        let rgb = colour(matrix, usize::from(place)).unwrap_or(0xff_ffff);
+        let mut show = (*self.session.read(cx).ahead()).clone();
+        let id = show.next_central_colour_id();
+        let colour = CentralColour { name: first_name(id), rgb, ..CentralColour::default() };
+        let add = Command::PutCentralColour(id, colour);
+        if show.apply(std::slice::from_ref(&add)).is_err() {
+            return;
+        }
+        self.edit_after(vec![add], tr!("Change the colors"), cx, |function| {
+            if let FunctionKind::Matrix(matrix) = &mut function.kind {
+                matrix.follow(&show, place, id);
+            }
+        });
     }
 
     fn options(&self, cx: &mut Context<Self>) -> Div {
@@ -723,6 +803,8 @@ fn rgb_of(colour: Hsla) -> u32 {
     [r, g, b].iter().fold(0, |rgb, part| rgb << 8 | (part * 255.0).round() as u32)
 }
 
+const FOLLOWS: [&str; MOST_COLOURS] =
+    ["follow-color-1", "follow-color-2", "follow-color-3", "follow-color-4", "follow-color-5"];
 const RESETS: [&str; MOST_COLOURS - 1] =
     ["reset-color-2", "reset-color-3", "reset-color-4", "reset-color-5"];
 
@@ -875,6 +957,7 @@ mod tests {
             heads: (0..3).map(head).collect(),
         };
         let matrix = Matrix {
+            followed: Default::default(),
             group: Some(DIMMERS),
             pattern: PatternRef::Script("Column".into()),
             properties: Default::default(),

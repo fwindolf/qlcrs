@@ -183,7 +183,9 @@ impl SceneEditor {
             .filter_map(|channel| self.channel_row(channel, window, cx))
             .collect();
         let section = v_flex().px_3().py_2().gap_2().border_t_1().border_color(look.line);
-        let section = section.child(head).children(pad.flatten()).children(rows).children(more);
+        let central = (is_open && aspect == Aspect::Colour).then(|| self.central_button(cx));
+        let section = section.child(head).children(pad.flatten()).children(central.flatten());
+        let section = section.children(rows).children(more);
         Some(section.into_any_element())
     }
 

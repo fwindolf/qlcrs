@@ -480,6 +480,13 @@ impl Function {
         }
     }
 
+    pub fn matrix(&self) -> Option<&Matrix> {
+        match &self.kind {
+            FunctionKind::Matrix(matrix) => Some(matrix),
+            _ => None,
+        }
+    }
+
     /// The number of steps, and whether the function goes through them backwards. `None` for
     /// functions without steps.
     pub(crate) fn steps(&self) -> Option<(usize, bool)> {
