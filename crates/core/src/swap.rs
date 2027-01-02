@@ -417,16 +417,32 @@ fn same_order(
         rows
     };
     let (ours, theirs) = (rows(one), rows(two));
-    if ours.len() != theirs.len() {
-        return Vec::new();
-    }
+    let pairs: Vec<_> = if ours.len() == theirs.len() {
+        ours.into_iter().zip(theirs).collect()
+    } else {
+        // Those that are at the same height, seen from the first one.
+        let from_top = |rows: &[Row], row: &Row| {
+            let ((_, top, first), (_, y, page)) = (rows[0][0].0, row[0].0);
+            (page - first, i64::from(y) - i64::from(top))
+        };
+        let tall = |row: &Row| i64::from(console[&row[0].1].area.height.max(1));
+        let beside = |row: &Row| {
+            let (page, y) = from_top(&ours, row);
+            let is_beside = |other: &&Row| {
+                let (on, at) = from_top(&theirs, other);
+                on == page && (at - y).abs() * 2 < tall(row).min(tall(other))
+            };
+            Some((row.clone(), theirs.iter().find(is_beside)?.clone()))
+        };
+        ours.iter().filter_map(beside).collect()
+    };
     let in_row = |(ours, theirs): (Row, Row)| {
         let is_alike = ours.len() == theirs.len();
         let pairs: Vec<_> = ours.into_iter().zip(theirs).map(|((_, a), (_, b))| (a, b)).collect();
         let mut kinds = pairs.iter().map(|(a, b)| is_same_kind(&console[a], &console[b]));
         (is_alike && kinds.all(|it| it)).then_some(pairs)
     };
-    ours.into_iter().zip(theirs).filter_map(in_row).collect()
+    pairs.into_iter().filter_map(in_row).collect()
 }
 
 /// Those that are at the same place, seen from the corner of what is there on each side.

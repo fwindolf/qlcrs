@@ -314,6 +314,11 @@ fn rows_with_other_gaps_are_paired_by_colour() {
     let below = [(30, 40), (32, 42), (34, 44)];
     let both = all.iter().copied().chain(below).collect::<BTreeSet<_>>();
     assert_eq!(pairs_of([&row(60), &row(90), &one, &two]), both);
+    // A row that only one of them has, or that is shorter, leaves the others as they are.
+    assert_eq!(pairs_of([&row(60), &row(80), &[(0, 0)], &[]]), all);
+    assert_eq!(pairs_of([&row(60), &row(80), &[], &[(0, 0)]]), all);
+    let both = all.iter().copied().chain([(30, 40)]).collect::<BTreeSet<_>>();
+    assert_eq!(pairs_of([&row(60), &row(80), &[(0, 0), (1, 70)], &[(0, 0)]]), both);
 }
 
 #[test]
