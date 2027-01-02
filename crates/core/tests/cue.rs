@@ -371,8 +371,7 @@ fn a_sequence_changes_at_the_end_of_a_crossfade() {
     let mut history = show(CueList { side_fader: SideFader::Crossfade, ..list() });
     let step = |value| SequenceStep {
         values: Values::from([(PAR, [(0, value)].into())]),
-        speed: Speed::default(),
-        note: String::new(),
+        ..SequenceStep::default()
     };
     let steps = vec![step(100), step(60)];
     let sequence = Sequence { scene: FIRST, steps, timing: Timing::default() };

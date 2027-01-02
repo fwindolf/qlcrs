@@ -2,7 +2,9 @@
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::h_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 
+use super::scale::clock;
 use super::*;
 use crate::functions::form::label;
 use crate::functions::inspector::inspector;
@@ -63,6 +65,34 @@ impl Shows {
         };
         let title = |name: String| div().min_w_0().truncate().font_semibold().child(name);
         let track = |index: usize| Some(board.timeline()?.tracks.get(index)?.name.clone());
+        if let Some((spot, note)) = self.note.and_then(|spot| Some((spot, board.note(spot)?))) {
+            let end = spot.start.saturating_add(note.length);
+            let about = v_flex()
+                .gap_2()
+                .child(title(note.text.clone()))
+                .child(fact(tr!("Track"), board.note_row_name(spot.row).to_owned()))
+                .child(fact(tr!("Start time"), clock(spot.start, false)))
+                .when(note.length > 0, |it| {
+                    it.child(fact(tr!("End"), clock(end, false)))
+                        .child(fact(tr!("Duration"), duration::write(note.length)))
+                })
+                .id("show-text")
+                .test_support();
+            let swatches = swatches(Some(note.colour), true, cx, |this, colour, _, cx| {
+                this.colour_note(colour, cx);
+            });
+            let colours = v_flex()
+                .gap_2()
+                .child(label(tr!("Colour"), cx))
+                .child(swatches)
+                .child(h_flex().child(colour));
+            let [edit, _, _, delete] = tools;
+            let tools = h_flex().gap_1().child(edit).child(delete);
+            return inspector(
+                [about.into_any_element(), tools.into_any_element(), colours.into_any_element()],
+                cx,
+            );
+        }
         let selected = self.spot().and_then(|spot| Some((spot, board.item(spot)?)));
         let Some((spot, item)) = selected else {
             let name = board.function().map(|function| name_of(board.id, function));

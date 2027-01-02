@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 61;
+pub const VERSION: u32 = 62;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {

@@ -164,7 +164,7 @@ fn a_sequence_writes_its_steps_into_the_scene() {
     let step = |value| SequenceStep {
         values: values(&[(PAR, 0, value)]),
         speed: Speed { duration: 100, ..Speed::default() },
-        note: String::new(),
+        ..SequenceStep::default()
     };
     let timing = Timing { duration: SpeedSource::Step, ..Timing::default() };
     let sequence = Sequence { scene: A, steps: vec![step(100), step(0), step(50)], timing };
@@ -178,7 +178,7 @@ fn a_blind_edit_of_the_scene_of_a_sequence_arrives_with_the_next_step() {
     let step = |channel, duration| SequenceStep {
         values: values(&[(PAR, 2, channel)]),
         speed: Speed { duration, ..Speed::default() },
-        note: String::new(),
+        ..SequenceStep::default()
     };
     let timing = Timing { duration: SpeedSource::Step, ..Timing::default() };
     let sequence = Sequence { scene: A, steps: vec![step(1, 300), step(2, 300)], timing };

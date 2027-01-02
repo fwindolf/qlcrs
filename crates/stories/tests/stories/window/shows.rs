@@ -6,7 +6,8 @@ use gpui_kit::{
     InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, px,
 };
 use qlcrs_core::{
-    Chaser, ChaserStep, Speed, SpeedSource, Tempo, Timeline, TimelineItem, Timing, Track,
+    Chaser, ChaserStep, Note, NoteTrack, Speed, SpeedSource, Tempo, Timeline, TimelineItem, Timing,
+    Track,
 };
 
 use qlcrs_api::Request;
@@ -43,6 +44,11 @@ pub fn tests() -> Vec<Test> {
         show_snap_items,
         show_low_tracks,
         show_text_track,
+        show_text_range,
+        show_text_tracks,
+        show_text_moves_with_music,
+        show_import_labels,
+        show_step_colour,
         show_grid_division,
         show_zoom,
         show_waveform,
@@ -669,12 +675,9 @@ fn show_low_tracks() {
 
 fn show_text_track() {
     on_timeline("story-show-text-track", |screen, cx| {
-        let texts = |session: &Session| -> Vec<_> {
-            let notes = &timeline(session, EVENING).notes;
-            notes.iter().map(|(start, text)| (*start, text.clone())).collect()
-        };
+        let texts = |session: &Session| texts(session, 0);
         let write = |text: &str, cx: &mut TestAppContext| {
-            type_into(screen, "asked-name", text, cx);
+            type_into(screen, "note-text", text, cx);
             screen.press(&["enter"], cx);
         };
         screen.click("add-text", cx);
@@ -682,7 +685,7 @@ fn show_text_track() {
         screen.wait(cx, |session| texts(session) == [(0, "Verse".into())]);
         screen.wait_until_taken(cx);
         // After a double click, the keys go to the window that opened.
-        double_click(screen, "show-text-0", cx);
+        double_click(screen, "show-text-0-0", cx);
         screen.press(&["a", "space", "b", "enter"], cx);
         screen.wait(cx, |session| texts(session) == [(0, "a b".into())]);
         screen.wait_until_taken(cx);
@@ -692,7 +695,7 @@ fn show_text_track() {
         screen.session.update(cx, |session, cx| {
             let mut function = session.now().show.functions[&EVENING].clone();
             let FunctionKind::Timeline(timeline) = &mut function.kind else { unreachable!() };
-            timeline.notes.insert(0, "Other".into());
+            timeline.notes[0].notes.insert(0, Note { text: "Other".into(), ..Note::default() });
             session.edit("Other".into(), vec![Command::PutFunction(EVENING, function)], cx);
         });
         screen.wait(cx, |session| texts(session) == [(0, "Other".into())]);
@@ -713,7 +716,7 @@ fn show_text_track() {
         screen.click("snap-items", cx);
         let way = at(screen, 0, 7100, cx).x - at(screen, 0, 1000, cx).x;
         cx.update_window(screen.window, |_, window, cx| {
-            let text = window.find("show-text-0").bounds();
+            let text = window.find("show-text-0-0").bounds();
             let from = gpui_kit::point(text.left() + px(5.0), text.center().y);
             window.drag(from, from + gpui_kit::point(way, px(0.0)), cx);
         })
@@ -723,11 +726,273 @@ fn show_text_track() {
         screen.click("add-track", cx);
         screen.wait(cx, |session| names(session).len() == 3);
         screen.press(&["f2"], cx);
-        write("Beams", cx);
+        type_into(screen, "asked-name", "Beams", cx);
+        screen.press(&["enter"], cx);
         screen.wait(cx, |session| names(session)[2] == "Beams");
         screen.session.read_with(cx, |session, _| {
             assert_eq!(texts(session), [(6000, "Intro".into())]);
         });
+    });
+}
+
+/// The texts of a row, by their start.
+fn texts(session: &Session, row: usize) -> Vec<(u32, String)> {
+    let track = timeline(session, EVENING).notes.get(row);
+    let notes = track.into_iter().flat_map(|track| &track.notes);
+    notes.map(|(start, note)| (*start, note.text.clone())).collect()
+}
+
+/// Puts rows with texts above the tracks. Each text has its start and its length.
+fn put_texts(screen: &Screen, rows: &[&[(u32, u32, &str)]], cx: &mut TestAppContext) {
+    let mut evening =
+        screen.session.read_with(cx, |session, _| session.now().show.functions[&EVENING].clone());
+    let FunctionKind::Timeline(timeline) = &mut evening.kind else { panic!("it is a show") };
+    let note = |&(start, length, text): &(u32, u32, &str)| {
+        (start, Note { text: text.into(), length, colour: None })
+    };
+    let row = |notes: &&[_]| NoteTrack {
+        notes: notes.iter().map(note).collect(),
+        ..NoteTrack::default()
+    };
+    timeline.notes = rows.iter().map(row).collect();
+    apply(screen, vec![Command::PutFunction(EVENING, evening)], cx);
+    screen.wait(cx, |session| timeline_rows(session) == rows.len());
+}
+
+fn timeline_rows(session: &Session) -> usize {
+    timeline(session, EVENING).notes.len()
+}
+
+fn first_note(session: &Session) -> (u32, Note) {
+    let notes = &timeline(session, EVENING).notes[0].notes;
+    notes.first_key_value().map(|(start, note)| (*start, note.clone())).unwrap()
+}
+
+fn show_text_range() {
+    on_timeline("story-show-text-range", |screen, cx| {
+        put_texts(screen, &[&[(6000, 0, "Verse")]], cx);
+        screen.click("show-text-0-6000", cx);
+        // The clock is about the selected text, to the millisecond.
+        screen.click("show-time", cx);
+        screen.write("0:05.123", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| first_note(session).0 == 5123);
+        screen.wait_until_taken(cx);
+        screen.click("show-time", cx);
+        screen.write("9", cx);
+        screen.press(&["escape"], cx);
+        assert!(says(screen, "show-time", cx).contains("00:00:05"), "nothing was taken");
+
+        // A time that another text has is refused, and the first one stays the selected one.
+        put_texts(screen, &[&[(5123, 0, "Verse"), (9000, 0, "Chorus")]], cx);
+        screen.click("show-text-0-5123", cx);
+        screen.click("show-time", cx);
+        screen.write("9", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| session.notice.is_some());
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| texts(session, 0) == [(9000, "Chorus".into())]);
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| texts(session, 0).len() == 2);
+        put_texts(screen, &[&[(5123, 0, "Verse")]], cx);
+        screen.click("show-text-0-5123", cx);
+
+        screen.press(&["f2"], cx);
+        type_into(screen, "note-duration", "20s", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| first_note(session).1.length == 20_000);
+        screen.wait_until_taken(cx);
+        // The mouse moves the end, and the start stays.
+        let way = at(screen, 0, 11_000, cx).x - at(screen, 0, 1000, cx).x;
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find("show-text-end-0-5123").bounds().center();
+            window.drag(from, from + gpui_kit::point(way, px(0.0)), cx);
+        })
+        .unwrap();
+        screen.wait(cx, |session| first_note(session).1.length.abs_diff(30_000) < 100);
+        screen.session.read_with(cx, |session, _| assert_eq!(first_note(session).0, 5123));
+        screen.wait_until_taken(cx);
+
+        // The cursor says where it ends.
+        point_at(screen, 1, 15_123, cx);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click("show-text-0-5123", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        screen.press(&["down", "down", "down", "enter"], cx);
+        screen.wait(cx, |session| first_note(session).1.length.abs_diff(10_000) < 100);
+        screen.wait_until_taken(cx);
+
+        screen.click("item-colour", cx);
+        screen.click("take", cx);
+        screen.wait(cx, |session| first_note(session).1.colour.is_some());
+        screen.wait_until_taken(cx);
+        screen.show_modern(cx);
+        screen.click("show-text-0-5123", cx);
+        assert!(is_there(screen, "show-text", cx));
+        screen.click(("colour", 4_usize), cx);
+        screen.wait(cx, |session| first_note(session).1.colour == Some(0xff_0000));
+    });
+}
+
+fn show_text_tracks() {
+    on_timeline("story-show-text-tracks", |screen, cx| {
+        put_texts(screen, &[&[(0, 0, "Verse")], &[(12_000, 0, "Flash")]], cx);
+        screen.click("show-text-1-12000", cx);
+        screen.press(&["up"], cx);
+        screen.press(&["delete"], cx);
+        screen.wait(cx, |session| texts(session, 0).is_empty());
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| texts(session, 0).len() == 1);
+        // The mouse takes a text to another row.
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            let text = window.find("show-text-1-12000").bounds();
+            let from = gpui_kit::point(text.left() + px(5.0), text.center().y);
+            let to = window.find("show-texts-0").bounds().center().y;
+            window.drag(from, gpui_kit::point(from.x, to), cx);
+        })
+        .unwrap();
+        screen.wait(cx, |session| {
+            texts(session, 0) == [(0, "Verse".into()), (12_000, "Flash".into())]
+        });
+        screen.wait_until_taken(cx);
+        // What somebody adds goes to the row with the button.
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click("text-track-1", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        // "Delete text track"
+        screen.press(&["up", "enter"], cx);
+        screen.wait(cx, |session| timeline_rows(session) == 1);
+        screen.session.read_with(cx, |session, _| assert_eq!(texts(session, 0).len(), 2));
+    });
+}
+
+/// Puts a sound on the second track, where nothing is.
+fn add_rain(screen: &Screen, start: u32, cx: &mut TestAppContext) {
+    point_at(screen, 1, start, cx);
+    screen.click("new-audio", cx);
+    cx.simulate_path_prompt_response(|_| Some(vec![whole("short-rain.ogg")]));
+    screen.wait(cx, |session| starts(session, 1).len() == 2);
+    screen.wait_until_taken(cx);
+}
+
+/// Takes the file through the menu of the first row.
+fn import(screen: &Screen, file: PathBuf, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.right_click("text-track-0", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    screen.press(&["down", "enter"], cx);
+    cx.simulate_path_prompt_response(move |_| Some(vec![file]));
+}
+
+fn show_import_labels() {
+    on_timeline("story-show-import-labels", |screen, cx| {
+        add_rain(screen, 30_000, cx);
+        let file = whole("story-show-labels.txt");
+        std::fs::write(&file, "0.500000\t0.500000\tDrop\n1.000000\t2.500000\tStorm\n").unwrap();
+        import(screen, file, cx);
+        // They count from the start of the music.
+        screen.wait(cx, |session| {
+            texts(session, 0) == [(30_500, "Drop".into()), (31_000, "Storm".into())]
+        });
+        screen.session.read_with(cx, |session, _| {
+            let track = &timeline(session, EVENING).notes[0];
+            assert_eq!(
+                (track.name.as_str(), track.notes[&31_000].length),
+                ("story-show-labels", 1500)
+            );
+        });
+        screen.wait_until_taken(cx);
+        import(screen, whole("short-rain.ogg"), cx);
+        screen.wait(cx, |session| session.notice.is_some());
+        screen.session.read_with(cx, |session, _| assert_eq!(timeline_rows(session), 1));
+    });
+}
+
+fn show_text_moves_with_music() {
+    on_timeline("story-show-text-music", |screen, cx| {
+        add_rain(screen, 30_000, cx);
+        put_texts(screen, &[&[(30_000, 0, "Drop")]], cx);
+        cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click("text-track-0", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        // "Moves with" is the last entry, and the sound the last one in it.
+        screen.press(&["up", "right", "up", "enter"], cx);
+        screen.wait(cx, |session| timeline(session, EVENING).notes[0].sound.is_some());
+        screen.wait_until_taken(cx);
+        drag(screen, (1, 31_000), (1, 41_000), cx);
+        screen.wait(cx, |session| starts(session, 1)[1].1 != 30_000);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(texts(session, 0), [(starts(session, 1)[1].1, "Drop".into())]);
+        });
+        // Both come back with one undo.
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, |session| {
+            starts(session, 1)[1].1 == 30_000 && texts(session, 0)[0].0 == 30_000
+        });
+    });
+}
+
+fn show_step_colour() {
+    on_timeline("story-show-step-colour", |screen, cx| {
+        point_at(screen, 1, 13_000, cx);
+        screen.click("new-sequence", cx);
+        screen.wait(cx, |session| starts(session, 1).len() == 2);
+        screen.wait_until_taken(cx);
+        let colours = |session: &Session| -> Vec<_> {
+            let id = starts(session, 1)[1].0;
+            match &session.now().show.functions[&id].kind {
+                FunctionKind::Sequence(sequence) => {
+                    sequence.steps.iter().map(|step| step.colour).collect()
+                }
+                _ => panic!("it is a sequence"),
+            }
+        };
+        screen.click("add-steps", cx);
+        screen.wait(cx, |session| colours(session).len() == 1);
+        screen.wait_until_taken(cx);
+        screen.click("add-steps", cx);
+        screen.wait(cx, |session| colours(session).len() == 2);
+        screen.wait_until_taken(cx);
+        // The new step is the selected one. Red is the fifth colour, below the one for none.
+        screen.click("step-colours", cx);
+        screen.press(&["down", "down", "down", "down", "enter"], cx);
+        screen.wait(cx, |session| colours(session)[1].is_some());
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(colours(session), [None, Some(0xff_0000)]);
+        });
+        // The menu is about the step that was clicked, also if another item is the selected one.
+        let (id, mut sequence) = screen.session.read_with(cx, |session, _| {
+            let id = starts(session, 1)[1].0;
+            (id, session.now().show.functions[&id].clone())
+        });
+        sequence.speed.duration = 1000;
+        apply(screen, vec![Command::PutFunction(id, sequence)], cx);
+        screen.wait_until_taken(cx);
+        screen.click(on(0, 0), cx);
+        let first = at(screen, 1, 13_500, cx);
+        let press =
+            |button| MouseDownEvent { button, position: first, ..MouseDownEvent::default() };
+        mouse(screen, press(MouseButton::Right), cx);
+        // "Step colour" is the last entry, and the one for white the second in it.
+        screen.press(&["up", "right", "down", "enter"], cx);
+        screen.wait(cx, |session| colours(session) == [Some(0xff_ffff), Some(0xff_0000)]);
+        // A chaser has no such button.
+        screen.click(on(0, 0), cx);
+        assert!(!is_there(screen, "step-colours", cx));
     });
 }
 
@@ -886,23 +1151,17 @@ fn show_sound_changes() {
         drag_to(30_750, cx);
         starts_at(31_000, cx);
         // A text goes there, too, but not where one is already.
-        screen.session.update(cx, |session, cx| {
-            let mut function = session.now().show.functions[&EVENING].clone();
-            let FunctionKind::Timeline(timeline) = &mut function.kind else { unreachable!() };
-            timeline.notes = [(32_000, "Loud".into()), (40_000, "Later".into())].into();
-            session.edit("Texts".into(), vec![Command::PutFunction(EVENING, function)], cx);
-        });
-        screen.wait(cx, |session| timeline(session, EVENING).notes.len() == 2);
+        put_texts(screen, &[&[(32_000, 0, "Loud"), (40_000, 0, "Later")]], cx);
         screen.wait_until_taken(cx);
         let way = at(screen, 0, 32_250, cx).x - at(screen, 0, 40_000, cx).x;
         cx.update_window(screen.window, |_, window, cx| {
             window.render_frame(cx);
-            let text = window.find("show-text-40000").bounds();
+            let text = window.find("show-text-0-40000").bounds();
             let from = gpui_kit::point(text.left() + px(5.0), text.center().y);
             window.drag(from, from + gpui_kit::point(way, px(0.0)), cx);
         })
         .unwrap();
-        screen.wait(cx, |session| timeline(session, EVENING).notes.contains_key(&32_250));
+        screen.wait(cx, |session| timeline(session, EVENING).notes[0].notes.contains_key(&32_250));
         choose_for_sound(screen, CHANGES, 3, cx);
         assert!(!is_there(screen, "changes-1-1", cx));
     });

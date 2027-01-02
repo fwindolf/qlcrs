@@ -14,10 +14,48 @@ pub struct Timeline {
     /// The timeline shows bars and beats instead of seconds.
     pub is_in_bars: bool,
     pub tempo: TempoMap,
-    /// What somebody wrote above the tracks, by the time where it starts, in milliseconds. It plays nothing,
-    /// and QLC+ does not have it.
+    /// What somebody wrote above the tracks, from top to bottom. It plays nothing, and QLC+ does not have it.
     #[serde(default)]
-    pub notes: BTreeMap<u32, String>,
+    pub notes: Vec<NoteTrack>,
+}
+
+/// A row of texts, such as the parts of a song.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NoteTrack {
+    /// Empty if nobody gave it a name.
+    pub name: String,
+    /// The sound that the texts are about, as in [`Audio::file`](crate::Audio::file).
+    pub sound: Option<String>,
+    /// By the time where they start, in milliseconds.
+    pub notes: BTreeMap<u32, Note>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    pub text: String,
+    /// In milliseconds. 0 is a moment.
+    pub length: u32,
+    /// As 0xRRGGBB.
+    pub colour: Option<u32>,
+}
+
+impl NoteTrack {
+    /// Adds texts, sorted by when they start. Only one can start at a time, so each goes to the next one that is free.
+    pub fn fill(&mut self, notes: impl IntoIterator<Item = (u32, Note)>) {
+        for (start, note) in notes {
+            let free = self.notes.last_key_value().map_or(0, |(last, _)| last.saturating_add(1));
+            self.notes.insert(start.max(free), note);
+        }
+    }
+
+    /// Moves all texts. Nothing starts before the show, so there they move closer together.
+    pub fn shift(&mut self, by: i64) {
+        let notes = std::mem::take(&mut self.notes);
+        let to = |start: u32| (i64::from(start) + by).clamp(0, u32::MAX.into()) as u32;
+        self.fill(notes.into_iter().map(|(start, note)| (to(start), note)));
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

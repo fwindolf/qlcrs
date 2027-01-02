@@ -61,6 +61,8 @@ pub struct Rows {
     has_picture: bool,
     /// The inspector beside the list leaves less room for the columns.
     is_tight: bool,
+    /// Only beside a timeline, where the steps have these colours.
+    has_colours: bool,
     longest: u32,
     typing: Option<(usize, Cell)>,
     /// The step that is on stage.
@@ -80,6 +82,7 @@ impl Rows {
             rows: Vec::new(),
             has_picture: false,
             is_tight: false,
+            has_colours: false,
             longest: 0,
             typing: None,
             current: None,
@@ -117,6 +120,10 @@ impl Rows {
     pub fn arrange(&mut self, is_tight: bool, has_picture: bool) {
         (self.is_tight, self.has_picture) = (is_tight, has_picture);
         self.widths.clear();
+    }
+
+    pub fn show_colours(&mut self) {
+        self.has_colours = true;
     }
 
     /// The step that is on stage.
@@ -232,12 +239,22 @@ impl TableDelegate for Rows {
             }
             if index != FUNCTION {
                 let is_current = self.current == Some(row);
+                let colour = self.steps.list.get(row).and_then(|step| step.colour);
+                let colour = colour.filter(|_| self.has_colours).map(|colour| {
+                    div()
+                        .size_3()
+                        .rounded(sizes(cx).radius_sm)
+                        .border_1()
+                        .border_color(colours(cx).edge)
+                        .bg(rgb(colour))
+                });
                 return h_flex()
                     .id(("step", row))
                     .test_support()
                     .w_full()
                     .gap_1()
                     .child(number((row + 1).to_string()))
+                    .children(colour)
                     .when(is_current, |step| step.child(play_sign(colours(cx))))
                     .into_any_element();
             }

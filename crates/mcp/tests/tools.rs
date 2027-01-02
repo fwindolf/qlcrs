@@ -3,8 +3,8 @@ mod common;
 use common::*;
 use qlcrs_api::{AgentMode, Request, WaitingChange};
 use qlcrs_core::{
-    ButtonAction, Command, Function, FunctionId, LiveAction, Part, SpareConsole, Widget, WidgetId,
-    WidgetKind,
+    ButtonAction, Command, Function, FunctionId, FunctionKind, LiveAction, Part, SpareConsole,
+    Widget, WidgetId, WidgetKind,
 };
 use qlcrs_qlc::{Library, read_layout, read_profile};
 use serde_json::{Value, json};
@@ -204,6 +204,28 @@ fn the_output_shows_what_runs() {
         }
         assert!(std::time::Instant::now() < until, "{lit}");
     }
+}
+
+#[test]
+fn only_steps_of_a_sequence_have_colours() {
+    let (mut user, mut agent) = start("step-colours");
+    let values = json!({ "Dimmers": { "1": "50%" } });
+    let steps = json!([{ "values": values, "colour": "#ff0000" }, { "values": values }]);
+    let add = json!({ "new_task": "Light", "operations": [
+        { "add": { "kind": "scene", "name": "Light", "values": values } },
+        { "add": { "kind": "sequence", "name": "Parts", "scene": "Light", "steps": steps } },
+    ]});
+    agent.call("edit", add);
+    user.until(|now| now.show.functions.values().any(|function| function.name == "Parts"));
+    let show = &user.now().show;
+    let parts = show.functions.values().find(|function| function.name == "Parts").unwrap();
+    let FunctionKind::Sequence(sequence) = &parts.kind else { panic!("it is a sequence") };
+    let colours: Vec<_> = sequence.steps.iter().map(|step| step.colour).collect();
+    assert_eq!(colours, [Some(0xff_0000), None]);
+    let steps = json!([{ "function": "Light", "colour": "#ff0000" }]);
+    let chaser = json!({ "add": { "kind": "chaser", "name": "Chase", "steps": steps } });
+    let error = agent.fail("edit", json!({ "new_task": "Chase", "operations": [chaser] }));
+    assert!(error.contains("sequence"), "{error}");
 }
 
 #[test]

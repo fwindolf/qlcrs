@@ -18,6 +18,8 @@ pub struct Step {
     pub plays: Plays,
     pub speed: Speed,
     pub note: String,
+    /// See [`SequenceStep::colour`]. Steps of chasers have none.
+    pub colour: Option<u32>,
 }
 
 /// A chaser or sequence, whichever it is.
@@ -57,6 +59,7 @@ impl Steps {
                     plays: Plays::Function(step.function),
                     speed: step.speed,
                     note: step.note.clone(),
+                    colour: None,
                 };
                 (chaser.steps.iter().map(step).collect(), chaser.timing)
             }
@@ -68,6 +71,7 @@ impl Steps {
                     }),
                     speed: step.speed,
                     note: step.note.clone(),
+                    colour: step.colour,
                 };
                 (sequence.steps.iter().map(step).collect(), sequence.timing)
             }
@@ -92,9 +96,12 @@ impl Steps {
             }
             FunctionKind::Sequence(sequence) => {
                 let step = |step: Step| match step.plays {
-                    Plays::Values(values) => {
-                        Some(SequenceStep { values, speed: step.speed, note: step.note })
-                    }
+                    Plays::Values(values) => Some(SequenceStep {
+                        values,
+                        speed: step.speed,
+                        note: step.note,
+                        colour: step.colour,
+                    }),
                     Plays::Function(_) => None,
                 };
                 sequence.steps = self.list.into_iter().filter_map(step).collect();
@@ -219,7 +226,7 @@ impl Steps {
             fade_out: common(Part::FadeOut, self.common.fade_out),
             duration: common(Part::Duration, self.common.duration),
         };
-        Step { plays, speed, note: String::new() }
+        Step { plays, speed, note: String::new(), colour: None }
     }
 }
 
@@ -300,6 +307,7 @@ mod tests {
             plays: Plays::Function(FunctionId(1)),
             speed: Speed { fade_in, fade_out: 0, duration },
             note: String::new(),
+            colour: None,
         };
         let common = Speed { fade_in: 200, fade_out: 300, duration: 1000 };
         Steps { list: vec![step(10, 110), step(20, 220)], timing, common }

@@ -20,7 +20,7 @@ use qlcrs_core::{
 };
 use qlcrs_language::{count, heard, text, tr, translate};
 
-use super::edits::change_function;
+use super::edits::{bring_notes, change_function, changed};
 use super::form::{form_of_field, group, label, problems_of, text_field};
 use super::inspector::watch_room;
 use super::tester::Tester;
@@ -428,7 +428,10 @@ impl MediaEditor {
                 }
                 let what = tr!("Change the file");
                 let label = |name: &str| tr!("{what} of {name}", what, name);
-                change_function(&session, id, cx, label, |function| {
+                let show = session.read(cx).ahead();
+                let Some(old) = show.functions.get(&id) else { return };
+                let notes = bring_notes(&show, id, &source);
+                let edit = changed(id, old, label, |function| {
                     // A name that the user gave it stays.
                     if before.is_empty() || function.name == name_of_file(&before) {
                         function.name = name_of_file(&source);
@@ -440,6 +443,10 @@ impl MediaEditor {
                         _ => {}
                     }
                 });
+                if let Some((label, command)) = edit {
+                    let commands = [command].into_iter().chain(notes).collect();
+                    session.update(cx, |session, cx| session.edit(label, commands, cx));
+                }
             });
         })
         .detach();

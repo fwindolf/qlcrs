@@ -1,6 +1,7 @@
 //! Shows of QLC+, which are timelines here: read, edited and written.
 
 use std::num::NonZeroU8;
+use std::path::Path;
 
 use qlcrs_core::*;
 use qlcrs_qlc::{Companion, Import, Library, Skipped, read_project, read_project_with};
@@ -125,7 +126,16 @@ fn notes_stay_with_the_file_of_qlc4() {
     let import = read(&project(TRACKS));
     assert!(import.original.companion(&import.show).is_empty());
     let show = edit(&import.show, |timeline| {
-        timeline.notes = [(0, "Verse 1".into()), (30_000, "Chorus".into())].into();
+        let note = |text: &str, length, colour| Note { text: text.into(), length, colour };
+        timeline.notes = vec![
+            NoteTrack {
+                sound: Some("song.flac".into()),
+                notes: [(0, note("Verse 1", 0, None)), (30_000, note("Chorus", 9000, Some(0xff)))]
+                    .into(),
+                ..NoteTrack::default()
+            },
+            NoteTrack { name: "Lights".into(), ..NoteTrack::default() },
+        ];
     });
     let file = import.original.write(&show);
     assert_eq!(read(&file).show, show);
@@ -142,6 +152,70 @@ fn notes_stay_with_the_file_of_qlc4() {
     let what = "notes of Evening".to_owned();
     assert_eq!(companion.unknown_to_qlc(false), [what.as_str()]);
     assert_eq!(back.skipped, [Skipped::ChangedInQlc { what }]);
+}
+
+#[test]
+fn notes_stay_with_their_sound_in_another_folder() {
+    let mut import = read(&project(TRACKS));
+    let show = edit(&import.show, |timeline| {
+        let sound = Some("song.flac".into());
+        timeline.notes = vec![NoteTrack { sound, ..NoteTrack::default() }];
+    });
+    import.original.leave(Path::new("/shows/old"));
+    let back = read(&import.original.write(&show)).show;
+    let FunctionKind::Audio(audio) = &back.functions[&FunctionId(2)].kind else { panic!() };
+    assert_eq!(audio.file, "/shows/old/song.flac");
+    assert_eq!(timeline(&back).notes[0].sound.as_ref(), Some(&audio.file));
+}
+
+/// Version 11 had one track, and each text lasted until the next one.
+#[test]
+fn notes_of_an_older_version_come_back() {
+    let file = r#"{"version": 11, "notes": [
+        {"function": 3, "name": "Evening", "notes": {"0": "Verse", "9000": "Chorus"}}
+    ]}"#;
+    let companion = Companion::read(file).unwrap();
+    let back = read_project_with(&project(TRACKS), &Library::default(), &companion).unwrap();
+    let note = |text: &str| Note { text: text.into(), ..Note::default() };
+    let notes = [(0, note("Verse")), (9000, note("Chorus"))].into();
+    assert_eq!(timeline(&back.show).notes, [NoteTrack { notes, ..NoteTrack::default() }]);
+}
+
+#[test]
+fn steps_keep_their_colours_unless_qlc_changed_how_many_there_are() {
+    let sequence = |name: &str, steps: &str| {
+        format!(
+            "<Workspace><Engine><Function ID=\"1\" Type=\"Scene\" Name=\"Red\"/>\
+             <Function ID=\"3\" Type=\"Sequence\" Name=\"{name}\" BoundScene=\"1\">{steps}</Function>\
+             </Engine></Workspace>"
+        )
+    };
+    let step = "<Step Number=\"0\" FadeIn=\"0\" Hold=\"500\" FadeOut=\"0\" Values=\"0\"/>";
+    let import = read(&sequence("Beat", &step.repeat(2)));
+    let mut function = import.show.functions[&SHOW].clone();
+    let FunctionKind::Sequence(steps) = &mut function.kind else { panic!("not a sequence") };
+    steps.steps[1].colour = Some(0xff_9000);
+    let mut show = import.show.clone();
+    show.functions.insert(SHOW, function);
+    let file = import.original.write(&show);
+    assert_eq!(read(&file).show, show);
+
+    // As QLC+ leaves it when it saves.
+    let file = file.split_inclusive("</Workspace>").next().unwrap();
+    assert_eq!(read(file).show, import.show, "QLC+ sees what it saw before");
+    let companion = import.original.companion(&show);
+    let with = |file: &str| read_project_with(file, &Library::default(), &companion).unwrap();
+    assert_eq!((with(file).show, with(file).skipped), (show, Vec::new()));
+    let what = "colours of the steps of Beat".to_owned();
+    assert_eq!(companion.unknown_to_qlc(false), [what.as_str()]);
+    let changed = [sequence("Beat", &step.repeat(3)), sequence("Other", &step.repeat(2))];
+    for file in changed {
+        let back = with(&file);
+        assert_eq!(back.show, read(&file).show);
+        assert!(back.skipped.contains(&Skipped::ChangedInQlc { what: what.clone() }), "{file}");
+    }
+    let without = file.replace("ID=\"3\"", "ID=\"4\"");
+    assert!(with(&without).skipped.is_empty(), "it was deleted");
 }
 
 fn tempo() -> TempoMap {

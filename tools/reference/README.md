@@ -271,8 +271,9 @@ of the three rotations, the fixed zoom and the lock.
 On a flat plan, the third coordinate is the height here if it is not 0, and choosing the view from above keeps it. QLC+ 5
 puts every fixture at a height of 1 m then, because a plan of QLC+ 4 has no height.
 QLC+ has one whole number of beats per minute for a show and one for the project. The file keeps the exact tempo, where
-the beats start, and every change of tempo, and the texts above a timeline. What somebody changes in QLC+ counts more than the file,
-and opening the show says what was lost that way.
+the beats start, and every change of tempo, and the texts above a timeline. It also keeps the colours that the steps of a
+sequence have on a timeline, as long as the sequence has the same name and as many steps. What somebody changes in QLC+
+counts more than the file, and opening the show says what was lost that way.
 The curves of channels are in the file, too, and count more than those of the library, because another computer may
 not have them. QLC+ only looks for curves in its own folders, where QLCrs never writes. So a curve that QLC+ does not
 have is also saved as a `.qxmt` file beside the show, and saving says where to copy it.

@@ -25,6 +25,7 @@ futures = "0.3"
 gpui-kit = "1.2"
 image = { version = "0.25", default-features = false }
 qlcrs-api.workspace = true
+qlcrs-audacity.workspace = true
 qlcrs-core.workspace = true
 qlcrs-language.workspace = true
 qlcrs-patterns.workspace = true

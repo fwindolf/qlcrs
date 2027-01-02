@@ -3,12 +3,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use qlcrs_audacity::{Label, LabelTrack, Labels, MOST_LABELS};
 use qlcrs_core::{
-    Bpm, Chaser, ChaserStep, Command, Efx, Function, FunctionId, FunctionKind, Scene, Show, Speed,
-    SpeedSource, Tempo, Timeline, TimelineItem, Timing, Track,
+    Audio, Bpm, Chaser, ChaserStep, Command, Efx, Function, FunctionId, FunctionKind, Note, Scene,
+    Show, Speed, SpeedSource, Tempo, Timeline, TimelineItem, Timing, Track,
 };
 
 use super::edits::{Board, Edit, OVERLAPS, Spot};
+use super::notes::NoteSpot;
+use crate::functions::edits::bring_notes;
 use crate::shared::order::Towards;
 
 const IT: FunctionId = FunctionId(0);
@@ -320,20 +323,147 @@ fn an_edit_has_a_command_for_everything_new() {
     assert_eq!(ids.last(), Some(&IT));
 }
 
+fn text(text: &str, length: u32) -> Note {
+    Note { text: text.into(), length, colour: None }
+}
+
+fn at(row: usize, start: u32) -> NoteSpot {
+    NoteSpot { row, start }
+}
+
+fn write(board: &Board, spot: NoteSpot, note: Note) -> Board {
+    board.after(&board.write_note(None, spot, note).unwrap().unwrap())
+}
+
+fn texts(board: &Board, row: usize) -> Vec<(u32, &str)> {
+    let notes = &board.timeline().unwrap().notes[row].notes;
+    notes.iter().map(|(start, note)| (*start, note.text.as_str())).collect()
+}
+
 #[test]
 fn texts_are_moved_but_never_lost() {
     let board = board(&[&[item(STEPS, 1000, None)]]);
-    let write = |board: &Board, start, text: &str| {
-        board.after(&board.write_note(start, text.into()).unwrap())
-    };
-    let board = write(&write(&board, 0, "Verse"), 9000, "Chorus");
-    assert!(board.write_note(0, "Verse".into()).is_none(), "nothing changes");
-    assert!(board.move_note(0, 9000).is_err(), "another one is there");
-    let moved = board.after(&board.move_note(0, 4000).unwrap().unwrap());
-    let notes = |board: &Board| board.timeline().unwrap().notes.clone();
-    assert_eq!(notes(&moved), [(4000, "Verse".into()), (9000, "Chorus".into())].into());
-    assert_eq!(moved.edges(None), [1000, 5000, 4000, 9000]);
-    let left = moved.after(&moved.delete_note(4000).unwrap());
-    assert_eq!(notes(&left), [(9000, "Chorus".into())].into());
+    let board = write(&board, at(0, 0), text("Verse", 0));
+    let board = write(&board, at(0, 9000), text("Chorus", 2500));
+    let same = board.write_note(Some(at(0, 0)), at(0, 0), text("Verse", 0));
+    assert!(same.unwrap().is_none(), "nothing changes");
+    assert!(board.move_note(at(0, 0), at(0, 9000)).is_err(), "another one is there");
+    assert!(board.write_note(None, at(0, 0), text("New", 0)).is_err());
+    let moved = board.after(&board.move_note(at(0, 0), at(0, 4000)).unwrap().unwrap());
+    assert_eq!(texts(&moved, 0), [(4000, "Verse"), (9000, "Chorus")]);
+    let mut edges = moved.edges(None);
+    edges.sort_unstable();
+    assert_eq!(edges, [1000, 4000, 5000, 9000, 11_500]);
+    let left = moved.after(&moved.delete_note(at(0, 4000)).unwrap());
+    assert_eq!(texts(&left, 0), [(9000, "Chorus")]);
     assert_eq!(left.timeline().unwrap().tracks, board.timeline().unwrap().tracks);
+}
+
+#[test]
+fn a_text_goes_to_another_text_track() {
+    let board = write(&board(&[&[]]), at(0, 500), text("Verse", 300));
+    let board = board.after(&board.add_note_row().unwrap());
+    assert_eq!(board.note_rows(), 2);
+    let edit = board.move_note(at(0, 500), at(1, 500)).unwrap().unwrap();
+    let moved = board.after(&edit);
+    assert_eq!((texts(&moved, 0), texts(&moved, 1)), (vec![], vec![(500, "Verse")]));
+    assert_eq!(moved.note(at(1, 500)).unwrap().length, 300);
+    let left = moved.after(&moved.delete_note_row(0).unwrap());
+    assert_eq!((left.note_rows(), texts(&left, 0)), (1, vec![(500, "Verse")]));
+}
+
+/// A show with a sound from second 2, and another one.
+fn with_music() -> Board {
+    let sound = |file: &str| {
+        let (file, device) = (file.into(), String::new());
+        FunctionKind::Audio(Audio { file, device, volume: 100, loops: false })
+    };
+    let mut board = board(&[&[item(STEPS, 2000, Some(1000)), item(CIRCLE, 8000, Some(1000))]]);
+    let show = Arc::make_mut(&mut board.show);
+    for (id, file) in [(STEPS, "/music/Song.wav"), (CIRCLE, "/music/Other.mp3")] {
+        show.functions.get_mut(&id).unwrap().kind = sound(file);
+    }
+    board
+}
+
+fn labels(sound: &str) -> Labels {
+    let label = |start, length, text: &str| Label { start, length, text: text.into() };
+    let track = |name: &str, labels| LabelTrack { name: name.into(), labels };
+    Labels {
+        tracks: vec![
+            track("Parts", vec![label(0, 0, "Intro"), label(500, 250, "Verse")]),
+            track("Empty", vec![]),
+            track("", vec![label(100, 0, "Flash")]),
+        ],
+        sounds: vec![sound.into()],
+    }
+}
+
+#[test]
+fn imported_labels_start_with_their_music_and_move_with_it() {
+    let board = with_music();
+    let (edit, first) = board.import_labels(labels("song"), "Project.aup3", None).unwrap();
+    assert_eq!(first, at(0, 2000));
+    let board = board.after(&edit);
+    assert_eq!(texts(&board, 0), [(2000, "Intro"), (2500, "Verse")]);
+    assert_eq!(texts(&board, 1), [(2100, "Flash")]);
+    assert_eq!((board.note_row_name(0), board.note_row_name(1)), ("Parts", "Project"));
+    assert_eq!(board.note_sound(0), Some("/music/Song.wav"));
+
+    let moved = board.move_item(FIRST, 3000).unwrap().unwrap();
+    let moved = board.after(&moved);
+    assert_eq!(texts(&moved, 0), [(3000, "Intro"), (3500, "Verse")]);
+
+    let (edit, first) = board.import_labels(labels("Other"), "x.txt", None).unwrap();
+    assert_eq!(first, at(2, 8000), "below those that are there");
+    assert_eq!(texts(&board.after(&edit), 0), texts(&board, 0));
+}
+
+#[test]
+fn labels_of_unknown_music_keep_their_times() {
+    let board = with_music();
+    let (edit, _) = board.import_labels(labels("Something"), "Project.aup3", None).unwrap();
+    let after = board.after(&edit);
+    assert_eq!((texts(&after, 0)[0], after.note_sound(0)), ((0, "Intro"), None));
+    let (_, first) = board.import_labels(labels("Something"), "Project.aup3", Some(FIRST)).unwrap();
+    assert_eq!(first.start, 2000, "they are about the selected music");
+    assert!(board.import_labels(Labels::default(), "Project.aup3", None).is_none());
+}
+
+#[test]
+fn music_does_not_snap_to_texts_that_go_with_it() {
+    let board = with_music();
+    let (edit, _) = board.import_labels(labels("song"), "Project.aup3", None).unwrap();
+    let board = write(&board.after(&edit), at(2, 6000), text("Elsewhere", 0));
+    assert_eq!(board.edges(Some(FIRST)), [8000, 9000, 6000]);
+}
+
+#[test]
+fn texts_stay_with_a_sound_that_gets_another_file() {
+    let board = with_music();
+    let (edit, _) = board.import_labels(labels("song"), "Project.aup3", None).unwrap();
+    let board = board.after(&edit);
+    let commands = bring_notes(&board.show, STEPS, "/music/New.wav");
+    let after = board.after(&Edit { label: String::new(), commands, item: None, track: None });
+    assert_eq!(after.note_sound(0), Some("/music/New.wav"));
+    assert!(bring_notes(&board.show, CIRCLE, "/music/New.wav").is_empty(), "no text is about it");
+}
+
+#[test]
+fn many_labels_at_one_time_follow_each_other() {
+    let label = |_| Label { start: 100, length: 0, text: "Beat".into() };
+    let track = LabelTrack { name: "Beats".into(), labels: (0..MOST_LABELS).map(label).collect() };
+    let labels = Labels { tracks: vec![track], sounds: Vec::new() };
+    let (edit, _) = board(&[&[]]).import_labels(labels, "x.txt", None).unwrap();
+    let after = board(&[&[]]).after(&edit);
+    let starts: Vec<_> = texts(&after, 0).into_iter().map(|(start, _)| start).collect();
+    assert!(starts.into_iter().eq(100..100 + MOST_LABELS as u32));
+}
+
+#[test]
+fn the_row_that_is_always_there_cannot_be_deleted() {
+    let empty = board(&[&[]]);
+    assert!(!empty.has_note_row(0));
+    assert!(write(&empty, at(0, 0), text("Verse", 0)).has_note_row(0));
+    assert!(empty.after(&empty.add_note_row().unwrap()).has_note_row(0));
 }

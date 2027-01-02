@@ -192,11 +192,7 @@ fn chaser_direction() {
 
 /// Red goes to these values, one step in 200 ms, with a fade in of 200 ms.
 fn sequence(reds: &[u8]) -> Function {
-    let step = |&red| SequenceStep {
-        values: values(&[(PAR, 1, red)]),
-        speed: Speed::default(),
-        note: String::new(),
-    };
+    let step = |&red| SequenceStep { values: values(&[(PAR, 1, red)]), ..SequenceStep::default() };
     let timing =
         Timing { fade_in: SpeedSource::Common, duration: SpeedSource::Common, ..Timing::default() };
     let steps = reds.iter().map(step).collect();

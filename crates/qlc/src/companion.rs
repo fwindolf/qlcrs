@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, FixtureLook,
-    Function, FunctionId, FunctionKind, InputProfile, Modifier, Part, Place, RoomScan, Scope,
-    SelectionGroup, Show, SpareConsole, TempoMap, Timeline,
+    Function, FunctionId, FunctionKind, InputProfile, Modifier, Note, NoteTrack, Part, Place,
+    RoomScan, Scope, SelectionGroup, Show, SpareConsole, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +19,7 @@ use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_pro
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -50,6 +50,8 @@ pub struct Companion {
     tempos: Vec<TempoRest>,
     /// The notes above timelines.
     notes: Vec<NotesRest>,
+    /// The colours that the steps of sequences have on a timeline.
+    step_colours: Vec<StepColoursRest>,
     /// The beat of the show, if QLC+ would save another one.
     beats: Option<Beats>,
     /// The console that is not in use, because QLC+ only has one.
@@ -93,8 +95,36 @@ struct NotesRest {
     function: FunctionId,
     /// The number can belong to another function later.
     name: String,
-    /// By the time where they start, in milliseconds.
-    notes: BTreeMap<u32, String>,
+    #[serde(default)]
+    tracks: Vec<NoteTrack>,
+    /// How versions before 13 wrote the only track they had: the texts by the time where they start.
+    #[serde(default, rename = "notes", skip_serializing)]
+    only_texts: BTreeMap<u32, String>,
+}
+
+impl NotesRest {
+    fn tracks(&self) -> Vec<NoteTrack> {
+        if self.only_texts.is_empty() {
+            return self.tracks.clone();
+        }
+        let note = |(&start, text): (&u32, &String)| {
+            (start, Note { text: text.clone(), ..Note::default() })
+        };
+        vec![NoteTrack {
+            notes: self.only_texts.iter().map(note).collect(),
+            ..NoteTrack::default()
+        }]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct StepColoursRest {
+    /// The number in the project file.
+    function: FunctionId,
+    /// The number can belong to another function later.
+    name: String,
+    /// One for each step.
+    colours: Vec<Option<u32>>,
 }
 
 /// What QLC+ makes of it when it saves.
@@ -167,6 +197,8 @@ struct File {
     #[serde(default)]
     notes: Vec<NotesRest>,
     #[serde(default)]
+    step_colours: Vec<StepColoursRest>,
+    #[serde(default)]
     beats: Option<Beats>,
     #[serde(default)]
     spare: Option<SpareRest>,
@@ -212,9 +244,20 @@ impl Companion {
                 return None;
             };
             let (function, name) = (function_in_file(*id), function.name.clone());
-            (!notes.is_empty()).then(|| NotesRest { function, name, notes: notes.clone() })
+            // One without anything is there anyway.
+            let is_needed = notes.iter().any(|track| *track != NoteTrack::default());
+            let (tracks, only_texts) = (notes.clone(), BTreeMap::new());
+            is_needed.then_some(NotesRest { function, name, tracks, only_texts })
         });
         let notes = notes.collect();
+        let step_colours = show.functions.iter().filter_map(|(id, function)| {
+            let FunctionKind::Sequence(sequence) = &function.kind else { return None };
+            let colours: Vec<_> = sequence.steps.iter().map(|step| step.colour).collect();
+            let (function, name) = (function_in_file(*id), function.name.clone());
+            let is_needed = colours.iter().any(Option::is_some);
+            is_needed.then_some(StepColoursRest { function, name, colours })
+        });
+        let step_colours = step_colours.collect();
         let beats = Some(show.beats).filter(|beats| *beats != saved_beats(*beats));
         let modifiers = show.fixtures.values().flat_map(|fixture| fixture.modifiers.values());
         let modifiers: BTreeSet<_> = modifiers.collect();
@@ -252,6 +295,7 @@ impl Companion {
             places,
             tempos,
             notes,
+            step_colours,
             beats,
             spare,
             locks,
@@ -330,6 +374,7 @@ impl Companion {
             places,
             tempos,
             notes,
+            step_colours,
             beats,
             spare,
             locks,
@@ -341,6 +386,7 @@ impl Companion {
         places.dedup();
         let tempos = tempos.iter().map(|rest| tempo_of(&rest.name));
         let notes = notes.iter().map(|rest| notes_of(&rest.name));
+        let step_colours = step_colours.iter().map(|rest| step_colours_of(&rest.name));
         let beats = beats.map(|_| TEMPO.to_owned());
         let spare = spare.iter().map(|_| SPARE.to_owned());
         let locks = (!locks.is_empty()).then(|| LOCKS.to_owned());
@@ -350,6 +396,7 @@ impl Companion {
             .chain(scan.iter().map(|_| SCAN.to_owned()))
             .chain(tempos)
             .chain(notes)
+            .chain(step_colours)
             .chain(beats)
             .chain(spare)
             .chain(locks)
@@ -383,9 +430,29 @@ impl Companion {
             let Some(function) = show.functions.get_mut(&rest.function) else { continue };
             match &mut function.kind {
                 FunctionKind::Timeline(timeline) if function.name == rest.name => {
-                    timeline.notes.clone_from(&rest.notes);
+                    timeline.notes = rest.tracks();
                 }
                 _ => lost.push(notes_of(&rest.name)),
+            }
+        }
+        lost
+    }
+
+    /// Gives the steps of sequences their colours back. Returns the sequences that have other steps now.
+    pub(crate) fn complete_step_colours(&self, show: &mut Show) -> Vec<String> {
+        let mut lost = Vec::new();
+        for rest in &self.step_colours {
+            // Who deleted it does not miss it.
+            let Some(function) = show.functions.get_mut(&rest.function) else { continue };
+            match &mut function.kind {
+                FunctionKind::Sequence(sequence)
+                    if function.name == rest.name && sequence.steps.len() == rest.colours.len() =>
+                {
+                    for (step, colour) in sequence.steps.iter_mut().zip(&rest.colours) {
+                        step.colour = *colour;
+                    }
+                }
+                _ => lost.push(step_colours_of(&rest.name)),
             }
         }
         lost
@@ -531,6 +598,7 @@ impl Companion {
             places: file.places,
             tempos: file.tempos,
             notes: file.notes,
+            step_colours: file.step_colours,
             beats: file.beats,
             spare: file.spare,
             locks: file.locks,
@@ -553,6 +621,12 @@ impl Companion {
         Ok(companion)
     }
 
+    /// The files that the texts above timelines are about, as the functions have them.
+    pub(crate) fn note_sounds(&mut self) -> impl Iterator<Item = &mut String> {
+        let tracks = self.notes.iter_mut().flat_map(|notes| &mut notes.tracks);
+        tracks.filter_map(|track| track.sound.as_mut())
+    }
+
     pub fn write(&self) -> String {
         let fixtures = self.definitions.values().map(|def| write_fixture(def)).collect();
         let file = File {
@@ -566,6 +640,7 @@ impl Companion {
             places: self.places.clone(),
             tempos: self.tempos.clone(),
             notes: self.notes.clone(),
+            step_colours: self.step_colours.clone(),
             beats: self.beats,
             spare: self.spare.clone(),
             locks: self.locks.clone(),
@@ -587,6 +662,7 @@ impl Companion {
             && self.places.is_empty()
             && self.tempos.is_empty()
             && self.notes.is_empty()
+            && self.step_colours.is_empty()
             && self.beats.is_none()
             && self.spare.is_none()
             && self.locks.is_empty()
@@ -617,6 +693,10 @@ fn parts_of_selection(name: &str) -> String {
 
 fn selection_of(name: &str) -> String {
     format!("the selection group {name}")
+}
+
+fn step_colours_of(sequence: &str) -> String {
+    format!("colours of the steps of {sequence}")
 }
 
 fn place_of(fixture: &str) -> String {

@@ -140,5 +140,5 @@ pub use sound::{
 };
 pub use stage::{Place, StagePlan, StageView};
 pub use swap::{Halves, Swap};
-pub use timeline::{Anchor, GridBeat, TempoMap, Timeline, TimelineItem, Track};
+pub use timeline::{Anchor, GridBeat, Note, NoteTrack, TempoMap, Timeline, TimelineItem, Track};
 pub use triggers::{BandScale, Levels, Listener, ListenerId, MOST_BANDS, TriggersState};

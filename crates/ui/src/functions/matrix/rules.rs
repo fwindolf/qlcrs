@@ -83,7 +83,7 @@ pub fn to_sequence(show: &Show, id: FunctionId, steps: Vec<Values>) -> Option<Ve
         fade_out: fade(speed.fade_out),
         duration: SpeedSource::Step,
     };
-    let step = |values| SequenceStep { values, speed, note: String::new() };
+    let step = |values| SequenceStep { values, speed, ..SequenceStep::default() };
     let steps = steps.into_iter().map(step).collect();
     let hidden = Function {
         name: group.name.clone(),

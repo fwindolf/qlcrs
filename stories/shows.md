@@ -30,6 +30,11 @@ Functions on a timeline. In QLC+ 4: `showmanager/`, `showeditor.ui`. In QLC+ 5: 
 | show-snap-items | own | turns on snapping to items and drags one near another, on any track, or near the cursor | its start or its end is exactly there |
 | show-low-tracks | own | turns on low tracks | more than twice as many fit, with their names and both buttons, also after a restart |
 | show-text-track | own | writes texts above the tracks, such as the parts of a song, and changes, moves and deletes them | they stay with the project, and play nothing |
+| show-text-range | own | gives a text an exact time through the clock, a colour, and a duration, and drags its end | it covers that part of the show in its colour |
+| show-text-tracks | own | adds a second track for texts, and drags a text to another one | each has its own texts, and a deleted one takes only its own away |
+| show-text-moves-with-music | own | says which music the texts are about, and moves that | the texts move with it, and are lines on the music |
+| show-import-labels | own | takes over the labels of an Audacity project, or those that it exported as a text | they are texts at the right places of the music, and a file without labels is refused |
+| show-step-colour | own | gives steps of a sequence their own colours on the timeline | the steps have them there and in the list, and the lights stay as they are |
 | show-grid-division | 4 5 | shows time, or bars in 4/4, 3/4 or 2/2 at a tempo | the lines are at the right times |
 | show-zoom | 4 5 | zooms with a control or Ctrl and the wheel | the timeline grows or shrinks around the pointer |
 | show-waveform | 4 5 | shows the waveform of an audio item, left, right or both | it fits the sound |

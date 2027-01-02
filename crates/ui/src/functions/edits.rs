@@ -44,6 +44,35 @@ pub fn changed(
     (new != *old).then(|| (label(&name_of(id, old)), Command::PutFunction(id, new)))
 }
 
+/// The texts above timelines that are about a sound know it by its file. They stay with it if it gets another one, unless
+/// another function still plays the old one.
+pub fn bring_notes(show: &Show, id: FunctionId, file: &str) -> Vec<Command> {
+    let file_of = |function: &Function| match &function.kind {
+        FunctionKind::Audio(audio) => Some(audio.file.clone()),
+        _ => None,
+    };
+    let Some(old) = show.functions.get(&id).and_then(file_of).filter(|old| !old.is_empty()) else {
+        return Vec::new();
+    };
+    let mut others = show.functions.iter().filter(|(other, _)| **other != id);
+    if others.any(|(_, function)| file_of(function).as_ref() == Some(&old)) {
+        return Vec::new();
+    }
+    let edits = show.functions.iter().filter_map(|(id, function)| {
+        let FunctionKind::Timeline(timeline) = &function.kind else { return None };
+        if !timeline.notes.iter().any(|track| track.sound.as_ref() == Some(&old)) {
+            return None;
+        }
+        let mut function = function.clone();
+        if let FunctionKind::Timeline(timeline) = &mut function.kind {
+            let sounds = timeline.notes.iter_mut().filter_map(|track| track.sound.as_mut());
+            sounds.filter(|sound| **sound == old).for_each(|sound| *sound = file.into());
+        }
+        Some(Command::PutFunction(*id, function))
+    });
+    edits.collect()
+}
+
 /// Deletes functions. Like in QLC+, they also leave the collections and chasers that use them, and
 /// the hidden scene of a sequence goes with the last sequence that uses it.
 pub fn delete(show: &Show, ids: &BTreeSet<FunctionId>) -> Vec<Command> {

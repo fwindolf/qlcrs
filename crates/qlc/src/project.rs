@@ -260,8 +260,9 @@ pub fn read_project_with(
     let places = companion.complete(&mut import.show, &import.original.places_from_qlc4());
     let tempos = companion.complete_tempos(&mut import.show);
     let notes = companion.complete_notes(&mut import.show);
+    let step_colours = companion.complete_step_colours(&mut import.show);
     let selections = companion.complete_selections(&mut import.show);
-    let lost = places.into_iter().chain(tempos).chain(notes).chain(selections);
+    let lost = places.into_iter().chain(tempos).chain(notes).chain(step_colours).chain(selections);
     let lost = lost.map(|what| Skipped::ChangedInQlc { what });
     // What is new comes before what is missing each time.
     import.skipped.splice(..0, lost);

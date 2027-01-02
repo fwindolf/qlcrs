@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::label;
 use super::scene::{ValueFields, change_values, value_fields};
 use crate::draft::Draft;
-use crate::values::{Time, set};
+use crate::values::{Rgb, Time, set};
 
 /// Of a chaser, whose steps have a `function`, or of a sequence, whose steps have `values`.
 #[derive(Default, Serialize, Deserialize)]
@@ -33,6 +33,8 @@ struct StepFields {
     /// With the fade in.
     duration: Option<Time>,
     note: Option<String>,
+    /// On a timeline, and only of a sequence.
+    colour: Option<Rgb>,
 }
 
 impl StepsFields {
@@ -59,6 +61,7 @@ impl StepsFields {
     pub fn of_sequence(show: &Show, tempo: Tempo, sequence: &Sequence) -> Self {
         let steps = sequence.steps.iter().map(|step| StepFields {
             values: Some(value_fields(show, &step.values)),
+            colour: step.colour.map(|colour| Rgb(Some(colour))),
             ..StepFields::of(&sequence.timing, tempo, step.speed, &step.note)
         });
         let fields = Self::of(&sequence.timing, steps.collect());
@@ -77,6 +80,9 @@ impl StepsFields {
         let steps = steps.into_iter().map(|step| {
             let function = step.function.as_ref().ok_or("A step needs a `function`.")?;
             let function = draft.function(function)?;
+            if step.colour.is_some() {
+                return Err("Only the steps of a sequence have a `colour`.".into());
+            }
             let speed = step.speed(tempo)?;
             Ok(ChaserStep { function, speed, note: step.note.unwrap_or_default() })
         });
@@ -100,7 +106,8 @@ impl StepsFields {
             let speed = step.speed(tempo)?;
             let mut values = Default::default();
             change_values(draft, &mut values, step.values.ok_or("A step needs `values`.")?)?;
-            Ok(SequenceStep { values, speed, note: step.note.unwrap_or_default() })
+            let colour = step.colour.and_then(|Rgb(colour)| colour);
+            Ok(SequenceStep { values, speed, note: step.note.unwrap_or_default(), colour })
         });
         sequence.steps = steps.collect::<Result<_, String>>()?;
         Ok(())
@@ -154,6 +161,7 @@ impl StepFields {
             fade_out: time(timing.fade_out, speed.fade_out),
             duration: time(timing.duration, speed.duration),
             note: Some(note.into()).filter(|note: &String| !note.is_empty()),
+            colour: None,
         }
     }
 

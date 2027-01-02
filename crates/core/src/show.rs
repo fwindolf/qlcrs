@@ -229,6 +229,9 @@ pub struct SequenceStep {
     pub speed: Speed,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// How it is drawn on a timeline, as 0xRRGGBB. QLC+ does not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<u32>,
 }
 
 /// Music from a file. The duration of the function is how long the file plays, or 0 if it is not

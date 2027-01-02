@@ -9,7 +9,8 @@ use qlcrs_core::{
 };
 use qlcrs_language::{text, tr};
 
-use crate::functions::edits::{New, new};
+use crate::functions::edits::{New, changed, new};
+use crate::functions::steps::common_colour;
 use crate::functions::steps::rules::{Part, Steps};
 use crate::shared::function_tree::name_of;
 use crate::shared::order::{Towards, shift};
@@ -138,6 +139,7 @@ impl Board {
                         false => step.note.clone(),
                     },
                     is_note: !step.note.is_empty(),
+                    colour: step.colour,
                 });
                 at = end;
             }
@@ -154,7 +156,7 @@ impl Board {
     }
 
     /// Where something that is dragged can snap to: the edges of the other items on all tracks,
-    /// and the texts.
+    /// and the texts that do not move with it.
     pub fn edges(&self, except: Option<Spot>) -> Vec<u32> {
         let Some(timeline) = self.timeline() else { return Vec::new() };
         let tracks = timeline.tracks.iter().enumerate();
@@ -163,7 +165,17 @@ impl Board {
         });
         let others = items.filter(|(spot, _)| Some(*spot) != except);
         let edges = others.map(|(_, item)| self.span(item)).flat_map(|(start, end)| [start, end]);
-        edges.chain(timeline.notes.keys().copied()).collect()
+        let item = except.and_then(|spot| self.item(spot));
+        let with_it: Vec<_> =
+            item.into_iter().flat_map(|item| self.notes_about(item)).map(|(row, _)| row).collect();
+        let rows = timeline.notes.iter().enumerate();
+        let rows = rows.filter(|(row, _)| !with_it.contains(row));
+        let notes = rows.flat_map(|(_, track)| &track.notes);
+        let notes = notes.flat_map(|(&start, note)| {
+            let end = (note.length > 0).then(|| start.saturating_add(note.length));
+            [Some(start), end].into_iter().flatten()
+        });
+        edges.chain(notes).collect()
     }
 
     fn name(&self) -> String {
@@ -340,6 +352,40 @@ impl Board {
         self.edit_item(tr!("Change the colour of"), spot, |item| item.colour = Some(colour))
     }
 
+    /// The colour that steps of a sequence have in common, see [`common_colour`].
+    pub fn colour_of_steps(
+        &self,
+        id: FunctionId,
+        steps: &BTreeSet<usize>,
+    ) -> Option<Option<Option<u32>>> {
+        let FunctionKind::Sequence(sequence) = &self.show.functions.get(&id)?.kind else {
+            return None;
+        };
+        common_colour(steps.iter().filter_map(|step| Some(sequence.steps.get(*step)?.colour)))
+    }
+
+    pub fn colour_steps(
+        &self,
+        id: FunctionId,
+        steps: &BTreeSet<usize>,
+        colour: Option<u32>,
+    ) -> Option<Edit> {
+        let label = |name: &str| {
+            let what = tr!("Change the step colour");
+            tr!("{what} of {name}", what, name)
+        };
+        let (label, command) = changed(id, self.show.functions.get(&id)?, label, |function| {
+            if let FunctionKind::Sequence(sequence) = &mut function.kind {
+                for step in steps {
+                    if let Some(step) = sequence.steps.get_mut(*step) {
+                        step.colour = colour;
+                    }
+                }
+            }
+        })?;
+        Some(Edit { label, commands: vec![command], item: None, track: None })
+    }
+
     pub fn delete_item(&self, spot: Spot) -> Option<Edit> {
         let label = self.edit_item(tr!("Delete"), spot, |_| {})?.label;
         let edit = self.edit(label, |timeline| {
@@ -359,8 +405,9 @@ impl Board {
         if self.is_taken(spot.track, there, Some(spot.item)) {
             return Err(OVERLAPS);
         }
-        let start = self.units(self.tempo(item.function), start);
-        Ok(self.edit_item(tr!("Move"), spot, |item| item.start = start))
+        let units = self.units(self.tempo(item.function), start);
+        let edit = self.edit_item(tr!("Move"), spot, |item| item.start = units);
+        Ok(edit.map(|edit| self.bring_notes(edit, item, start)))
     }
 
     /// Whether the duration of an item can be typed, and if so, whether the user can choose between
@@ -394,6 +441,7 @@ impl Board {
         let (old_start, old_end) = self.span(item);
         // As in QLC+, only its duration can change.
         let start = if item.is_locked { old_start } else { start };
+        let to = start;
         if (start, length) == (old_start, old_end - old_start) && !stretches {
             return Ok(None);
         }
@@ -431,7 +479,7 @@ impl Board {
             if self.show.functions.get(&id) != Some(&function) {
                 edit.commands.insert(0, Command::PutFunction(id, function));
             }
-            edit
+            self.bring_notes(edit, item, to)
         }))
     }
 
@@ -444,7 +492,7 @@ impl Board {
                 let step = SequenceStep {
                     values: scene.values.clone(),
                     speed: Speed { duration: SCENE_MS, ..function.speed },
-                    note: String::new(),
+                    ..SequenceStep::default()
                 };
                 let timing = Timing {
                     order: RunOrder::Once,
@@ -682,6 +730,7 @@ pub struct StepLook {
     pub label: String,
     /// Somebody wrote it.
     pub is_note: bool,
+    pub colour: Option<u32>,
 }
 
 impl Look {

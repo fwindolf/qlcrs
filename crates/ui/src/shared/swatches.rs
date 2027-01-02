@@ -10,7 +10,7 @@ use qlcrs_language::{text, tr, translate};
 use super::parts::focus_ring;
 use crate::theme::colours;
 
-const COLOURS: [(u32, &str); 9] = [
+pub(super) const COLOURS: [(u32, &str); 9] = [
     (0xff_ffff, text!("White")),
     (0xff_9000, text!("Amber")),
     (0xff_f000, text!("Yellow")),

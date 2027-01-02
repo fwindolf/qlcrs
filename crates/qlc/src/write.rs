@@ -261,6 +261,12 @@ impl Original {
         {
             scan.file = full_path(&scan.file, folder);
         }
+        if let Some(folder) = &self.folder {
+            companion
+                .note_sounds()
+                .filter(|file| is_in_folder(file))
+                .for_each(|file| *file = full_path(file, folder));
+        }
         companion
     }
 

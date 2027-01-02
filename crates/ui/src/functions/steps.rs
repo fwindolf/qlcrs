@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::table::{DataTable, TableDelegate as _, TableState};
 use gpui_kit::component::{self, SelectionChange, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -32,6 +32,7 @@ use crate::functions::tester::Tester;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::Session;
+use crate::shared::colour_menu::colour_menu;
 use crate::shared::duration;
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::name_field::{NameField, Named};
@@ -207,6 +208,14 @@ fn part_of(part: SpeedPart) -> Part {
     }
 }
 
+/// For [`colour_menu`]: nothing at all without steps, and no colour if they have different ones.
+pub fn common_colour(
+    mut colours: impl Iterator<Item = Option<u32>>,
+) -> Option<Option<Option<u32>>> {
+    let first = colours.next()?;
+    Some(Some(first).filter(|first| colours.all(|other| other == *first)))
+}
+
 impl StepsEditor {
     /// `values` are the faders if it is a sequence.
     pub fn new(
@@ -344,6 +353,7 @@ impl StepsEditor {
     /// Beside other things on a page, with less room than on its own.
     pub fn stand_beside(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.is_small = true;
+        self.list.update(cx, |list, _| list.delegate_mut().show_colours());
         self.arrange(window, cx);
         cx.notify();
     }
@@ -359,7 +369,35 @@ impl StepsEditor {
         self.follow_selection(window, cx);
     }
 
-    fn selected(&self, cx: &App) -> BTreeSet<usize> {
+    /// The colour that all selected steps have on a timeline, if it is the same. `None` if there is nothing to colour.
+    fn step_colours(&self, cx: &App) -> Option<Option<Option<u32>>> {
+        // Only sequences have them.
+        self.values.as_ref()?;
+        let selected = self.selected(cx);
+        let steps = selected.iter().filter_map(|&step| self.steps.list.get(step));
+        common_colour(steps.map(|step| step.colour))
+    }
+
+    /// Chooses the colour of the selected steps. `now` is from [`Self::step_colours`].
+    fn colour_menu(this: &Entity<Self>, now: Option<Option<u32>>, menu: PopupMenu) -> PopupMenu {
+        // The editor may be closed once another colour is chosen.
+        let this = this.downgrade();
+        colour_menu(menu, tr!("Step colour"), now, move |colour, cx| {
+            _ = this.update(cx, |this, cx| {
+                this.finish_typing(cx);
+                let selected = this.selected(cx);
+                this.change(tr!("Change the step colour"), cx, |steps| {
+                    for (index, step) in steps.list.iter_mut().enumerate() {
+                        if selected.contains(&index) {
+                            step.colour = colour;
+                        }
+                    }
+                });
+            });
+        })
+    }
+
+    pub fn selected(&self, cx: &App) -> BTreeSet<usize> {
         self.list.read(cx).selected_rows(cx).into_iter().collect()
     }
 
@@ -686,6 +724,17 @@ impl StepsEditor {
             .on_click(cx.listener(|this, _, window, cx| this.shuffle(window, cx)))
     }
 
+    fn colour_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let now = self.step_colours(cx);
+        let this = cx.entity();
+        let button = tool("step-colour", QlcIcon::Colour, tr!("Step colour"), now.is_some());
+        let button = button.dropdown_menu(move |menu, _, _| match now {
+            Some(now) => Self::colour_menu(&this, now, menu),
+            None => menu,
+        });
+        div().id("step-colours").test_support().child(button)
+    }
+
     /// Takes the selected steps away or to another place.
     fn place_tools(&self, cx: &mut Context<Self>) -> [Button; 3] {
         let selected = self.selected(cx);
@@ -719,6 +768,7 @@ impl StepsEditor {
             .children(self.copy_tools(cx))
             .child(divider(cx))
             .child(self.shuffle_tool(cx))
+            .when(self.is_small && self.values.is_some(), |bar| bar.child(self.colour_tool(cx)))
             .when(selected > 1, |bar| {
                 let text = div().ml_2().text_sm().text_color(colours(cx).ink_muted);
                 bar.child(text.child(tr!(

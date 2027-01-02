@@ -59,6 +59,7 @@ pub const SAID: &[&str] = &[
     "exact tempo of {name}",
     "parts of the place of {name} on the stage",
     "notes of {name}",
+    "colours of the steps of {name}",
     "the selection group {name}",
     "parts of the selection group {name}",
     "{what}: lost, because QLC+ has changed the project",

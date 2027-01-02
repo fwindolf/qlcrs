@@ -48,11 +48,18 @@ os.chdir(ROOT)
 for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
     os.environ.pop(variable, None)
 if LINUX:
-    # Checking for macOS needs no compiled C, and Linux has no compiler for it.
+    # Checking for the others needs no compiled C, and Linux has no compiler for it.
     os.environ |= {"SDKROOT": "/", "CC_aarch64_apple_darwin": "true", "AR_aarch64_apple_darwin": "true"}
+    os.environ["CC_x86_64_pc_windows_msvc"] = "true"
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", "target")).absolute()
 LOGS = TARGET / "check"
 LOGS.mkdir(parents=True, exist_ok=True)
+if LINUX:
+    # For Windows, the library has to be there afterwards.
+    archiver = LOGS / "archiver"
+    archiver.write_text('#!/bin/sh\nfor it; do case $it in -out:*) : > "${it#-out:}";; esac; done\n')
+    archiver.chmod(0o755)
+    os.environ["AR_x86_64_pc_windows_msvc"] = str(archiver)
 running = set()
 
 

@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 qlcrs-api = { path = "crates/api" }
+qlcrs-audacity = { path = "crates/audacity" }
 qlcrs-core = { path = "crates/core" }
 qlcrs-device = { path = "crates/device" }
 qlcrs-engine = { path = "crates/engine" }

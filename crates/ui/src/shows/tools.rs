@@ -1,5 +1,7 @@
 //! What can be done with a show, whether with a button, a menu or a key.
 
+use std::collections::BTreeSet;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenu;
@@ -7,27 +9,27 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
-use qlcrs_core::{FunctionKind, Timeline};
+use qlcrs_core::{FunctionId, FunctionKind, Timeline};
 use qlcrs_language::{text, tr};
 
 use super::Shows;
 use super::edits::{Board, Spot, new_show, take_edit};
 use super::lengths::measure;
-use super::scale::clock;
+use super::notes::NoteSpot;
 use super::times::{Fields, Times, ask_for_times};
 use crate::functions::edits::leading_to;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::settings::{change, settings};
 use crate::shared::colour_dialog::pick_colour;
+use crate::shared::colour_menu::colour_menu;
 use crate::shared::file::{for_project, pick_file};
 use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::name_dialog::ask_name;
 use crate::shared::order::Towards;
-use crate::shared::parts::{divider, line_switch, number, switch, tool, toolbar};
+use crate::shared::parts::{divider, line_switch, switch, tool, toolbar};
 use crate::shared::sent_dialog::Taken;
 use crate::shared::wave::{change_choices, picture_choices};
-use crate::theme::colours;
 
 /// The buttons and fields around the timeline.
 pub(super) struct Tools {
@@ -72,6 +74,12 @@ pub enum Do {
     SnapToItems,
     LowTracks,
     AddText,
+    /// The selected text lasts until the cursor.
+    EndAtCursor,
+    AddTextTrack,
+    RenameTextTrack,
+    DeleteTextTrack,
+    ImportLabels,
     Play,
     Stop,
     Zoom(bool),
@@ -132,6 +140,7 @@ pub fn bindings() -> Vec<KeyBinding> {
     let others = page.iter().filter(|(_, what)| *what != Do::NewAudio);
     all.extend(others.map(|(key, _)| KeyBinding::new(key, NoAction, Some(typing.as_str()))));
     all.extend(keys(TIMELINE, &timeline));
+    all.push(super::clock::binding());
     all.push(KeyBinding::new("space", Change(Do::Play), Some(steps.as_str())));
     let cell = format!("{steps} > Input");
     all.push(KeyBinding::new("space", NoAction, Some(cell.as_str())));
@@ -213,7 +222,10 @@ impl Shows {
         match what {
             Do::NewSequence | Do::NewAudio | Do::NewVideo => self.track.is_some(),
             Do::DeleteTrack | Do::RenameTrack | Do::NextTrack(_) => self.track.is_some(),
-            Do::Copy | Do::Colour | Do::Lock | Do::Times => item.is_some(),
+            Do::Colour | Do::Times => item.is_some() || self.note.is_some(),
+            Do::Copy | Do::Lock => item.is_some(),
+            Do::DeleteTextTrack => board.has_note_row(self.note_row),
+            Do::EndAtCursor => self.note.is_some_and(|spot| spot.start < self.cursor),
             Do::Rename => self.note.is_some() || self.track.is_some(),
             Do::Deselect => item.is_some() || self.note.is_some() || self.held.is_some(),
             Do::Align => self.note.is_some() || item.is_some_and(|item| !item.is_locked),
@@ -253,20 +265,29 @@ impl Shows {
         }
         let Some(board) = &self.board else { return };
         let (spot, track, cursor) = (self.spot(), self.track, self.cursor);
-        if let Some(start) = self.note {
+        if let Some(spot) = self.note {
             match what {
                 Do::Delete => {
-                    let edit = Ok(board.delete_note(start));
+                    let edit = Ok(board.delete_note(spot));
                     return self.take_note(edit, None, window, cx);
                 }
                 Do::Align => {
-                    let edit = board.move_note(start, cursor);
-                    return self.take_note(edit, Some(cursor), window, cx);
+                    let to = NoteSpot { start: cursor, ..spot };
+                    let edit = board.move_note(spot, to);
+                    return self.take_note(edit, Some(to), window, cx);
                 }
-                Do::Rename => return self.ask_for_note(start, window, cx),
+                Do::EndAtCursor => {
+                    let edit = self.end_note(spot, cursor);
+                    return self.take_note(Ok(edit), Some(spot), window, cx);
+                }
+                Do::Rename | Do::Times => return self.ask_for_note(spot, window, cx),
+                Do::Colour => return self.ask_for_note_colour(spot, window, cx),
                 Do::NextItem(towards) => return self.select_next_note(towards, window, cx),
-                Do::NextTrack(Towards::Start) => return,
-                Do::NextTrack(Towards::End) => {
+                Do::NextTrack(towards) => {
+                    let is_found = self.select_note_row(spot.row, towards, spot.start, window, cx);
+                    if is_found || towards == Towards::Start || self.looks.is_empty() {
+                        return;
+                    }
                     self.track = Some(0);
                     self.select(None, window, cx);
                     self.is_track_chosen = true;
@@ -276,11 +297,28 @@ impl Shows {
             }
         }
         let edit = match (what, spot, track) {
-            (Do::AddText, ..) => return self.ask_for_note(cursor, window, cx),
+            (Do::AddText, ..) => {
+                let spot = NoteSpot { row: self.note_row, start: cursor };
+                return self.ask_for_note(spot, window, cx);
+            }
             (Do::NextTrack(Towards::Start), _, Some(0)) => {
-                let Some(start) = self.nearest_note() else { return };
-                self.select_note(Some(start), window, cx);
-                return self.reveal(start, window);
+                let rows = board.note_rows();
+                self.select_note_row(rows, Towards::Start, cursor, window, cx);
+                return;
+            }
+            (Do::ImportLabels, ..) => return self.ask_for_labels(window, cx),
+            (Do::AddTextTrack, ..) => {
+                let row = board.note_rows();
+                let edit = Ok(board.add_note_row());
+                self.take(edit, window, cx);
+                self.note_row = row;
+                return;
+            }
+            (Do::RenameTextTrack, ..) => return self.ask_for_note_row(self.note_row, window, cx),
+            (Do::DeleteTextTrack, ..) => {
+                let edit = Ok(board.delete_note_row(self.note_row));
+                self.select_note(None, window, cx);
+                return self.take(edit, window, cx);
             }
             (Do::AddTrack, ..) => Ok(board.add_track()),
             (Do::AddFunction, ..) => return self.ask_for_functions(window, cx),
@@ -541,6 +579,36 @@ impl Shows {
         });
     }
 
+    fn colour_steps(
+        &mut self,
+        id: FunctionId,
+        steps: &BTreeSet<usize>,
+        colour: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_typing(cx);
+        let Some(board) = self.board.as_ref().filter(|_| !self.is_operating) else { return };
+        // With what was just typed.
+        let board = Board { show: self.session.read(cx).ahead(), ..board.clone() };
+        if let Some(edit) = board.colour_steps(id, steps, colour) {
+            self.session.update(cx, |session, cx| session.edit(edit.label, edit.commands, cx));
+        }
+    }
+
+    fn ask_for_note_colour(&self, spot: NoteSpot, window: &mut Window, cx: &mut Context<Self>) {
+        let note = self.board.as_ref().and_then(|board| board.note(spot));
+        let now = note.and_then(|note| note.colour).unwrap_or(0xff_ffff);
+        let this = cx.weak_entity();
+        pick_colour(tr!("Colour of the text"), now, window, cx, move |colour, cx| {
+            // Something else can be selected once others change the show.
+            _ = this.update(cx, |this, cx| {
+                if this.note == Some(spot) {
+                    this.colour_note(Some(colour), cx);
+                }
+            });
+        });
+    }
+
     fn ask_for_item_times(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         let Some(look) = self.look(spot) else { return };
         let Some((board, item)) =
@@ -579,6 +647,11 @@ impl Shows {
     }
 
     pub(super) fn tools(&self, cx: &mut Context<Self>) -> Tools {
+        let time = self.draw_clock(cx).into_any_element();
+        let [colour, times] = match self.note {
+            Some(_) => [tr!("Text colour…"), tr!("Edit text…")],
+            None => [tr!("Item colour…"), tr!("Item times…")],
+        };
         let button = |id, icon, name: &'static str, what: Do| {
             let place = match what {
                 Do::Play | Do::Copy | Do::Paste | Do::Delete => TIMELINE,
@@ -600,7 +673,6 @@ impl Shows {
         let play =
             if plays { (tr!("Pause"), QlcIcon::Pause) } else { (tr!("Play"), QlcIcon::Play) };
         let has_show = self.board.is_some();
-        let text = clock(self.cursor, runs);
         let (to_items, snaps_to_items) = (tr!("Snap to items"), settings(cx).snaps_to_items);
         let add = [
             button("add-function", QlcIcon::Add, tr!("Add function"), Do::AddFunction),
@@ -624,32 +696,6 @@ impl Shows {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.act_on(Do::SnapToItems, window, cx);
                 }));
-        let time = div()
-            .relative()
-            .child(
-                number(text.clone())
-                    .id("show-time")
-                    .test_support()
-                    .role(Role::Timer)
-                    .aria_label(text)
-                    .w(rems(7.0))
-                    .text_center()
-                    .text_lg(),
-            )
-            // Below the time, so that nothing moves when the show pauses.
-            .children(is_paused.then(|| {
-                div()
-                    .id("show-paused")
-                    .test_support()
-                    .absolute()
-                    .top(rems(1.4))
-                    .w_full()
-                    .text_center()
-                    .text_xs()
-                    .line_height(rems(0.8))
-                    .text_color(colours(cx).live_ink)
-                    .child(tr!("Paused"))
-            }));
         let grid = div().id("show-grid").test_support().w(rems(7.0)).child(
             Select::new(&self.grid)
                 .small()
@@ -664,11 +710,11 @@ impl Shows {
             copy: button("copy-item", QlcIcon::Copy, tr!("Copy"), Do::Copy),
             paste: button("paste-item", QlcIcon::Paste, tr!("Paste"), Do::Paste),
             delete: button("delete-item", QlcIcon::Delete, tr!("Delete"), Do::Delete),
-            colour: button("item-colour", QlcIcon::Colour, tr!("Item colour…"), Do::Colour),
+            colour: button("item-colour", QlcIcon::Colour, colour, Do::Colour),
             lock: button("lock-item", lock.1, lock.0, Do::Lock),
-            times: button("item-times", QlcIcon::Speed, tr!("Item times…"), Do::Times),
+            times: button("item-times", QlcIcon::Speed, times, Do::Times),
             snap: [snap, snap_items],
-            time: time.into_any_element(),
+            time,
             play: [
                 button("stop-show", QlcIcon::Stop, tr!("Stop"), Do::Stop),
                 button("play-show", play.1, play.0, Do::Play),
@@ -713,6 +759,7 @@ impl Shows {
                     this.menu = None;
                     this.open_editor(window, cx);
                     this.reveal_selected(window, cx);
+                    this.show_menu_step(window, cx);
                 });
             this.menu = Some((opened.downgrade(), closed));
         });
@@ -749,6 +796,17 @@ impl Shows {
                 Box::new(Change(Do::Times)),
                 !page.can(Do::Times),
             );
+        let steps = page.menu_steps(id, cx);
+        let colour = page.board.as_ref().and_then(|board| board.colour_of_steps(id, &steps));
+        if let Some(now) = colour.filter(|_| page.can(Do::Colour)) {
+            let this = this.clone();
+            return menu.separator().submenu(tr!("Step colour"), window, cx, move |menu, _, _| {
+                let (this, steps) = (this.clone(), steps.clone());
+                colour_menu(menu, tr!("Step colour"), now, move |colour, cx| {
+                    this.update(cx, |this, cx| this.colour_steps(id, &steps, colour, cx));
+                })
+            });
+        }
         if !is_audio {
             return menu;
         }

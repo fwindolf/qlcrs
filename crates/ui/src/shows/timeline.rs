@@ -1,5 +1,6 @@
 //! The tracks, their items and the cursor, and what the mouse does with them.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,14 +12,16 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{FOREVER, TimelineItem};
+use qlcrs_core::{FOREVER, FunctionId, TimelineItem};
 use qlcrs_language::tr;
 
 use super::edits::{Look, Spot};
+use super::notes::NoteSpot;
 use super::scale::{Line, clock};
 use super::tools::{Change, Do, PAGE, TIMELINE};
 use super::{Shows, Wave};
 use crate::console::notches;
+use crate::functions::steps::StepsEditor;
 use crate::icons::QlcIcon;
 use crate::settings::{Skin, settings};
 use crate::shared::duration;
@@ -74,14 +77,23 @@ pub(super) enum Held {
     },
     /// A text above the tracks.
     Note {
-        /// Where it starts.
-        from: u32,
+        from: NoteSpot,
         /// Where the button went down.
         at: Point<Pixels>,
         /// The time there, from the start of the text.
         grip: u32,
-        /// Where it starts now, once it was moved.
-        to: Option<u32>,
+        /// Where it is now, once it was moved.
+        to: Option<NoteSpot>,
+    },
+    /// The end of a text that covers a range.
+    NoteEnd {
+        spot: NoteSpot,
+        /// Where the button went down.
+        at: Point<Pixels>,
+        /// How much time was between the button and the end.
+        rest: u32,
+        /// Where it ends now, once that was moved.
+        end: Option<u32>,
     },
 }
 
@@ -239,6 +251,7 @@ impl Shows {
                 self.open_editor(window, cx);
                 self.reveal_selected(window, cx);
             }
+            self.menu_step = self.look(spot).and_then(|look| look.step_at(ms));
             return;
         }
         self.track = track.or(self.track);
@@ -290,7 +303,10 @@ impl Shows {
         let at = match self.held.as_ref()? {
             Held::Cursor { at, .. } => at,
             // One that is locked, or not moved yet, has no start.
-            Held::Item { at, start, .. } | Held::Note { at, to: start, .. } => start.map(|_| at)?,
+            Held::Item { at, start, .. } | Held::NoteEnd { at, end: start, .. } => {
+                start.map(|_| at)?
+            }
+            Held::Note { at, to, .. } => to.map(|_| at)?,
         };
         let bounds = self.scroll.bounds();
         let edge = EDGE.to_pixels(window.rem_size());
@@ -347,36 +363,74 @@ impl Shows {
 
     fn drag(&mut self, to: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let ms = self.time_at(to.x, window);
-        let (at, grip, before, length, item) = match &self.held {
+        let (at, grip, is_moving, length, item) = match &self.held {
             None => return,
             Some(Held::Cursor { .. }) => return self.move_cursor(ms, cx),
             Some(Held::Item { item, .. }) if item.is_locked => return,
             Some(Held::Item { spot, at, grip, start, .. }) => {
                 let Some(look) = self.look(*spot) else { return };
-                (*at, *grip, *start, shown_end(look) - look.start, Some(*spot))
+                (*at, *grip, start.is_some(), shown_end(look) - look.start, Some(*spot))
             }
-            Some(Held::Note { at, grip, to, .. }) => (*at, *grip, *to, 0, None),
+            Some(Held::Note { at, grip, to, .. }) => {
+                (*at, *grip, to.is_some(), self.held_note().map_or(0, |(_, length)| length), None)
+            }
+            Some(Held::NoteEnd { at, end, .. }) => (*at, 0, end.is_some(), 0, None),
         };
-        if before.is_none() && (to.x - at.x).abs() < px(SLIP) {
+        // Only a text can go to another row.
+        let row = match &self.held {
+            Some(Held::Note { from, .. }) => {
+                let rows = (to.y - at.y) / LOW_TRACK.to_pixels(window.rem_size());
+                let last = self.board.as_ref().map_or(0, |board| board.note_rows() - 1);
+                (from.row as f32 + rows).round().clamp(0.0, last as f32) as usize
+            }
+            _ => 0,
+        };
+        let is_other_row = matches!(&self.held, Some(Held::Note { from, .. }) if from.row != row);
+        if !is_moving && !is_other_row && (to.x - at.x).abs() < px(SLIP) {
             return;
         }
         let board = self.board.as_ref().filter(|_| settings(cx).snaps_to_items);
         let edges = board.map(|board| {
             let mut edges = board.edges(item);
+            if let Some((spot, length)) = self.held_note() {
+                // Nothing snaps to itself.
+                let own = [spot.start, spot.start.saturating_add(length)];
+                edges.retain(|edge| !own.contains(edge));
+            }
             edges.extend(self.times_of_changes(item, cx));
             edges.push(self.cursor);
             if let Some(Held::Note { .. }) = &self.held {
                 // Two texts cannot start at the same time.
-                edges.retain(|edge| board.note(*edge).is_none());
+                edges.retain(|&start| board.note(NoteSpot { row, start }).is_none());
             }
             edges
         });
-        let place = ms.saturating_sub(grip);
-        let now = self.snapped(place, length, &edges.unwrap_or_default());
-        if let Some(Held::Item { start, .. } | Held::Note { to: start, .. }) = &mut self.held {
-            *start = Some(now);
+        let place = match &self.held {
+            Some(Held::NoteEnd { rest, .. }) => ms.saturating_add(*rest),
+            _ => ms.saturating_sub(grip),
+        };
+        let now = match &self.held {
+            // Only to another row, so its time stays.
+            Some(Held::Note { from, .. }) if is_other_row && (to.x - at.x).abs() < px(SLIP) => {
+                from.start
+            }
+            _ => self.snapped(place, length, &edges.unwrap_or_default()),
+        };
+        match &mut self.held {
+            Some(Held::Item { start, .. } | Held::NoteEnd { end: start, .. }) => *start = Some(now),
+            Some(Held::Note { to, .. }) => *to = Some(NoteSpot { row, start: now }),
+            _ => {}
         }
         cx.notify();
+    }
+
+    /// The text that the mouse holds, and how long it lasts.
+    fn held_note(&self) -> Option<(NoteSpot, u32)> {
+        let (Held::Note { from: spot, .. } | Held::NoteEnd { spot, .. }) = self.held.as_ref()?
+        else {
+            return None;
+        };
+        Some((*spot, self.board.as_ref()?.note(*spot)?.length))
     }
 
     fn drop_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -388,6 +442,10 @@ impl Shows {
             let edit = self.board.as_ref().map_or(Ok(None), |board| board.move_note(from, to));
             return self.take_note(edit, Some(to), window, cx);
         }
+        if let Held::NoteEnd { spot, end: Some(end), .. } = held {
+            let edit = self.end_note(spot, end);
+            return self.take_note(Ok(edit), Some(spot), window, cx);
+        }
         let Held::Item { spot, grip, start, .. } = held else { return };
         if let Some(start) = start {
             let edit = self.board.as_ref().map_or(Ok(None), |board| board.move_item(spot, start));
@@ -397,13 +455,41 @@ impl Shows {
             return self.take(edit, window, cx);
         }
         self.reveal_selected(window, cx);
-        // A click on a step shows it in the editor.
-        let Some(look) = self.look(spot).cloned() else { return };
+        self.select_step_at(spot, grip, window, cx);
+    }
+
+    /// Shows the step in the editor that was clicked.
+    fn select_step_at(&self, spot: Spot, grip: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(look) = self.look(spot) else { return };
         let step = look.step_at(look.start.saturating_add(grip));
-        let steps = self.editor.as_ref().and_then(|(_, editor)| editor.steps());
-        if let Some((step, steps)) = step.zip(steps.cloned()) {
-            steps.update(cx, |steps, cx| steps.select_step(step, window, cx));
+        if let Some((step, steps)) = step.zip(self.steps()) {
+            steps.clone().update(cx, |steps, cx| steps.select_step(step, window, cx));
         }
+    }
+
+    /// After a menu, the editor shows the step that it was about. Several that are selected stay so if it is one of them.
+    pub(super) fn show_menu_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((step, steps)) = self.menu_step.take().zip(self.steps()) else { return };
+        if !steps.read(cx).selected(cx).contains(&step) {
+            steps.clone().update(cx, |steps, cx| steps.select_step(step, window, cx));
+        }
+    }
+
+    /// The steps that the menu is about: the one that was clicked, and the others that are selected with it.
+    pub(super) fn menu_steps(&self, id: FunctionId, cx: &App) -> BTreeSet<usize> {
+        // The editor can still be the one of another item.
+        let editor = self.editor.as_ref().filter(|(of, _)| *of == id);
+        let steps = editor.and_then(|(_, editor)| editor.steps());
+        let selected = steps.map(|steps| steps.read(cx).selected(cx)).unwrap_or_default();
+        match self.menu_step {
+            Some(step) if !selected.contains(&step) => [step].into(),
+            _ => selected,
+        }
+    }
+
+    /// The editor for the steps of the selected item.
+    fn steps(&self) -> Option<&Entity<StepsEditor>> {
+        self.editor.as_ref().and_then(|(_, editor)| editor.steps())
     }
 
     fn follow_pointer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -449,7 +535,7 @@ impl Shows {
             }
             _ => None,
         };
-        let last_note = timeline.and_then(|it| it.notes.keys().next_back().copied()).unwrap_or(0);
+        let last_note = self.board.as_ref().map_or(0, |board| board.end_of_notes());
         let end = ends.max().unwrap_or(0).max(last_note).max(self.cursor).max(dragged.unwrap_or(0));
         let width = self.scale.x(end) + ROOM;
         let height = track_height(cx) * self.looks.len() as f32;
@@ -531,7 +617,7 @@ impl Shows {
                     .flex_1()
                     .min_w_0()
                     .child(self.draw_ruler(lines, plays, cx))
-                    .child(self.draw_notes(has_tooltips, plays, cx))
+                    .child(self.draw_notes(shown, has_tooltips, plays, cx))
                     .child(area),
             )
     }
@@ -690,7 +776,7 @@ impl Shows {
             .border_color(colours(cx).line)
             .bg(colours(cx).surface)
             .child(corner)
-            .child(self.draw_note_header(cx))
+            .child(self.draw_note_headers(has_tooltips, cx))
             .child(
                 div()
                     .id("show-headers")
@@ -913,7 +999,12 @@ impl Shows {
                     div().id(SharedString::from(id)).test_support().absolute().size_full()
                 })
             }))
-            .child(self.draw_inside(look.clone(), sound, step, ink, cx).absolute().size_full())
+            .child(
+                self.draw_inside(look.clone(), sound, step, is_muted, ink, cx)
+                    .absolute()
+                    .size_full(),
+            )
+            .children(item.and_then(|item| self.draw_marks(item, look)))
             .children(edge)
             .child(
                 h_flex()
@@ -953,12 +1044,15 @@ impl Shows {
         look: Arc<Look>,
         sound: Option<Sounding>,
         selected: Option<usize>,
+        is_muted: bool,
         ink: Rgba,
         cx: &App,
     ) -> Canvas<()> {
         let scale = self.scale;
         // The name of the item needs the only line there is.
         let has_labels = !settings(cx).has_low_tracks;
+        let edge = colours(cx).edge;
+        let strength = if is_muted { OFF } else { 1.0 };
         canvas(
             |_, _, _| {},
             move |bounds, (), window, cx| {
@@ -995,12 +1089,26 @@ impl Shows {
                     ends.for_each(|at| window.paint_quad(fill(down(at), line)));
                 }
                 let text_size = rems(0.7).to_pixels(window.rem_size());
+                // The name of the item stays on the colour of the item.
+                let name =
+                    if has_labels { rems(1.3).to_pixels(window.rem_size()) } else { px(0.0) };
                 for (index, step) in look.steps.iter().enumerate() {
                     let (from, to) = (x(step.start), x(step.end));
                     let past = x(step.end.saturating_add(step.fade_out));
                     if !is_visible(from, past) {
                         continue;
                     }
+                    let ink = match step.colour.map(|colour| rgb(colour).opacity(strength)) {
+                        Some(colour) => {
+                            let top = point(from, bounds.top() + name);
+                            let area = Bounds::from_corners(top, point(to, bounds.bottom()));
+                            window.paint_quad(fill(area, colour));
+                            // It keeps a colour visible that is like the ground.
+                            window.paint_quad(gpui_kit::outline(area, edge, BorderStyle::Solid));
+                            if strength < 1.0 { ink } else { readable_on(colour) }
+                        }
+                        None => ink,
+                    };
                     let mut fade = |start: Pixels, end: Pixels, tops: (Pixels, Pixels)| {
                         if end - start < px(SHORT * factor) {
                             return;

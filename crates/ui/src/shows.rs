@@ -1,6 +1,7 @@
 //! Functions on a timeline, as the show manager of QLC+ 4 has them. What belongs to the selected item
 //! opens below it.
 
+mod clock;
 pub(crate) mod edits;
 pub(crate) mod lengths;
 mod modern;
@@ -16,6 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{Disableable as _, v_flex};
@@ -26,8 +28,10 @@ use qlcrs_core::{
 };
 use qlcrs_language::{heard, tr, translate};
 
+use self::clock::TimeOf;
 use self::edits::{Board, Edit, Look, OVERLAPS, Spot};
 use self::lengths::measure;
+use self::notes::NoteSpot;
 use self::scale::Scale;
 use self::timeline::Held;
 pub use self::tools::bindings;
@@ -80,6 +84,8 @@ pub struct Shows {
     bpm: Entity<NumberField>,
     scale: Scale,
     scroll: ScrollHandle,
+    /// Up and down through the rows with texts.
+    note_scroll: ScrollHandle,
     /// Where the next function goes and where it plays from, in milliseconds.
     cursor: u32,
     /// The user moved the cursor while the show was paused.
@@ -97,12 +103,19 @@ pub struct Shows {
     menu: Option<(WeakEntity<PopupMenu>, Subscription)>,
     /// Items have no number of their own, so the item itself tells where it is later.
     selected: Option<(Spot, TimelineItem)>,
-    /// Where the selected text starts.
-    note: Option<u32>,
+    /// The selected text.
+    note: Option<NoteSpot>,
+    /// The track for new texts.
+    note_row: usize,
+    /// For the clock, while a time is typed there.
+    time: Entity<InputState>,
+    types_time: Option<TimeOf>,
     snaps: bool,
     held: Option<Held>,
     /// The editor opened below the pointer with a click, and the next one may still belong to that.
     has_just_opened: bool,
+    /// The step that the menu is about.
+    menu_step: Option<usize>,
     /// Where the pointer is while the timeline scrolls for a drag, and what scrolls it.
     edge: Option<(Point<Pixels>, Task<()>)>,
     /// How far the timeline was scrolled when a drag began.
@@ -143,6 +156,7 @@ impl Shows {
             cx.notify();
         });
         let set = on_change(cx, Self::hear_settings);
+        let (time, time_typed) = clock::field(window, cx);
         let mut this = Self {
             session,
             focus: cx.focus_handle(),
@@ -158,6 +172,7 @@ impl Shows {
             bpm,
             scale: Scale::default(),
             scroll: ScrollHandle::new(),
+            note_scroll: ScrollHandle::new(),
             cursor: 0,
             is_moved: false,
             track: None,
@@ -167,9 +182,13 @@ impl Shows {
             menu: None,
             selected: None,
             note: None,
+            note_row: 0,
+            time,
+            types_time: None,
             snaps: false,
             held: None,
             has_just_opened: false,
+            menu_step: None,
             edge: None,
             view_before: px(0.0),
             turned: 0.0,
@@ -178,7 +197,7 @@ impl Shows {
             waves: BTreeMap::new(),
             drawn: (shown_picture(cx), marked_changes(cx)),
             _measures: Task::ready(()),
-            _subscriptions: vec![show_chosen, grid_chosen, typed, changed, set],
+            _subscriptions: vec![show_chosen, grid_chosen, typed, time_typed, changed, set],
         };
         this.load(window, cx);
         this
@@ -191,7 +210,7 @@ impl Shows {
         let is_operating = session.now().live.operating;
         let was_operating = std::mem::replace(&mut self.is_operating, is_operating);
         if is_operating {
-            self.held.take_if(|held| matches!(held, Held::Item { .. } | Held::Note { .. }));
+            self.held.take_if(|held| !matches!(held, Held::Cursor { .. }));
         }
         if session.opened != self.opened {
             // The same numbers mean other functions now.
@@ -229,8 +248,10 @@ impl Shows {
         if id != before {
             self.start_over();
         }
-        let lengths = self.board.take().map(|board| board.lengths).unwrap_or_default();
+        let old = self.board.take();
+        let lengths = old.as_ref().map(|board| board.lengths.clone()).unwrap_or_default();
         self.board = id.map(|id| Board { show, id, lengths });
+        self.keep_note(old.as_ref());
         self.after_change(window, cx);
         self.measure(cx);
     }
@@ -243,8 +264,26 @@ impl Shows {
         self.is_track_chosen = false;
         self.selected = None;
         self.note = None;
+        self.note_row = 0;
+        self.types_time = None;
         self.held = None;
         self.scroll.set_offset(Point::default());
+        self.note_scroll.set_offset(Point::default());
+    }
+
+    /// A text is known by its place, which can belong to one of another track once tracks came or went.
+    fn keep_note(&mut self, old: Option<&Board>) {
+        let Some((board, old)) = self.board.as_ref().zip(old) else { return };
+        let is_same = |spot: NoteSpot| {
+            old.note_rows() == board.note_rows()
+                || old.note(spot).is_none_or(|note| board.note(spot) == Some(note))
+        };
+        self.note = self.note.filter(|spot| is_same(*spot));
+        self.types_time.take_if(|of| matches!(of, TimeOf::Note(spot) if !is_same(*spot)));
+        self.held.take_if(|held| match held {
+            Held::Note { from: spot, .. } | Held::NoteEnd { spot, .. } => !is_same(*spot),
+            _ => false,
+        });
     }
 
     fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -270,9 +309,14 @@ impl Shows {
                 None => self.held = None,
             }
         }
-        let has_note = |start: &u32| timeline.notes.contains_key(start);
-        self.note = self.note.filter(has_note);
-        self.held.take_if(|held| matches!(held, Held::Note { from, .. } if !has_note(from)));
+        let has_note = |spot: NoteSpot| board.note(spot).is_some();
+        self.note = self.note.filter(|spot| has_note(*spot));
+        self.note_row = self.note_row.min(board.note_rows() - 1);
+        self.scroll_to_row(self.note_row, window, cx);
+        self.held.take_if(|held| match held {
+            Held::Note { from: spot, .. } | Held::NoteEnd { spot, .. } => !has_note(*spot),
+            _ => false,
+        });
         let (id, grid) = (board.id, grid_of(timeline));
         let bpm = u32::from(timeline.tempo.first.bpm.rounded());
         show_choice(&self.shows, &id, window, cx);
@@ -359,6 +403,7 @@ impl Shows {
     }
 
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {
+        self.take_time(cx);
         self.bpm.update(cx, |field, cx| field.finish(cx));
         if let Some((_, editor)) = &self.editor {
             editor.finish_typing(cx);

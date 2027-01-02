@@ -371,7 +371,7 @@
       "tempo": "Time or Beats. With Beats, all times are numbers of beats.",
       "blend": "Normal, Mask, Add or Subtract.",
       "scene": "The scene with the channels that the steps set. Needed.",
-      "steps": "List of {values, fade_in, fade_out, duration, note}, with `values` like those of a scene. The duration has the fade in in it.",
+      "steps": "List of {values, fade_in, fade_out, duration, note, colour}, with `values` like those of a scene. The duration has the fade in in it. The colour, such as \"#ff8800\", is only for the timeline of a show.",
       "order": "Loop, Once, PingPong or Random.",
       "backward": "true or false.",
       "fade_in_from": "Where the time comes from: Step (each step has its own), Common (that of this function) or Function (that of the function in the step). Times in the steps set it to Step.",
