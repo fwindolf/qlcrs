@@ -27,10 +27,10 @@ use gpui_kit::{
 use qlcrs_api::Request;
 use qlcrs_core::{
     Alias, Audio, BeatSource, Beats, Bpm, Capability, ChannelDef, ChannelGroup, ChannelsGroup,
-    ChannelsGroupId, Chaser, Colour, Command, DefKey, FOREVER, Fixture, FixtureDef, FixtureGroup,
-    FixtureId, FixtureMode, Function, FunctionId, FunctionKind, GenericMode, GroupHead, GroupId,
-    GroupInput, LiveAction, Merge, Modifier, NewFixtures, PatternRef, Scene, Script, Show, Shows,
-    Timeline, Timing, Video, VideoView,
+    ChannelsGroupId, Chaser, Colour, Command, DefKey, Drives, FOREVER, Fixture, FixtureDef,
+    FixtureGroup, FixtureId, FixtureMode, Function, FunctionId, FunctionKind, GenericMode,
+    GroupHead, GroupId, GroupInput, LiveAction, Merge, Modifier, NewFixtures, PatternRef, Scene,
+    Script, SelectionGroup, Show, Shows, Timeline, Timing, Video, VideoView,
 };
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
@@ -64,6 +64,7 @@ pub fn tests() -> Vec<Test> {
         switch_areas,
         functions_by_type,
         search_functions,
+        search_functions_by_effect,
         new_function,
         edit_function_from_list,
         rename_function,
@@ -78,6 +79,9 @@ pub fn tests() -> Vec<Test> {
         scene_untick_channel,
         scene_channel_for_same_type,
         scene_value_for_same_type,
+        scene_value_for_all_fixtures,
+        scene_selection_groups,
+        scene_hide_unused_channels,
         scene_tick_all,
         scene_keeps_empty_fixtures,
         scene_fader,
@@ -501,6 +505,55 @@ fn search_functions() {
         screen.click("search", cx);
         cx.update_window(screen.window, |_, window, cx| window.input("palet", cx)).unwrap();
         assert_eq!(listed(screen, cx), [true, false]);
+    });
+}
+
+/// Makes a colour lamp of the front light, with the dimmer as its last channel. Without the library
+/// it has only dimmers.
+fn colour_the_front(screen: &Screen, cx: &mut TestAppContext) {
+    let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+    let mut def = (*show.definitions[&show.fixtures[&FRONT].def]).clone();
+    let colours = [Colour::Red, Colour::Green, Colour::Blue, Colour::White];
+    for (channel, colour) in def.channels.iter_mut().zip(colours) {
+        channel.name = format!("{colour:?}");
+        channel.colour = Some(colour);
+    }
+    apply(screen, vec![Command::PutDefinition(def.into())], cx);
+    screen.wait(cx, |session| {
+        session.now().show.channel(FRONT, 0).is_some_and(|channel| channel.colour.is_some())
+    });
+}
+
+fn search_functions_by_effect() {
+    in_window("story-search-effect", |screen, cx| {
+        colour_the_front(screen, cx);
+        let show = screen.session.read_with(cx, |session, _| session.now().show.clone());
+        let mut blank = show.functions[&PALETTES].clone();
+        blank.name = "Blank".into();
+        blank.kind = FunctionKind::Scene(Scene::default());
+        let mut effect = show.functions[&EFFECT].clone();
+        let FunctionKind::Efx(efx) = &mut effect.kind else { panic!() };
+        efx.fixtures[0].drives = Drives::Position;
+        efx.fixtures[1].drives = Drives::Colour;
+        let commands =
+            vec![Command::PutFunction(EFFECT, effect), Command::PutFunction(BLANK, blank)];
+        apply(screen, commands, cx);
+        screen.wait(cx, |session| session.now().show.functions.contains_key(&BLANK));
+        let shown = |cx: &mut TestAppContext| {
+            [PALETTES, LOOP, EFFECT, BLANK].map(|id| is_there(screen, row(id), cx))
+        };
+        // The chaser changes colours through its scene.
+        for (search, wanted) in [
+            ("#col", [true, true, true, false]),
+            ("#POS", [false, false, true, false]),
+            ("#col pal", [true, false, false, false]),
+            ("#col blank", [false; 4]),
+        ] {
+            screen.click("search", cx);
+            screen.press(&["main-a"], cx);
+            screen.write(search, cx);
+            assert_eq!(shown(cx), wanted, "{search}");
+        }
     });
 }
 
@@ -1061,6 +1114,153 @@ fn scene_channel_for_same_type() {
                 assert_eq!(value(session, (DIMMERS, 2)), None, "another type");
             });
         }
+    });
+}
+
+fn scene_value_for_all_fixtures() {
+    in_editor("story-value-all", |screen, cx| {
+        colour_the_front(screen, cx);
+        let dimmers = [(FRONT, 4), (TWIN, 4), (DIMMERS, 0)];
+        let all = |wanted: fn(u8) -> bool| {
+            move |session: &Session| {
+                let values = dimmers.map(|at| value(session, at));
+                values.iter().all(|it| *it == values[0]) && values[0].is_some_and(wanted)
+            }
+        };
+        let both = Modifiers { shift: true, ..CTRL };
+        let fader = center(screen, SharedString::from(channel("fader", dimmers[0])), cx);
+        let up = |by: f32| fader - point(px(0.0), px(by));
+        pull(screen, fader, &[up(50.0)], both, cx);
+        // More than Shift alone would make of it.
+        screen.wait(cx, all(|value| value > 10));
+        screen.press(&["main-shift-home"], cx);
+        screen.wait(cx, all(|value| value == 255));
+        screen.press(&["main-shift-down"], cx);
+        screen.wait(cx, all(|value| value == 254));
+        click_with(screen, channel("value", dimmers[0]), Modifiers::none(), cx);
+        screen.write("30", cx);
+        screen.press(&["main-shift-up"], cx);
+        screen.wait(cx, all(|value| value == 31));
+        screen.press(&["main-shift-down"], cx);
+        screen.wait(cx, all(|value| value == 30));
+        screen.write("32", cx);
+        screen.press(&["main-shift-enter"], cx);
+        screen.wait(cx, all(|value| value == 32));
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!(value(session, (DIMMERS, 1)), None, "only one of its dimmers");
+        });
+        click_with(screen, channel("tick", dimmers[0]), both, cx);
+        screen.wait(cx, move |session| dimmers.iter().all(|at| value(session, *at).is_none()));
+    });
+}
+
+fn scene_selection_groups() {
+    in_editor("story-selection-groups", |screen, cx| {
+        colour_the_front(screen, cx);
+        let groups = |session: &Session| session.now().show.selection_groups.clone();
+        let group = |name: &str| SharedString::from(format!("selection-{name}"));
+        let add = |name: &str, cx: &mut TestAppContext| {
+            screen.click("new-selection", cx);
+            screen.write(name, cx);
+            screen.press(&["enter"], cx);
+        };
+        screen.click(("strip", FRONT.0 as usize), cx);
+        let dimmers = center(screen, ("strip", DIMMERS.0 as usize), cx);
+        click_by_hand(screen, dimmers, CTRL, cx);
+        add("This is far too long", cx);
+        screen.settle(cx);
+        assert!(is_there(screen, "refused", cx));
+        screen.press(&["main-a"], cx);
+        screen.write("Odd", cx);
+        screen.press(&["enter"], cx);
+        let odd = SelectionGroup { name: "Odd".into(), fixtures: [FRONT, DIMMERS].into() };
+        screen.wait(cx, move |session| groups(session) == [odd.clone()]);
+
+        // A change of one of them changes both after another selection.
+        screen.click(("strip", TWIN.0 as usize), cx);
+        screen.click(group("Odd"), cx);
+        type_value(screen, (FRONT, 4), "77", cx);
+        screen.wait(cx, |session| value(session, (DIMMERS, 0)) == Some(77));
+        screen.session.read_with(cx, |session, _| assert_eq!(value(session, (TWIN, 4)), None));
+
+        // What is still typed is only for what was selected.
+        screen.click(("strip", TWIN.0 as usize), cx);
+        click_with(screen, channel("value", (TWIN, 4)), Modifiers::none(), cx);
+        screen.write("99", cx);
+        screen.click(group("Odd"), cx);
+        screen.wait(cx, |session| value(session, (TWIN, 4)) == Some(99));
+        screen.press(&["enter"], cx);
+        screen.settle(cx);
+        screen.session.read_with(cx, |session, _| {
+            assert_eq!([(FRONT, 4), (DIMMERS, 0)].map(|at| value(session, at)), [Some(77); 2]);
+        });
+
+        // Another scene without one of them selects the rest, and the group stays whole.
+        let mut only = screen
+            .session
+            .read_with(cx, |session, _| session.now().show.functions[&PALETTES].clone());
+        only.name = "Only".into();
+        only.kind = FunctionKind::Scene(Scene {
+            values: [(DIMMERS, Default::default()), (TWIN, Default::default())].into(),
+            ..Scene::default()
+        });
+        apply(screen, vec![Command::PutFunction(BLANK, only)], cx);
+        screen.wait(cx, |session| session.now().show.functions.contains_key(&BLANK));
+        screen.click(row(BLANK), cx);
+        screen.click(group("Odd"), cx);
+        type_value(screen, (DIMMERS, 0), "5", cx);
+        screen.wait(cx, |session| {
+            let scene = session.now().show.functions[&BLANK].scene().unwrap();
+            scene.values[&DIMMERS].get(&0) == Some(&5) && scene.values[&TWIN].is_empty()
+        });
+
+        // There is room for four.
+        for name in ["Two", "Three", "Four"] {
+            add(name, cx);
+            screen.wait(cx, move |session| {
+                groups(session).last().is_some_and(|group| group.name == name)
+            });
+        }
+        screen.click("new-selection", cx);
+        assert!(!is_there(screen, "asked-name", cx));
+        // The faders stay where they are, also when the line above them is full.
+        let strip = ("strip", DIMMERS.0 as usize);
+        let before = center(screen, strip, cx);
+        screen.click(strip, cx);
+        assert_eq!(center(screen, strip, cx).y, before.y);
+        screen.press(&["main-z"], cx);
+        screen.wait(cx, move |session| groups(session).len() == 3);
+    });
+}
+
+fn scene_hide_unused_channels() {
+    in_editor("story-hide-unused", |screen, cx| {
+        let shown = |cx: &mut TestAppContext| {
+            [(FRONT, 0), (FRONT, 1), (FRONT, 4), (DIMMERS, 0)]
+                .map(|at| is_there(screen, SharedString::from(channel("fader", at)), cx))
+        };
+        assert_eq!(shown(cx), [true; 4]);
+        type_value(screen, (FRONT, 4), "20", cx);
+        screen.wait(cx, |session| value(session, (FRONT, 4)) == Some(20));
+        screen.click("hide-unused", cx);
+        assert_eq!(shown(cx), [false, true, true, false]);
+        assert!(is_there(screen, ("strip", DIMMERS.0 as usize), cx), "its fixture stays");
+        // Tab goes to the next one that is there.
+        click_with(screen, channel("value", (FRONT, 1)), Modifiers::none(), cx);
+        screen.press(&["tab"], cx);
+        screen.write("21", cx);
+        screen.press(&["enter"], cx);
+        screen.wait(cx, |session| value(session, (FRONT, 4)) == Some(21));
+        screen.session.read_with(cx, |session, _| assert_eq!(value(session, (FRONT, 2)), None));
+        // What is unticked now stays, so that a second click ticks it again and not its neighbour.
+        let tick = center(screen, SharedString::from(channel("tick", (FRONT, 1))), cx);
+        for wanted in [None, Some(9)] {
+            click_by_hand(screen, tick, Modifiers::none(), cx);
+            screen.wait(cx, move |session| value(session, (FRONT, 1)) == wanted);
+            assert_eq!(shown(cx), [false, true, true, false]);
+        }
+        screen.click("hide-unused", cx);
+        assert_eq!(shown(cx), [true; 4]);
     });
 }
 

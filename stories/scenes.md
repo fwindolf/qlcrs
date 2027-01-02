@@ -13,6 +13,9 @@ In QLC+ 5: `SceneEditor.qml`, `BottomPanel.qml`, `LeftPanel.qml`, `ColorTool*.qm
 | scene-untick-channel | 4 5 | clears the tick of a channel | the scene never touches it, whatever else plays |
 | scene-channel-for-same-type | own | holds Ctrl and ticks or unticks a channel | it changes for all fixtures of the same type and mode in the scene, and only for them |
 | scene-value-for-same-type | own | holds Ctrl and pulls a fader, types a value with Ctrl+Enter, changes it there with Ctrl and the arrow keys, or uses the keys of the fader | the value changes for all fixtures of the same type and mode in the scene, and only for them |
+| scene-value-for-all-fixtures | own | does the same with Ctrl+Shift, or Ctrl+Shift+Enter for a typed value | the value changes for all fixtures in the scene that have such a channel, also of other types |
+| scene-selection-groups | own | keeps the selected fixtures as a group with a name, and clicks on the name later, also in another scene | the fixtures of the group that are in the scene are selected |
+| scene-hide-unused-channels | own | ticks "Hide unused channels" | only the channels that the scene sets have a fader, still fixture by fixture |
 | scene-tick-all | 4 5 | ticks or clears all channels of the selected fixtures | all of them change |
 | scene-channel-groups | 4 | ticks a channel group in the scene | its fixtures are added and its channels ticked |
 | scene-channel-group-fader | 4 | moves the fader of a channel group | all its channels have that value |

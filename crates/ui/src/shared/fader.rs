@@ -41,13 +41,33 @@ pub fn stepped(value: u8, key: &str) -> Option<u8> {
     Some(value.clamp(0, 255) as u8)
 }
 
+/// How far a change goes beyond its own channel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reach {
+    /// To the selected fixtures.
+    Selected,
+    /// To all fixtures of exactly the same type and mode.
+    SameType,
+    /// To all fixtures of the scene that have such a channel, whatever their type.
+    AllFixtures,
+}
+
+impl Reach {
+    pub fn of(modifiers: Modifiers, cx: &App) -> Self {
+        match (modifiers.secondary(cx), modifiers.shift) {
+            (true, true) => Self::AllFixtures,
+            (true, false) => Self::SameType,
+            (false, _) => Self::Selected,
+        }
+    }
+}
+
 /// Changes the value that is typed right now.
 #[derive(Clone, Copy, Debug, PartialEq, Action)]
 #[action(namespace = fader, no_json)]
 pub struct StepTyped {
     pub by: i16,
-    /// Whether it is for all fixtures of the same type.
-    pub same_type: bool,
+    pub reach: Reach,
 }
 
 impl StepTyped {
@@ -59,8 +79,9 @@ impl StepTyped {
 /// The keys for [`StepTyped`], with the steps of a number field in QLC+.
 pub fn typed_keys(place: &str) -> impl Iterator<Item = KeyBinding> {
     let keys = [("up", 1), ("down", -1), ("pageup", 10), ("pagedown", -10)];
-    keys.into_iter()
-        .map(move |(key, by)| KeyBinding::new(key, StepTyped { by, same_type: false }, Some(place)))
+    keys.into_iter().map(move |(key, by)| {
+        KeyBinding::new(key, StepTyped { by, reach: Reach::Selected }, Some(place))
+    })
 }
 
 /// A value in percent. Only the ends are 0 and 100, so that one step away from them is seen.

@@ -51,11 +51,11 @@ use crate::session::{OpenFunction, Session};
 use crate::settings::Skin;
 use crate::shared::dialog::tell;
 use crate::shared::file::{for_project, pick_files};
-use crate::shared::function_rows::{FunctionRows, function_of};
+use crate::shared::function_rows::{FunctionRows, function_of, function_search};
 use crate::shared::function_tree::{SEPARATOR, add_folders, functions_by_type, name_of};
 use crate::shared::parts::{divider, empty, switch, tool, toolbar};
 use crate::shared::patterns;
-use crate::shared::tree::{item_of, search_field, tree_row};
+use crate::shared::tree::{item_of, tree_row};
 use crate::theme::{colours, skin};
 
 /// Makes a function from any place on the page.
@@ -960,14 +960,7 @@ impl Functions {
                 h_flex()
                     .p_2()
                     .gap_3()
-                    .child(
-                        div()
-                            .id("search")
-                            .test_support()
-                            .flex_1()
-                            .max_w_96()
-                            .child(search_field(&self.search)),
-                    )
+                    .child(function_search(&self.search).test_support().max_w_96())
                     .when(targets > 1, |line| {
                         let text = div().text_sm().text_color(colours(cx).ink_muted);
                         line.child(text.child(tr!("{targets} selected", targets)))

@@ -235,7 +235,8 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::Monitor
         | Part::Places(_)
         | Part::Group(_)
-        | Part::ChannelsGroup(_) => Right::EditFixtures,
+        | Part::ChannelsGroup(_)
+        | Part::SelectionGroups => Right::EditFixtures,
         Part::CueStack(_) => Right::SetChannels,
         Part::Widget(_)
         | Part::ConsoleSize

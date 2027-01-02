@@ -183,8 +183,11 @@ impl Meaning {
                 }
             }
             FunctionKind::Script(script) => {
-                let fixtures = script.channels().map(|(fixture, _)| fixture);
-                meaning.lamps.extend(fixtures.filter(|id| show.fixtures.contains_key(id)));
+                for (id, at) in script.channels().filter(|(id, _)| show.fixtures.contains_key(id)) {
+                    meaning.lamps.insert(id);
+                    let channel = at.try_into().ok().and_then(|at| show.channel(id, at));
+                    meaning.aspects.extend(channel.and_then(|channel| aspect_of(channel, 255)));
+                }
             }
             FunctionKind::Collection(_)
             | FunctionKind::Chaser(_)

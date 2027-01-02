@@ -21,10 +21,10 @@ use qlcrs_language::tr;
 use crate::session::Session;
 use crate::settings::{change, settings};
 use crate::shared::dialog::ask;
-use crate::shared::function_rows::{FunctionRows, function_of};
+use crate::shared::function_rows::{FunctionRows, function_of, function_search};
 use crate::shared::function_tree::{Kind, kind_of, kinds_of, wanted_by_type};
 use crate::shared::parts::empty;
-use crate::shared::tree::{item_of, search_field, tree_row};
+use crate::shared::tree::{item_of, tree_row};
 use crate::theme::colours;
 
 /// What is asked for.
@@ -415,19 +415,14 @@ impl Render for FunctionPicker {
         let count = self.chosen.len();
         v_flex()
             .gap_3()
-            .child(
-                h_flex().gap_4().children([all, running]).child(
-                    div()
-                        .id("search")
-                        .test_support()
-                        .flex_1()
-                        .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
-                            cx.stop_propagation();
-                            this.enter_list(window, cx);
-                        }))
-                        .child(search_field(&self.search)),
-                ),
-            )
+            .child(h_flex().gap_4().children([all, running]).child(
+                function_search(&self.search).test_support().capture_action(cx.listener(
+                    |this, _: &MoveDown, window, cx| {
+                        cx.stop_propagation();
+                        this.enter_list(window, cx);
+                    },
+                )),
+            ))
             .child(
                 div()
                     .h(height)

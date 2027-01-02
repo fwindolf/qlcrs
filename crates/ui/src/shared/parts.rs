@@ -45,8 +45,14 @@ pub fn address_of(fixture: &Fixture) -> String {
 }
 
 /// A button with an icon of QLC+, named by its tooltip.
-pub fn tool(id: &'static str, icon: QlcIcon, name: &'static str, enabled: bool) -> Button {
-    let button = Button::new(id).ghost().tooltip(name).accessibility_label(name);
+pub fn tool(
+    id: &'static str,
+    icon: QlcIcon,
+    name: impl Into<SharedString>,
+    enabled: bool,
+) -> Button {
+    let name = name.into();
+    let button = Button::new(id).ghost().tooltip(name.clone()).accessibility_label(name);
     button.disabled(!enabled).child(ToolSign { icon, enabled })
 }
 
@@ -84,8 +90,7 @@ pub fn switch(
     cx: &App,
 ) -> Button {
     let button = tool(id, icon, name, enabled).toggled(on);
-    let Colours { edit_soft, edit_ink, .. } = *colours(cx);
-    if on { stays_on(button, edit_soft, edit_ink, cx) } else { button }
+    if on { stays_selected(button, cx) } else { button }
 }
 
 /// The same for what QLC+ has no icon for.
@@ -99,8 +104,12 @@ pub fn line_switch(
 ) -> Button {
     let button = Button::new(id).ghost().icon(Icon::new(icon)).tooltip(name);
     let button = button.accessibility_label(name).disabled(!enabled).toggled(on);
+    if on { stays_selected(button, cx) } else { button }
+}
+
+pub fn stays_selected(button: Button, cx: &App) -> Button {
     let Colours { edit_soft, edit_ink, .. } = *colours(cx);
-    if on { stays_on(button, edit_soft, edit_ink, cx) } else { button }
+    stays_on(button, edit_soft, edit_ink, cx)
 }
 
 /// Also under the pointer, where a ghost button would look like one that is off.

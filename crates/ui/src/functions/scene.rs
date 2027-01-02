@@ -5,6 +5,7 @@ mod groups;
 mod inspector;
 mod pads;
 mod position;
+mod selections;
 mod table;
 mod tabs;
 #[cfg(test)]
@@ -42,10 +43,10 @@ use crate::functions::steps::rules::set_values;
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::{CopiedChannels, HeadLight, Session};
-use crate::settings::Skin;
+use crate::settings::{Skin, settings};
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::fader::{
-    StepTyped, Travel, fader as draw_fader, moved, stepped, typed_keys, value_button,
+    Reach, StepTyped, Travel, fader as draw_fader, moved, stepped, typed_keys, value_button,
 };
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::follow::follow_mouse;
@@ -59,7 +60,7 @@ use crate::shared::range_picker::{Ranges, has_choice, range_button};
 use crate::shared::steady::DRAGS_AFTER;
 use crate::theme::{colours, sizes, skin};
 
-actions!(scene_editor, [NextValue, PreviousValue, CancelValue, NextTab, PreviousTab]);
+actions!(scene_editor, [NextValue, PreviousValue, CancelValue, TakeForAll, NextTab, PreviousTab]);
 
 /// From this width on, the name of the scene has room behind the tools.
 const ROOMY: Pixels = px(1100.0);
@@ -75,9 +76,21 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("tab", NextValue, place),
         KeyBinding::new("shift-tab", PreviousValue, place),
         KeyBinding::new("escape", CancelValue, place),
-        // Ctrl reaches as far as with a fader.
-        KeyBinding::new(main_key!("up"), StepTyped { by: 1, same_type: true }, place),
-        KeyBinding::new(main_key!("down"), StepTyped { by: -1, same_type: true }, place),
+        // Ctrl reaches as far as with a fader, also together with Shift.
+        KeyBinding::new(main_key!("up"), StepTyped { by: 1, reach: Reach::SameType }, place),
+        KeyBinding::new(main_key!("down"), StepTyped { by: -1, reach: Reach::SameType }, place),
+        KeyBinding::new(
+            main_key!("shift-up"),
+            StepTyped { by: 1, reach: Reach::AllFixtures },
+            place,
+        ),
+        KeyBinding::new(
+            main_key!("shift-down"),
+            StepTyped { by: -1, reach: Reach::AllFixtures },
+            place,
+        ),
+        // The field takes Enter with one of these keys only.
+        KeyBinding::new(main_key!("shift-enter"), TakeForAll, place),
         // From everywhere on the page, as in QLC+.
         KeyBinding::new("alt-right", NextTab, Some(app::CONTEXT)),
         KeyBinding::new("alt-left", PreviousTab, Some(app::CONTEXT)),
@@ -144,6 +157,9 @@ pub struct SceneEditor {
     picked: BTreeSet<Channel>,
     /// The values of channels that were unticked here, for when they are ticked again.
     last: BTreeMap<Channel, u8>,
+    /// Those of them that stay although unused channels are hidden, or a second click on the same spot would
+    /// untick another one.
+    kept: BTreeSet<Channel>,
     drag: Option<Drag>,
     /// The groups that a controller moves, the last one at the end.
     controlled: Vec<(ChannelsGroupId, u8)>,
@@ -184,21 +200,6 @@ pub struct SceneEditor {
     table_scroll: UniformListScrollHandle,
     /// Up and down, for windows that are too low for the faders.
     low: ScrollHandle,
-}
-
-/// How far a change goes beyond its own channel.
-#[derive(Clone, Copy, PartialEq)]
-enum Reach {
-    /// To the selected fixtures.
-    Selected,
-    /// To all fixtures of exactly the same type and mode.
-    SameType,
-}
-
-impl Reach {
-    fn of(has_ctrl: bool) -> Self {
-        if has_ctrl { Self::SameType } else { Self::Selected }
-    }
 }
 
 struct Drag {
@@ -248,8 +249,7 @@ fn sequence_of(session: &Session, id: FunctionId) -> Option<&Sequence> {
 }
 
 /// In rems, with the gap to the next one.
-fn strip_width(show: &Show, id: FixtureId) -> f32 {
-    let columns = show.fixtures.get(&id).map_or(0, |fixture| show.channel_count(fixture));
+fn strip_width(columns: usize) -> f32 {
     // The name of a fixture with one channel needs some room, too.
     columns.max(3) as f32 * COLUMN + 2.0 * STRIP_PADDING + STRIP_GAP
 }
@@ -289,7 +289,8 @@ impl SceneEditor {
         let input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { secondary, .. } => {
-                this.take_typed(Some(Reach::of(*secondary)), cx);
+                let reach = if *secondary { Reach::SameType } else { Reach::Selected };
+                this.take_typed(Some(reach), cx);
                 window.focus(&this.typed_focus, cx);
             }
             InputEvent::Blur => this.take_typed(None, cx),
@@ -327,6 +328,7 @@ impl SceneEditor {
             awaited: BTreeSet::new(),
             anchor: None,
             picked: BTreeSet::new(),
+            kept: BTreeSet::new(),
             last: BTreeMap::new(),
             drag: None,
             controlled: Vec::new(),
@@ -534,6 +536,7 @@ impl SceneEditor {
             self.take_typed(None, cx);
             self.drag = None;
             self.tried.clear();
+            self.kept.clear();
             self.edited = Edited::Step { sequence, step: new };
         }
         self.put_on_stage(cx);
@@ -726,7 +729,10 @@ impl SceneEditor {
             (Fader::Channel(channel), Reach::SameType) => {
                 channels::on_same_type(self.show(cx), channel, self.fixtures(cx))
             }
-            _ => self.moved_by(fader, cx),
+            (Fader::Channel(channel), Reach::AllFixtures) => {
+                channels::on_each(self.show(cx), channel, self.fixtures(cx))
+            }
+            (Fader::Channel(_), Reach::Selected) | (Fader::Group(_), _) => self.moved_by(fader, cx),
         }
     }
 
@@ -745,6 +751,7 @@ impl SceneEditor {
             let value = self.values(cx).and_then(|values| values.get(&fixture)?.get(&channel));
             if let Some(&value) = value {
                 self.last.insert((fixture, channel), value);
+                self.kept.insert((fixture, channel));
             }
         }
     }
@@ -871,6 +878,9 @@ impl SceneEditor {
             drag.from += if at > drag.from { DRAGS_AFTER } else { -DRAGS_AFTER };
             drag.picks = None;
         }
+        // Shift says something else with Ctrl, except on a group, which has no others like it.
+        let is_channel = matches!(drag.fader, Fader::Channel(_));
+        let fine = fine && !(is_channel && drag.reach == Reach::AllFixtures);
         let travel = if drag.is_flat { &self.flat_travel } else { &self.travel };
         let value = moved(drag.value, drag.from - at, travel, fine);
         (drag.value, drag.from) = (value, at);
@@ -941,7 +951,7 @@ impl SceneEditor {
         if value == typed {
             return;
         }
-        self.set(fader, value, Reach::of(step.same_type), cx);
+        self.set(fader, value, step.reach, cx);
         let text = value.to_string();
         self.typing = Some((fader, text.clone()));
         self.input.update(cx, |input, cx| {
@@ -957,8 +967,10 @@ impl SceneEditor {
             Fader::Channel(_) if self.is_table(cx) => {
                 self.inspected(cx).into_iter().map(Fader::Channel).collect()
             }
-            Fader::Channel(_) => channels::all_of(self.show(cx), self.fixtures(cx))
+            Fader::Channel(_) => self
+                .fixtures(cx)
                 .into_iter()
+                .flat_map(|id| self.columns_of(id, cx))
                 .map(Fader::Channel)
                 .collect(),
             Fader::Group(_) => self.group_ids(cx).into_iter().map(Fader::Group).collect(),
@@ -995,10 +1007,11 @@ impl SceneEditor {
             self.show_view(View::Fixtures, Some(channel.0), cx);
             before.clear();
         }
-        let show = self.show(cx);
         let before = before.into_iter().take_while(|id| *id != channel.0);
-        let left: f32 = before.map(|id| strip_width(show, id)).sum();
-        let left = rems(left + STRIP_PADDING + f32::from(channel.1) * COLUMN).to_pixels(rem);
+        let left: f32 = before.map(|id| strip_width(self.columns_of(id, cx).len())).sum();
+        let columns = self.columns_of(channel.0, cx);
+        let column = columns.iter().position(|other| *other == channel).unwrap_or(0);
+        let left = rems(left + STRIP_PADDING + column as f32 * COLUMN).to_pixels(rem);
         scroll_to(&self.scroll, left, rems(COLUMN).to_pixels(rem));
     }
 
@@ -1318,8 +1331,21 @@ impl SceneEditor {
         h_flex().size_full().items_stretch().child(fixtures).children(self.group_list(cx))
     }
 
+    /// The channels of a fixture that have a fader.
+    fn columns_of(&self, id: FixtureId, cx: &App) -> Vec<Channel> {
+        let mut channels = channels::all_of(self.show(cx), [id]);
+        if settings(cx).hides_unused_channels {
+            // Not those that are only held, or the faders would move away from the pointer.
+            let values = self.values(cx);
+            channels.retain(|channel| {
+                self.kept.contains(channel)
+                    || values.is_some_and(|all| channels::ticked(all, &[*channel]) == Ticked::All)
+            });
+        }
+        channels
+    }
+
     fn strips(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let show = self.show(cx).clone();
         let fixtures = self.tab(cx).map_or_else(|| self.fixtures(cx), |id| vec![id]);
         let fixtures = Rc::new(fixtures);
         if fixtures.is_empty() {
@@ -1335,7 +1361,10 @@ impl SceneEditor {
                 .into_any_element();
         }
         let rem = window.rem_size();
-        let width = |id: &FixtureId| size(rems(strip_width(&show, *id)).to_pixels(rem), px(0.0));
+        let width = |id: &FixtureId| {
+            let width = strip_width(self.columns_of(*id, cx).len());
+            size(rems(width).to_pixels(rem), px(0.0))
+        };
         let widths = Rc::new(fixtures.iter().map(width).collect::<Vec<_>>());
         let list = h_virtual_list(cx.entity(), "strips", widths, move |this, range, window, cx| {
             let strips = fixtures[range].iter();
@@ -1401,8 +1430,10 @@ impl SceneEditor {
         // While a channel is in some ranges, others do something else.
         let value = |channel| self.value_of(Fader::Channel((id, channel)), cx);
         let channels = show.channels_now(fixture, value).unwrap_or_default();
+        let shown: BTreeSet<_> = self.columns_of(id, cx).into_iter().collect();
         let columns: Vec<_> = (0..)
             .zip(channels)
+            .filter(|(channel, _)| shown.contains(&(id, *channel)))
             .map(|(channel, def)| {
                 let fader = Fader::Channel((id, channel));
                 let mark = self.mark((id, channel), def, window, cx);
@@ -1469,7 +1500,7 @@ impl SceneEditor {
         let fader = Fader::Channel(channel);
         let this = cx.weak_entity();
         let pick = move |value, modifiers: Modifiers, cx: &mut App| {
-            let reach = Reach::of(modifiers.secondary(cx));
+            let reach = Reach::of(modifiers, cx);
             // The editor may be closed by now.
             _ = this.update(cx, |this, cx| this.set(fader, value, reach, cx));
         };
@@ -1539,6 +1570,10 @@ impl SceneEditor {
                 .on_action(cx.listener(|this, step: &StepTyped, window, cx| {
                     this.step_typed(*step, window, cx);
                 }))
+                .on_action(cx.listener(|this, _: &TakeForAll, window, cx| {
+                    this.take_typed(Some(Reach::AllFixtures), cx);
+                    window.focus(&this.typed_focus, cx);
+                }))
                 .on_action(cx.listener(|this, _: &CancelValue, window, cx| {
                     this.typing = None;
                     window.focus(&this.typed_focus, cx);
@@ -1604,14 +1639,19 @@ impl SceneEditor {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    let reach = Reach::of(event.modifiers.secondary(cx));
+                    let reach = Reach::of(event.modifiers, cx);
                     this.begin_drag(fader, event.position.y, reach, cx);
                 }),
             )
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 let key = &event.keystroke;
-                let others = Modifiers { control: false, platform: false, ..key.modifiers };
-                let reach = Reach::of(key.modifiers.secondary(cx));
+                let reach = Reach::of(key.modifiers, cx);
+                let others = Modifiers {
+                    control: false,
+                    platform: false,
+                    shift: key.modifiers.shift && reach != Reach::AllFixtures,
+                    ..key.modifiers
+                };
                 if let Fader::Channel(channel) = fader
                     && key.key == "space"
                     && key.modifiers.secondary(cx)
@@ -1619,7 +1659,7 @@ impl SceneEditor {
                     this.pick(channel, cx);
                     cx.stop_propagation();
                 } else if (!key.modifiers.modified()
-                    || reach == Reach::SameType && !others.modified())
+                    || reach != Reach::Selected && !others.modified())
                     && this.step(fader, &key.key, reach, cx)
                 {
                     cx.stop_propagation();
@@ -1633,7 +1673,7 @@ impl SceneEditor {
                     .accessibility_label(title.clone())
                     .on_change(cx.listener(move |this, on: &bool, window, cx| {
                         // The modifiers of the click, because a box does not tell them.
-                        let reach = Reach::of(window.modifiers().secondary(cx));
+                        let reach = Reach::of(window.modifiers(), cx);
                         let channels = this.reached(Fader::Channel(channel), reach, cx);
                         this.tick(&channels, *on, cx);
                     })),
@@ -1642,10 +1682,10 @@ impl SceneEditor {
         let full = match (fader, cfg!(target_os = "macos")) {
             (Fader::Group(_), _) => title.clone(),
             (Fader::Channel(_), true) => {
-                tr!("{title} (Cmd+click selects for copying, Cmd+drag changes all fixtures of this type)", title).into()
+                tr!("{title} (Cmd+click selects for copying, Cmd+drag changes all fixtures of this type, Cmd+Shift+drag all fixtures)", title).into()
             }
             (Fader::Channel(_), false) => {
-                tr!("{title} (Ctrl+click selects for copying, Ctrl+drag changes all fixtures of this type)", title).into()
+                tr!("{title} (Ctrl+click selects for copying, Ctrl+drag changes all fixtures of this type, Ctrl+Shift+drag all fixtures)", title).into()
             }
         };
         let hint = match (fader, cfg!(target_os = "macos")) {

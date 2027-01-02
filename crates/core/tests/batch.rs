@@ -356,6 +356,14 @@ fn only_lamps_that_most_buttons_fit_are_partners() {
 }
 
 #[test]
+fn a_script_does_what_its_channels_do() {
+    let script = Script::new("setfixture:1 ch:4 val:9\nsetfixture:99 ch:4 val:9");
+    let history = show(vec![function(FunctionKind::Script(script))]);
+    let meaning = Meanings::of(history.show()).function(FunctionId(1)).unwrap().clone();
+    assert_eq!((meaning.lamps, meaning.aspects), ([LEFT].into(), [Aspect::Position].into()));
+}
+
+#[test]
 fn functions_that_start_each_other_have_a_meaning() {
     let starts = |id: u32| {
         let script = Script::new(&format!("startfunction:{id}"));

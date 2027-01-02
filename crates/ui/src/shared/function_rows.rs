@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::component::h_flex;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEntry, TreeItem};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,7 +18,7 @@ use crate::session::Session;
 use crate::shared::function_tree::{Folder, kind_of, name_of};
 use crate::shared::look::{Hint, Light, Look, hint_of};
 use crate::shared::parts::{number, play_sign};
-use crate::shared::tree::{folder_sign, id_of, item_of};
+use crate::shared::tree::{folder_sign, id_of, item_of, search_field};
 use crate::theme::{colours, sizes};
 
 const INDENT: f32 = 1.25;
@@ -56,6 +57,16 @@ pub fn hint_sign(hint: &Hint, cx: &App) -> Option<Div> {
         Hint::Position => sign.child(QlcIcon::Position.image().size_4()),
         Hint::Colours(_) | Hint::Mixed => return None,
     })
+}
+
+/// The field that searches among functions.
+pub fn function_search(search: &Entity<InputState>) -> Stateful<Div> {
+    div().id("search").flex_1().tooltip(search_hint).child(search_field(search))
+}
+
+pub fn search_hint(window: &mut Window, cx: &mut App) -> AnyView {
+    Tooltip::new(tr!("#col finds functions that change colours, #pos those that set pan or tilt"))
+        .build(window, cx)
 }
 
 impl FunctionRows {

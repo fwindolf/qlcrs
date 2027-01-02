@@ -177,6 +177,34 @@ fn what_qlc4_forgets_comes_back() {
 }
 
 #[test]
+fn a_selection_group_loses_what_is_another_fixture_now() {
+    let import = read("");
+    let group = |fixtures: &[u32]| SelectionGroup {
+        name: "Odd".into(),
+        fixtures: fixtures.iter().copied().map(FixtureId).collect(),
+    };
+    let show = edit(&import.show, Command::SetSelectionGroups(vec![group(&[0, 1])]));
+    let companion = import.original.companion(&show);
+    let what = "parts of the selection group Odd".to_owned();
+    assert_eq!(companion.unknown_to_qlc(false), ["the selection group Odd"]);
+    let file = import.original.write(&show);
+    let read = |file: &str| read_project_with(file, &Library::default(), &companion).unwrap();
+    let renamed = file.replace("<Name>L0</Name>", "<Name>New</Name>");
+    for file in [&file, &renamed] {
+        let back = read(file);
+        assert_eq!((back.show.selection_groups, back.skipped), (vec![group(&[0, 1])], vec![]));
+    }
+    let other = read(&renamed.replacen("<Model>Generic</Model>", "<Model>Other</Model>", 1));
+    assert_eq!(other.show.selection_groups, [group(&[1])]);
+    assert!(other.skipped.contains(&Skipped::ChangedInQlc { what }));
+
+    // Somebody deleted it.
+    let (start, end) = (file.find("<Fixture>").unwrap(), file.find("</Fixture>").unwrap());
+    let without = format!("{}{}", &file[..start], &file[end + "</Fixture>".len()..]);
+    assert_eq!(read(&without).show.selection_groups, [group(&[1])]);
+}
+
+#[test]
 fn a_fixture_with_another_number_in_the_file_keeps_its_place() {
     // Number 7 is taken by what is left of an old fixture.
     let import = read(PLAN);
@@ -443,6 +471,9 @@ fn what_is_locked_for_agents_stays_locked() {
     let spare = SpareConsole { widgets, ..SpareConsole::default() };
     let show = edit(&show, Command::SetSpare(Some(Box::new(spare))));
     let no_frame = Scope::Frame(WidgetId(901));
+    let fixtures = [FixtureId(0), FixtureId(7)].into();
+    let group = SelectionGroup { name: "Odd".into(), fixtures };
+    let show = edit(&show, Command::SetSelectionGroups(vec![group]));
     let locks = [folder.clone(), fixture(FixtureId(7)), gone, frame.clone(), no_frame].into();
     let show = edit(&show, Command::SetLocks(locks));
     let file = import.original.write(&show);
@@ -451,4 +482,6 @@ fn what_is_locked_for_agents_stays_locked() {
     let (id, _) = back.fixtures.iter().find(|(_, fixture)| fixture.address == 50).unwrap();
     assert_ne!(*id, FixtureId(7));
     assert_eq!(back.locks, [folder, fixture(*id), frame].into());
+    assert_eq!(back.selection_groups[0].name, "Odd");
+    assert_eq!(back.selection_groups[0].fixtures, [FixtureId(0), *id].into());
 }

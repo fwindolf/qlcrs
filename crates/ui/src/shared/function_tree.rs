@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
+use qlcrs_core::{Aspect, Function, FunctionId, FunctionKind, Meanings, Show};
 use qlcrs_language::{text, translate};
 
 use crate::icons::QlcIcon;
@@ -89,8 +89,43 @@ pub fn name_of(id: FunctionId, function: &Function) -> String {
     }
 }
 
-/// The functions with all words of the search in their name, in any order. Types and folders
-/// without one are left out.
+/// What can be asked for besides words of the name.
+const TAGS: [(&str, &[Aspect]); 2] =
+    [("#col", &[Aspect::Colour]), ("#pos", &[Aspect::Position, Aspect::Movement])];
+
+/// What somebody searches among functions.
+pub struct FunctionSearch {
+    pub words: String,
+    /// The function does one of each.
+    asked: Vec<&'static [Aspect]>,
+    /// Empty if nobody asks for it.
+    meanings: Meanings,
+}
+
+impl FunctionSearch {
+    pub fn new(show: &Show, search: &str) -> Self {
+        let (mut words, mut asked) = (Vec::new(), Vec::new());
+        for word in search.split_whitespace() {
+            match TAGS.iter().find(|(tag, _)| tag.eq_ignore_ascii_case(word)) {
+                Some((_, aspects)) => asked.push(*aspects),
+                None => words.push(word),
+            }
+        }
+        let meanings = if asked.is_empty() { Meanings::default() } else { Meanings::of(show) };
+        Self { words: words.join(" "), asked, meanings }
+    }
+
+    pub fn finds(&self, id: FunctionId, name: &str) -> bool {
+        let does = |aspects: &&[Aspect]| {
+            let meaning = self.meanings.function(id);
+            meaning.is_some_and(|it| aspects.iter().any(|aspect| it.aspects.contains(aspect)))
+        };
+        fits(name, &self.words) && self.asked.iter().all(does)
+    }
+}
+
+/// The functions with all words of the search in their name, in any order. `#col` and `#pos` ask for what
+/// they do. Types and folders without one are left out.
 pub fn functions_by_type(show: &Show, search: &str) -> Vec<Folder> {
     wanted_by_type(show, search, |_, _| true)
 }
@@ -101,10 +136,11 @@ pub fn wanted_by_type(
     search: &str,
     wanted: impl Fn(FunctionId, &Function) -> bool,
 ) -> Vec<Folder> {
+    let search = FunctionSearch::new(show, search);
     let mut fitting: Vec<_> = (show.functions.iter())
         .filter(|&(&id, function)| !function.hidden && wanted(id, function))
         .map(|(&id, function)| (name_of(id, function).to_lowercase(), id, function))
-        .filter(|(name, ..)| fits(name, search))
+        .filter(|(name, id, _)| search.finds(*id, name))
         .collect();
     fitting.sort_by(|(a, a_id, _), (b, b_id, _)| (a, a_id).cmp(&(b, b_id)));
     // By name, as in QLC+.

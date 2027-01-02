@@ -8,8 +8,8 @@ use crate::{
     Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize,
     ControllerLayout, CueStack, CueStackId, Efx, FixtureDef, FixtureGroup, FixtureLook,
     GrandMaster, GroupId, InputProfile, Level, Matrix, Merge, Modifier, Monitor, Palette,
-    PaletteId, Place, RoomScan, Scope, Script, SpareConsole, StagePlan, Timeline, Universe, Widget,
-    WidgetId,
+    PaletteId, Place, RoomScan, Scope, Script, SelectionGroup, SpareConsole, StagePlan, Timeline,
+    Universe, Widget, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -638,6 +638,9 @@ pub struct Show {
     /// What no agent may change.
     #[serde(default)]
     pub locks: BTreeSet<Scope>,
+    /// In the order in which they were made.
+    #[serde(default)]
+    pub selection_groups: Vec<SelectionGroup>,
 }
 
 /// Scripts can name any number. Those above are not kept free, so that numbers do not run out.

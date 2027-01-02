@@ -48,6 +48,8 @@ pub enum Part {
     Look(DefKey),
     /// What no agent may change.
     Locks,
+    /// The groups of fixtures that are selected together.
+    SelectionGroups,
 }
 
 impl fmt::Display for Part {
@@ -80,6 +82,7 @@ impl fmt::Display for Part {
             Self::Look(DefKey(def)) => write!(f, "the look of {def}"),
             Self::Layout(name) => write!(f, "the layout of {name}"),
             Self::Locks => write!(f, "what is locked"),
+            Self::SelectionGroups => write!(f, "the selection groups"),
         }
     }
 }
@@ -129,6 +132,7 @@ impl Command {
             Self::RemoveLook(key) => Part::Look(key.clone()),
             Self::RemoveLayout(name) => Part::Layout(name.clone()),
             Self::SetLocks(_) => Part::Locks,
+            Self::SetSelectionGroups(_) => Part::SelectionGroups,
         })
     }
 }
@@ -166,7 +170,8 @@ impl Show {
             | Part::ConsoleSize
             | Part::Consoles
             | Part::GrandMaster
-            | Part::Locks => true,
+            | Part::Locks
+            | Part::SelectionGroups => true,
         }
     }
 }

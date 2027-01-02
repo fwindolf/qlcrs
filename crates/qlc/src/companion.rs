@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use qlcrs_core::{
     BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, FixtureLook,
-    Function, FunctionId, FunctionKind, InputProfile, Modifier, Part, Place, RoomScan, Scope, Show,
-    SpareConsole, TempoMap, Timeline,
+    Function, FunctionId, FunctionKind, InputProfile, Modifier, Part, Place, RoomScan, Scope,
+    SelectionGroup, Show, SpareConsole, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +19,7 @@ use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_pro
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -56,6 +56,15 @@ pub struct Companion {
     spare: Option<SpareRest>,
     /// See [`Show::locks`], with the numbers in the project file.
     locks: BTreeSet<Scope>,
+    selection_groups: Vec<SelectionRest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct SelectionRest {
+    name: String,
+    /// The numbers in the project file, with the type and name, because a number can belong to another
+    /// fixture later.
+    fixtures: BTreeMap<FixtureId, (DefKey, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -163,6 +172,8 @@ struct File {
     spare: Option<SpareRest>,
     #[serde(default)]
     locks: BTreeSet<Scope>,
+    #[serde(default)]
+    selection_groups: Vec<SelectionRest>,
 }
 
 impl Companion {
@@ -223,6 +234,14 @@ impl Companion {
             lock => lock.clone(),
         });
         let locks = locks.collect();
+        let selection_groups = show.selection_groups.iter().map(|group| {
+            let fixtures = group.fixtures.iter().filter_map(|id| {
+                let fixture = show.fixtures.get(id)?;
+                Some((fixture_in_file(*id), (fixture.def.clone(), fixture.name.clone())))
+            });
+            SelectionRest { name: group.name.clone(), fixtures: fixtures.collect() }
+        });
+        let selection_groups = selection_groups.collect();
         Self {
             definitions,
             modifiers,
@@ -236,6 +255,7 @@ impl Companion {
             beats,
             spare,
             locks,
+            selection_groups,
         }
     }
 
@@ -313,6 +333,7 @@ impl Companion {
             beats,
             spare,
             locks,
+            selection_groups,
         } = self;
         // Only QLC+ 4 forgets places.
         let places = places.iter().filter(|_| !is_qlc5);
@@ -323,6 +344,7 @@ impl Companion {
         let beats = beats.map(|_| TEMPO.to_owned());
         let spare = spare.iter().map(|_| SPARE.to_owned());
         let locks = (!locks.is_empty()).then(|| LOCKS.to_owned());
+        let selections = selection_groups.iter().map(|group| selection_of(&group.name));
         places
             .into_iter()
             .chain(scan.iter().map(|_| SCAN.to_owned()))
@@ -331,6 +353,7 @@ impl Companion {
             .chain(beats)
             .chain(spare)
             .chain(locks)
+            .chain(selections)
             .collect()
     }
 
@@ -423,6 +446,35 @@ impl Companion {
         show.locks = self.locks.iter().filter(is_there).cloned().collect();
     }
 
+    /// Puts the selection groups back, without the fixtures that are gone. Returns the groups with fixtures that
+    /// are something else now.
+    pub(crate) fn complete_selections(&self, show: &mut Show) -> Vec<String> {
+        let mut lost = Vec::new();
+        let mut groups = Vec::new();
+        for rest in &self.selection_groups {
+            let known = rest
+                .fixtures
+                .iter()
+                .filter_map(|(id, was)| Some((id, was, show.fixtures.get(id)?)));
+            let (same, others): (Vec<_>, Vec<_>) =
+                known.partition(|(_, (def, name), now)| *def == now.def || *name == now.name);
+            if !others.is_empty() {
+                lost.push(parts_of_selection(&rest.name));
+            }
+            let fixtures: BTreeSet<_> = same.into_iter().map(|(id, ..)| *id).collect();
+            if !fixtures.is_empty() {
+                groups.push(SelectionGroup { name: rest.name.clone(), fixtures });
+            }
+        }
+        if SelectionGroup::are_valid(&groups) {
+            show.selection_groups = groups;
+        } else {
+            lost =
+                self.selection_groups.iter().map(|rest| parts_of_selection(&rest.name)).collect();
+        }
+        lost
+    }
+
     /// Gives controllers their own layouts instead of those of the library. Returns the profiles of those that do not
     /// fit any more.
     pub(crate) fn complete_layouts(&self, show: &mut Show) -> Vec<String> {
@@ -482,6 +534,7 @@ impl Companion {
             beats: file.beats,
             spare: file.spare,
             locks: file.locks,
+            selection_groups: file.selection_groups,
             ..Self::default()
         };
         if let Some(spare) = &companion.spare {
@@ -516,6 +569,7 @@ impl Companion {
             beats: self.beats,
             spare: self.spare.clone(),
             locks: self.locks.clone(),
+            selection_groups: self.selection_groups.clone(),
         };
         let file = serde_json::to_string_pretty(&file);
         let file = file.expect("text and numbers can always be written");
@@ -536,6 +590,7 @@ impl Companion {
             && self.beats.is_none()
             && self.spare.is_none()
             && self.locks.is_empty()
+            && self.selection_groups.is_empty()
     }
 }
 
@@ -554,6 +609,14 @@ fn tempo_of(function: &str) -> String {
 
 fn notes_of(timeline: &str) -> String {
     format!("notes of {timeline}")
+}
+
+fn parts_of_selection(name: &str) -> String {
+    format!("parts of the selection group {name}")
+}
+
+fn selection_of(name: &str) -> String {
+    format!("the selection group {name}")
 }
 
 fn place_of(fixture: &str) -> String {

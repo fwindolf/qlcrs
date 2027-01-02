@@ -49,6 +49,8 @@ pub struct Settings {
     pub fills_buttons: bool,
     /// Whether the tracks of a show are low, so that more of them fit.
     pub has_low_tracks: bool,
+    /// Whether the faders of a scene are only those of the channels that it sets.
+    pub hides_unused_channels: bool,
     /// Whether what is dragged in a show goes to the edges of other items and to the cursor.
     pub snaps_to_items: bool,
     /// Whether fixtures are connected by dragging a line from one to the other when they are remapped.

@@ -6,12 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::channels_group;
 use crate::console::{PadLights, check_console, check_widget};
+use crate::selection;
 use crate::{
     Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, ControllerLayout, CueStack, CueStackId,
     DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureLook, Function, FunctionId,
     FunctionKind, GrandMaster, GroupId, InputProfile, LayoutProblems, Matrix, Modifier, Monitor,
-    Palette, PaletteId, PatternRef, Place, RoomScan, Scene, Scope, Show, SpareConsole, StagePlan,
-    StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
+    Palette, PaletteId, PatternRef, Place, RoomScan, Scene, Scope, SelectionGroup, Show,
+    SpareConsole, StagePlan, StageView, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -70,6 +71,8 @@ pub enum Command {
     SetBeats(Beats),
     /// Chooses what no agent may change.
     SetLocks(BTreeSet<Scope>),
+    /// Replaces all groups of fixtures that are selected together. See [`SelectionGroup::are_valid`].
+    SetSelectionGroups(Vec<SelectionGroup>),
     /// Adds a widget to the console or replaces the one with the same ID.
     PutWidget(WidgetId, Widget),
     /// Also removes everything in the widget.
@@ -188,6 +191,7 @@ pub enum CommandError {
     /// A side of the stage is 0 or too long.
     InvalidStage,
     InvalidScan,
+    InvalidSelectionGroups,
     /// Two places of the fixture are for the same head and copy, the one of the fixture itself is
     /// missing, or a value is not possible.
     InvalidPlace(FixtureId),
@@ -275,6 +279,12 @@ impl fmt::Display for CommandError {
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
             Self::InvalidScan => write!(f, "the scan of the room has no file, size or direction"),
+            Self::InvalidSelectionGroups => write!(
+                f,
+                "a show has at most {} selection groups, each with fixtures and a name of its own of at most {} characters",
+                SelectionGroup::MOST,
+                SelectionGroup::LONGEST_NAME
+            ),
             Self::InvalidStage => {
                 write!(f, "each side of the stage has to be from 1 to {}", StagePlan::LARGEST)
             }
@@ -386,6 +396,13 @@ impl Command {
                         undo.push(Self::PutGroup(*group_id, group.clone()));
                         group.heads.retain(|head| head.fixture != *id);
                     }
+                }
+                if show.selection_groups.iter().any(|group| group.fixtures.contains(id)) {
+                    undo.push(Self::SetSelectionGroups(show.selection_groups.clone()));
+                    show.selection_groups.retain_mut(|group| {
+                        group.fixtures.remove(id);
+                        !group.fixtures.is_empty()
+                    });
                 }
                 for (group_id, group) in &mut show.channels_groups {
                     if group.uses(*id) {
@@ -661,6 +678,11 @@ impl Command {
             }
             Self::SetLocks(locks) => {
                 Ok(vec![Self::SetLocks(std::mem::replace(&mut show.locks, locks.clone()))])
+            }
+            Self::SetSelectionGroups(groups) => {
+                selection::check(show, groups)?;
+                let old = std::mem::replace(&mut show.selection_groups, groups.clone());
+                Ok(vec![Self::SetSelectionGroups(old)])
             }
             Self::PutUniverse(id, universe) => {
                 Ok(vec![match show.universes.insert(*id, universe.clone()) {

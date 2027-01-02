@@ -11,6 +11,7 @@ In QLC+ 5: `FunctionManager.qml`, `RightPanel.qml`, `UsageList.qml`, `stagewizar
 | functions-by-type | 4 5 | sees functions sorted by type: scenes, chasers, sequences, effects, collections, matrices, shows, scripts, audio, video | every function is under its type, by name |
 | filter-functions-by-type | 5 | shows only some types | only these are listed |
 | search-functions | 5 | types part of a name | only functions that match are listed |
+| search-functions-by-effect | own | types `#col` or `#pos`, also with a part of a name | only functions that change colours, or that set pan or tilt, are listed, also if they do it through others |
 | new-function | 4 5 | makes a function of any type with a button or Ctrl+1 to Ctrl+9 | it is in the list and its editor is open |
 | edit-function-from-list | 4 5 | selects a function | its editor is next to the list, and changes apply at once |
 | rename-function | 4 5 | renames a function | the new name is everywhere it is used |

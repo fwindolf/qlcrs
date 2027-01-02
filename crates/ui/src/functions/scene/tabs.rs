@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
@@ -15,6 +16,7 @@ use qlcrs_language::{count, tr};
 
 use super::{SceneEditor, View, has_table};
 use crate::icons::QlcIcon;
+use crate::settings::{change, settings};
 use crate::shared::parts::switch;
 use crate::theme::{colours, sizes};
 
@@ -154,10 +156,21 @@ impl SceneEditor {
                 )
             }),
         };
-        let selected = selected.map(|text| {
-            let text = div().max_w(rems(16.0)).truncate().child(text);
-            text.text_sm().text_color(colours(cx).ink_muted)
-        });
+        // It takes only what is left and is always there, so that the faders stay where they are when somebody
+        // selects something.
+        let selected = selected.map(SharedString::from);
+        let full = selected.clone();
+        let selected = div()
+            .id("selected")
+            .flex_1()
+            .min_w_0()
+            .max_w(rems(16.0))
+            .truncate()
+            .children(selected)
+            .when_some(full, |text, full| {
+                text.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+            });
+        let selected = selected.text_sm().text_color(colours(cx).ink_muted);
         let names: Vec<_> = views.iter().map(|(_, name)| *name).collect();
         let bar = TabBar::new("scene-views").segmented().selected_index(index).children(names);
         let bar = bar.on_click(cx.listener(move |this, index: &usize, _, cx| {
@@ -168,12 +181,26 @@ impl SceneEditor {
         h_flex()
             .px_2()
             .pt_2()
-            .gap_3()
+            .gap_x_3()
+            .gap_y_1()
+            .flex_wrap()
             // The table has the same beside it, with the values.
             .children((!self.is_table(cx)).then(|| self.aspects(cx)))
             .child(bar)
-            .children(selected)
-            .children(title)
+            .child(h_flex().gap_1().children(self.group_buttons(cx)))
+            .children(title.map(|title| div().flex_1().min_w(rems(14.0)).child(title)))
+            .children((self.view == View::Fixtures).then(|| {
+                Checkbox::new("hide-unused")
+                    .label(tr!("Hide unused channels"))
+                    .checked(settings(cx).hides_unused_channels)
+                    .on_change(cx.listener(|this, on: &bool, _, cx| {
+                        this.take_typed(None, cx);
+                        this.kept.clear();
+                        change(cx, |settings| settings.hides_unused_channels = *on);
+                        cx.notify();
+                    }))
+            }))
+            .child(selected)
             .child(h_flex().ml_auto().flex_shrink_0().children(self.light_tools(cx)))
     }
 

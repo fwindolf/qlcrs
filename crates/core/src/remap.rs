@@ -293,6 +293,15 @@ impl Remap {
                 commands.push(Command::PutChannelsGroup(*id, new));
             }
         }
+        let mut selections = show.selection_groups.clone();
+        for group in &mut selections {
+            let old = std::mem::take(&mut group.fixtures);
+            group.fixtures = old.into_iter().flat_map(|old| links.fixtures_for(old)).collect();
+        }
+        selections.retain(|group| !group.fixtures.is_empty());
+        if !selections.is_empty() {
+            commands.push(Command::SetSelectionGroups(selections));
+        }
         // Without the old fixtures, also those that keep their number have to be put back.
         let mut without = show.clone();
         for id in show.fixtures.keys() {
@@ -398,6 +407,11 @@ impl<'a> Links<'a> {
         let mut seen = BTreeSet::new();
         let all = old.iter().flat_map(|&old| self.channels_for(old));
         all.filter(|new| seen.insert(*new)).collect()
+    }
+
+    /// All that take something over from it.
+    fn fixtures_for(&self, old: FixtureId) -> impl Iterator<Item = FixtureId> + '_ {
+        self.fixtures.get(&old).into_iter().flatten().map(|(new, _)| *new)
     }
 
     /// The first one that takes something over from it, where there is only room for one.

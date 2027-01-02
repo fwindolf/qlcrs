@@ -43,6 +43,7 @@ mod runner;
 mod scan;
 mod scope;
 mod script;
+mod selection;
 mod settings;
 mod show;
 mod simple_desk;
@@ -123,6 +124,7 @@ pub use rig::{
 pub use scan::RoomScan;
 pub use scope::Scope;
 pub use script::{Program, Script, ScriptLanguage, milliseconds};
+pub use selection::SelectionGroup;
 pub use settings::{Press, Setting};
 pub use show::{
     Audio, Blend, Chaser, ChaserStep, DefKey, FOREVER, Fixture, FixtureId, Function, FunctionId,

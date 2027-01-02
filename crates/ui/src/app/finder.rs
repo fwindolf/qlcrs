@@ -9,7 +9,8 @@ use qlcrs_core::{FunctionId, Part, Show, Widget, WidgetKind};
 
 use super::*;
 use crate::console::{kind_name, names};
-use crate::shared::function_tree::kind_of;
+use crate::shared::function_rows::search_hint;
+use crate::shared::function_tree::{FunctionSearch, kind_of};
 use crate::shared::parts::address_of;
 use crate::shared::tree::fits;
 use crate::shared::trigger::names_of;
@@ -67,14 +68,16 @@ fn sorted(mut found: Vec<Found>, search: &str) -> Vec<Found> {
 }
 
 fn functions(show: &Show, search: &str) -> Vec<Found> {
-    let fitting = show.functions.iter().filter(|(_, it)| !it.hidden && fits(&it.name, search));
+    let search = FunctionSearch::new(show, search);
+    let fitting = show.functions.iter();
+    let fitting = fitting.filter(|(id, it)| !it.hidden && search.finds(**id, &it.name));
     let found = fitting.map(|(&id, function)| Found {
         part: Part::Function(id),
         icon: kind_of(&function.kind).icon,
         name: function.name.clone().into(),
         place: function.folder.clone().into(),
     });
-    sorted(found.collect(), search)
+    sorted(found.collect(), &search.words)
 }
 
 /// What it is called, or what it does.
@@ -345,7 +348,7 @@ impl Render for Finder {
                     .gap_2()
                     .pr_8()
                     .child(
-                        div().id("find-field").test_support().flex_1().child(
+                        div().id("find-field").test_support().flex_1().tooltip(search_hint).child(
                             Input::new(&self.search)
                                 .aria_label(tr!("Search"))
                                 .prefix(Icon::new(IconName::Search).small()),
