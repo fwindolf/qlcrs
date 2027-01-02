@@ -19,7 +19,7 @@ const NAME: Rems = rems(14.0);
 impl StepsEditor {
     /// Takes the arrangement for the look and the room there is.
     pub(super) fn arrange(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let has_inspector = has_inspector(window, cx) && !self.is_low;
+        let has_inspector = has_inspector(window, cx) && !self.is_small;
         let has_picture = has_inspector && is_wider(WITH_PICTURE, window);
         if (has_inspector, has_picture) == (self.has_inspector, self.has_picture) {
             return;

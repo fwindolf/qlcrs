@@ -8,7 +8,7 @@ In QLC+ 5: `qmlui/qml/virtualconsole/`, `VCRightPanel.qml`, `VCWidgetProperties.
 
 | ID | Version | The user | What shows that it works |
 | --- | --- | --- | --- |
-| console-add-widget | 4 5 | adds a button, slider, knob, speed dial, XY pad, cue list, animation, frame, solo frame, label, audio trigger or clock | it is in the selected frame, where that was clicked last |
+| console-add-widget | 4 5 | adds a button, slider, knob, speed dial, XY pad, cue list, animation, frame, solo frame, label, audio trigger or clock | it is in the selected frame, where that was clicked last, and no larger than the room there |
 | console-add-by-key | 4 | adds a widget with Ctrl+Shift and a letter | the same happens as with the button |
 | console-add-button-matrix | 4 5 | picks functions, columns, rows and size | a normal or solo frame has one button for each function, named after it |
 | console-add-slider-matrix | 4 5 | picks number, width and height | a frame has that many sliders |
@@ -20,7 +20,7 @@ In QLC+ 5: `qmlui/qml/virtualconsole/`, `VCRightPanel.qml`, `VCWidgetProperties.
 | --- | --- | --- | --- |
 | console-select-several | 4 5 | selects widgets with Shift and a click, or with a frame drawn by the mouse | commands apply to all of them |
 | console-move | 4 5 | drags a widget | it is there, on the grid if snapping is on |
-| console-resize | 4 5 | drags the corner of a widget | it has that size, unless its frame forbids it |
+| console-resize | 4 5 | drags the corner of a widget | it has that size, unless its frame forbids it; the corner can be reached outside of a smaller frame, too |
 | console-copy-paste | 4 5 | copies widgets and pastes them into a frame | the copies are where the frame was clicked, with all settings |
 | console-cut-paste | 4 5 | cuts widgets and pastes them into another frame | they are there, and only there |
 | console-delete | 4 5 | deletes widgets, after a question | a frame takes everything in it along |

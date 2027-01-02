@@ -7,7 +7,7 @@ In QLC+ 5: `SimpleDesk.qml`, `DMXView.qml`, `2DView.qml`, `3DView/`, `PopupDMXDu
 
 | ID | Version | The user | What shows that it works |
 | --- | --- | --- | --- |
-| desk-channel | 4 5 | moves the fader of a channel | the channel has the value, whatever plays, and is marked |
+| desk-channel | 4 5 | moves the fader of a channel, types a value or changes it with the arrow keys | the channel has the value, whatever plays, and is marked |
 | desk-reset-channel | 4 5 | resets one channel | it goes back to what the show sends |
 | desk-reset-universe | 4 5 | resets the universe | all channels do |
 | desk-universe-page | 4 5 | goes to another universe or page of channels | their values are shown |

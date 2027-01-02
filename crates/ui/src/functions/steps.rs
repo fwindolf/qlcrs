@@ -75,8 +75,8 @@ pub struct StepsEditor {
     tester: Entity<Tester>,
     speeds: Entity<Speeds>,
     shows_speeds: bool,
-    /// It stands below something else, so its list needs the room of the choices.
-    is_low: bool,
+    /// It stands beside something else, so its list needs the room of the choices.
+    is_small: bool,
     /// What the modern look has beside the list, if there is room.
     has_inspector: bool,
     has_picture: bool,
@@ -256,7 +256,7 @@ impl StepsEditor {
             tester,
             speeds,
             shows_speeds: false,
-            is_low: false,
+            is_small: false,
             has_inspector: false,
             has_picture: false,
             values,
@@ -341,8 +341,9 @@ impl StepsEditor {
         }
     }
 
-    pub fn stand_below(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.is_low = true;
+    /// Beside other things on a page, with less room than on its own.
+    pub fn stand_beside(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.is_small = true;
         self.arrange(window, cx);
         cx.notify();
     }
@@ -763,7 +764,7 @@ impl StepsEditor {
         let (room, small) =
             (window.viewport_size(), NARROW.map(|side| side.to_pixels(window.rem_size())));
         let is_narrow = room.width < small.width || room.height < small.height;
-        if self.values.is_none() && !is_narrow && !self.is_low {
+        if self.values.is_none() && !is_narrow && !self.is_small {
             let group = |choice: &'static Choice| {
                 v_flex()
                     .flex_1()

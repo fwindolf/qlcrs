@@ -72,6 +72,8 @@ pub struct MatrixEditor {
     shows_speeds: bool,
     /// The modern look has all patterns in sight, and the options beside them.
     has_inspector: bool,
+    /// Beside something else, it has no room for an inspector of its own.
+    stands_beside: bool,
     /// Draws the pictures of the patterns.
     drawing: Option<Task<()>>,
     gallery_scroll: UniformListScrollHandle,
@@ -171,6 +173,7 @@ impl MatrixEditor {
             speeds,
             shows_speeds: false,
             has_inspector: false,
+            stands_beside: false,
             drawing: None,
             gallery_scroll: UniformListScrollHandle::new(),
             preview: cx.new(|_| Preview::default()),

@@ -207,6 +207,8 @@ pub struct EfxEditor {
     look: Look,
     /// The modern look has the heads, the shape and the options in sight together.
     has_inspector: bool,
+    /// Beside something else, it has no room for an inspector of its own.
+    stands_beside: bool,
     preview: Entity<Preview>,
     /// The page is the one in front.
     is_shown: bool,
@@ -332,6 +334,7 @@ impl EfxEditor {
             speeds,
             look,
             has_inspector: false,
+            stands_beside: false,
             preview,
             is_shown,
             show: Arc::default(),
@@ -1140,7 +1143,8 @@ impl EfxEditor {
             },
         );
         let (options, aiming) = (self.options(cx), self.aiming(cx));
-        let is_narrow = window.viewport_size().width < NARROW.to_pixels(window.rem_size());
+        let is_narrow = self.stands_beside
+            || window.viewport_size().width < NARROW.to_pixels(window.rem_size());
         // The shape stays in sight while its parameters change.
         let (below, last) = if is_narrow { (None, Some(order)) } else { (Some(order), None) };
         h_flex()

@@ -26,8 +26,13 @@ static OUTLINES: LazyLock<[Vec<Place>; SHAPES.len()]> = LazyLock::new(|| {
 });
 
 impl EfxEditor {
+    pub fn stand_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stands_beside = true;
+        self.arrange(window, cx);
+    }
+
     pub(super) fn arrange(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let has_inspector = has_inspector(window, cx);
+        let has_inspector = has_inspector(window, cx) && !self.stands_beside;
         if has_inspector == self.has_inspector {
             return;
         }

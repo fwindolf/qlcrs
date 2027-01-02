@@ -370,7 +370,7 @@ impl App {
         self.functions.update(cx, |functions, cx| {
             functions.show_on_stage(page == Page::Functions, cx);
         });
-        self.shows.update(cx, |shows, cx| shows.show_on_stage(page == Page::Shows, cx));
+        self.shows.update(cx, |shows, cx| shows.show_on_stage(page == Page::Shows, window, cx));
         if page != Page::Console {
             self.console.update(cx, |console, cx| console.let_go(cx));
         }

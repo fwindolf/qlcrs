@@ -242,7 +242,7 @@ impl Shows {
         if !self.can(what) {
             return;
         }
-        if what == Do::Deselect && self.cancel_drag(cx) {
+        if what == Do::Deselect && self.cancel_drag(window, cx) {
             return;
         }
         // It may change what this is about.
@@ -270,7 +270,7 @@ impl Shows {
                     self.track = Some(0);
                     self.select(None, window, cx);
                     self.is_track_chosen = true;
-                    return self.reveal_track(window, cx);
+                    return self.reveal_selected(window, cx);
                 }
                 _ => {}
             }
@@ -319,7 +319,7 @@ impl Shows {
             }
             (Do::LowTracks, ..) => {
                 change(cx, |settings| settings.has_low_tracks = !settings.has_low_tracks);
-                self.reveal_track(window, cx);
+                self.reveal_selected(window, cx);
                 return cx.notify();
             }
             (Do::Play, ..) => return self.play(cx),
@@ -337,7 +337,7 @@ impl Shows {
                 });
                 self.select(None, window, cx);
                 self.is_track_chosen = true;
-                return self.reveal_track(window, cx);
+                return self.reveal_selected(window, cx);
             }
             (Do::NextItem(towards), ..) => return self.select_next(towards, window, cx),
             (Do::Deselect, ..) => {

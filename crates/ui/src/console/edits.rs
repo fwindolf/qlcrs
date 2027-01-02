@@ -143,6 +143,12 @@ pub fn home() -> Widget {
     }
 }
 
+/// Where the room for widgets begins, which is below the header.
+fn top(show: &Show, frame: Option<WidgetId>) -> i32 {
+    let frame = frame.and_then(|id| show.console.get(&id)?.frame());
+    if frame.is_some_and(|frame| frame.show_header) { HEADER as i32 } else { 0 }
+}
+
 /// The next place where no other widget begins, so that none is hidden below a new one.
 pub fn free_place(show: &Show, place: Place) -> Place {
     const STEP: i32 = 2 * GRID;
@@ -152,7 +158,7 @@ pub fn free_place(show: &Show, place: Place) -> Place {
             (widget.parent, widget.page) == (place.frame, place.page) && (area.x, area.y) == (x, y)
         })
     };
-    let (x, y) = (snap(place.at.0, GRID), snap(place.at.1, GRID));
+    let (x, y) = (snap(place.at.0, GRID), snap(place.at.1, GRID).max(top(show, place.frame)));
     // At the edge of the frame, all of them would end up at the same place anyway.
     let mut steps = (0..show.console.len() as i32).map(|step| (x + step * STEP, y + step * STEP));
     Place { at: steps.find(|at| !is_taken(*at)).unwrap_or((x, y)), ..place }
@@ -230,8 +236,19 @@ pub fn new(
         style: Style { border, ..Style::default() },
         kind,
     };
-    let area = kept_inside(show, place.frame, Area { x: place.at.0, y: place.at.1, ..widget.area });
+    let area = fitted(show, place, widget.area);
     (id, Widget { area, ..widget })
+}
+
+/// Makes the area of a new widget as small as the room in its frame, and puts it there, below the header.
+fn fitted(show: &Show, Place { frame, at: (x, y), .. }: Place, area: Area) -> Area {
+    let top = top(show, frame);
+    let Some((width, height)) = room(show, frame) else {
+        return kept_inside(show, frame, Area { x, y, ..area });
+    };
+    let fit = |length: u32, room: i32| (length as i32).min(snap(room, GRID)).max(LEAST) as u32;
+    let (width, height) = (fit(area.width, width), fit(area.height, height - top));
+    kept_inside(show, frame, Area { x, y: y.max(top), width, height })
 }
 
 /// The size of a frame. The console itself grows with what is in it.
@@ -597,7 +614,8 @@ mod tests {
         let (mut show, first, _) = show();
         assert_eq!(at(&show, first), (10, 40));
         let slider = put(&mut show, New::Slider, Some(FRAME), (190, 190));
-        assert_eq!(at(&show, slider), (140, 0));
+        assert_eq!(at(&show, slider), (140, 40));
+        assert_eq!(show.console[&slider].area.height, 160, "what is left below the header");
         assert_eq!(show.console[&slider].caption, "Slider 4");
     }
 
@@ -608,6 +626,12 @@ mod tests {
         assert_eq!(at(&show, first), (10, 40));
         assert_eq!(free_place(&show, place).at, (20, 50));
         assert_eq!(free_place(&show, Place { page: 1, ..place }).at, (10, 40));
+        // Without a click, both begin below the header.
+        let mut show = show;
+        let place = free_place(&show, Place { at: (0, 0), ..place });
+        let first = put(&mut show, New::Button, Some(FRAME), place.at);
+        assert_eq!(at(&show, first), (0, 40));
+        assert_eq!(free_place(&show, Place { at: (0, 0), ..place }).at, (10, 50));
     }
 
     #[test]

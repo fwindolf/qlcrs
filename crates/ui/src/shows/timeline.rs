@@ -141,11 +141,20 @@ impl Shows {
         }
     }
 
-    /// Scrolls until the chosen track is visible, as soon as it is known how much room there is.
-    pub(super) fn reveal_track(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Scrolls until the chosen track and the selected item are visible, as soon as it is known how much
+    /// room there is.
+    pub(super) fn reveal_selected(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_next_frame(window, |_, window, cx| {
             cx.on_next_frame(window, |this, window, cx| {
-                let Some(track) = this.track else { return };
+                // Nothing moves away below the pointer.
+                let Some(track) = this.track.filter(|_| this.held.is_none()) else { return };
+                if let Some(look) = this.spot().and_then(|spot| this.look(spot)) {
+                    let (from, to) = this.shown(window);
+                    if look.start >= to || shown_end(look) <= from {
+                        this.reveal(look.start, window);
+                        cx.notify();
+                    }
+                }
                 let (height, offset) = (this.scroll.bounds().size.height, this.scroll.offset());
                 let row = track_height(cx).to_pixels(window.rem_size());
                 let top = row * track as f32;
@@ -208,13 +217,20 @@ impl Shows {
         let track = self.track_at(event.position.y, window, cx);
         self.view_before = self.scroll.offset().x;
         let spot = track.and_then(|track| self.item_at(track, ms));
-        self.select(spot, window, cx);
+        if event.button == MouseButton::Left {
+            self.mark(spot, cx);
+        } else {
+            self.select(spot, window, cx);
+        }
         if let Some(spot) = self.spot() {
             let Some((_, item)) = self.selected.clone() else { return };
             let Some(start) = self.look(spot).map(|look| look.start) else { return };
             if event.button == MouseButton::Left && !self.is_operating {
                 let grip = ms.saturating_sub(start);
                 self.held = Some(Held::Item { spot, item, at: event.position, grip, start: None });
+            } else {
+                self.open_editor(window, cx);
+                self.reveal_selected(window, cx);
             }
             return;
         }
@@ -231,13 +247,14 @@ impl Shows {
     }
 
     /// Everything is where it was before the drag. Gives whether there was one.
-    pub(super) fn cancel_drag(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(held) = self.held.take() else { return false };
         self.edge = None;
         if let Held::Cursor { before, .. } = held {
             self.move_cursor(before, cx);
         }
         self.scroll.set_offset(point(self.view_before, self.scroll.offset().y));
+        self.open_editor(window, cx);
         cx.notify();
         true
     }
@@ -356,18 +373,22 @@ impl Shows {
 
     fn drop_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edge = None;
-        let held = self.held.take();
-        if let Some(Held::Note { from, to: Some(to), .. }) = held {
-            cx.notify();
+        let Some(held) = self.held.take() else { return };
+        self.open_editor(window, cx);
+        cx.notify();
+        if let Held::Note { from, to: Some(to), .. } = held {
             let edit = self.board.as_ref().map_or(Ok(None), |board| board.move_note(from, to));
             return self.take_note(edit, Some(to), window, cx);
         }
-        let Some(Held::Item { spot, grip, start, .. }) = held else { return };
-        cx.notify();
+        let Held::Item { spot, grip, start, .. } = held else { return };
         if let Some(start) = start {
             let edit = self.board.as_ref().map_or(Ok(None), |board| board.move_item(spot, start));
+            if !matches!(edit, Ok(Some(_))) {
+                self.reveal_selected(window, cx);
+            }
             return self.take(edit, window, cx);
         }
+        self.reveal_selected(window, cx);
         // A click on a step shows it in the editor.
         let Some(look) = self.look(spot).cloned() else { return };
         let step = look.step_at(look.start.saturating_add(grip));
@@ -377,10 +398,16 @@ impl Shows {
         }
     }
 
-    fn follow_pointer(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn follow_pointer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.weak_entity();
+        let (redraws, drawn) = (this.clone(), self.scroll.bounds().size.width);
         canvas(
-            |_, _, _| {},
+            // What is drawn depends on the room that there was before.
+            move |bounds, window, _| {
+                if (bounds.size.width - drawn).abs() >= px(1.0) {
+                    window.on_next_frame(move |_, cx| _ = redraws.update(cx, |_, cx| cx.notify()));
+                }
+            },
             move |_, (), window, _| follow_mouse(this, window, Self::follow_drag, Self::drop_held),
         )
         .absolute()
@@ -476,7 +503,7 @@ impl Shows {
             .relative()
             .child(lanes)
             // Before the scroll bars, so that they get their clicks first.
-            .child(Self::follow_pointer(cx))
+            .child(self.follow_pointer(cx))
             .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
             .context_menu(move |menu, window, cx| Self::item_menu(&this, menu, window, cx));
         h_flex()
@@ -597,7 +624,7 @@ impl Shows {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
-                    this.select(None, window, cx);
+                    this.mark(None, cx);
                     this.hold_cursor(event.position, window, cx);
                 }),
             )

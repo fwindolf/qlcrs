@@ -50,6 +50,8 @@ pub struct CollectionEditor {
     members: Vec<FunctionId>,
     list: Entity<TableState<Members>>,
     has_inspector: bool,
+    /// Beside something else, it has no room for an inspector of its own.
+    stands_beside: bool,
     _room: [Subscription; 2],
 }
 
@@ -87,6 +89,7 @@ impl CollectionEditor {
             members,
             list,
             has_inspector: has_inspector(window, cx),
+            stands_beside: false,
             _room: watch_room(window, cx, Self::arrange),
         };
         this.follow(cx);

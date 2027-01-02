@@ -159,6 +159,23 @@ impl Editor {
         }
     }
 
+    /// Leaves out what only has room on a page of its own.
+    pub fn stand_beside(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Chaser(it) | Self::Sequence(it) => {
+                it.update(cx, |it, cx| it.stand_beside(window, cx));
+            }
+            Self::Collection(it) => it.update(cx, |it, cx| it.stand_beside(window, cx)),
+            Self::Matrix(it) => it.update(cx, |it, cx| it.stand_beside(window, cx)),
+            Self::Efx(it) => it.update(cx, |it, cx| it.stand_beside(window, cx)),
+            Self::Script(it) => it.update(cx, |it, cx| it.stand_beside(window, cx)),
+            Self::Sound(it) | Self::Video(it) => {
+                it.update(cx, |it, cx| it.stand_beside(window, cx));
+            }
+            Self::Scene(_) | Self::Show(_) => {}
+        }
+    }
+
     /// The list of steps, if it has one.
     pub fn steps(&self) -> Option<&Entity<StepsEditor>> {
         match self {

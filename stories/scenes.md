@@ -12,7 +12,7 @@ In QLC+ 5: `SceneEditor.qml`, `BottomPanel.qml`, `LeftPanel.qml`, `ColorTool*.qm
 | scene-tick-channel | 4 5 | ticks a channel | the scene sets it, also when the value is 0 |
 | scene-untick-channel | 4 5 | clears the tick of a channel | the scene never touches it, whatever else plays |
 | scene-channel-for-same-type | own | holds Ctrl and ticks or unticks a channel | it changes for all fixtures of the same type and mode in the scene, and only for them |
-| scene-value-for-same-type | own | holds Ctrl and pulls a fader, types a value with Ctrl+Enter, or uses the keys of the fader | the value changes for all fixtures of the same type and mode in the scene, and only for them |
+| scene-value-for-same-type | own | holds Ctrl and pulls a fader, types a value with Ctrl+Enter, changes it there with Ctrl and the arrow keys, or uses the keys of the fader | the value changes for all fixtures of the same type and mode in the scene, and only for them |
 | scene-tick-all | 4 5 | ticks or clears all channels of the selected fixtures | all of them change |
 | scene-channel-groups | 4 | ticks a channel group in the scene | its fixtures are added and its channels ticked |
 | scene-channel-group-fader | 4 | moves the fader of a channel group | all its channels have that value |
@@ -23,7 +23,7 @@ In QLC+ 5: `SceneEditor.qml`, `BottomPanel.qml`, `LeftPanel.qml`, `ColorTool*.qm
 | ID | Version | The user | What shows that it works |
 | --- | --- | --- | --- |
 | scene-fader | 4 5 | moves the fader of a channel | the scene has the value |
-| scene-type-value | 4 5 | types a value, and goes on with Tab and Shift+Tab | the scene has the value, the next channel has the focus |
+| scene-type-value | 4 5 | types a value or changes it with the arrow keys, and goes on with Tab and Shift+Tab | the scene has the value, the next channel has the focus |
 | scene-one-tab-per-fixture | 4 | goes through the fixtures with tabs, Alt+Left and Alt+Right | each shows all its channels as faders |
 | scene-all-channels-view | 4 | switches to a view of all fixtures side by side | all channels are there, and the values stay |
 | scene-pick-capability | 4 5 | picks a colour, gobo or other range of a channel by picture or name | the channel has a value in that range |

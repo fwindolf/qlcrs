@@ -33,8 +33,13 @@ fn times(length: u32) -> Vec<u32> {
 }
 
 impl MediaEditor {
+    pub fn stand_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stands_beside = true;
+        self.arrange(window, cx);
+    }
+
     pub(super) fn arrange(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.has_inspector = has_inspector(window, cx);
+        self.has_inspector = has_inspector(window, cx) && !self.stands_beside;
         self.listen(cx);
         cx.notify();
     }

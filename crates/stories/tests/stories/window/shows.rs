@@ -1,5 +1,7 @@
 //! The shows, with the mouse and the keys.
 
+use std::mem;
+
 use gpui_kit::{
     InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, px,
 };
@@ -110,6 +112,8 @@ fn on_timeline(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnw
         let commands = screen.session.read_with(cx, |session, _| prepare(session));
         apply(screen, commands, cx);
         screen.wait(cx, |session| session.now().show.functions.contains_key(&MORNING));
+        // A minute of the timeline has room beside the editor, in both looks.
+        cx.simulate_window_resize(screen.window, size(px(2800.0), px(800.0)));
         screen.click("Shows", cx);
         assert!(is_there(screen, on(0, 0), cx), "the first show is open");
         story(screen, cx);
@@ -174,7 +178,8 @@ fn edges(screen: &Screen, cx: &mut TestAppContext) -> (Point<Pixels>, Point<Pixe
         window.find("show-lanes").bounds()
     });
     let lanes = lanes.unwrap();
-    let [left, right] = [lanes.left() + px(4.0), lanes.right() - px(4.0)]
+    // The last pixels belong to the line that moves the edge of the editor.
+    let [left, right] = [lanes.left() + px(4.0), lanes.right() - px(10.0)]
         .map(|x| gpui_kit::point(x, lanes.top() + px(40.0)));
     (left, right, (f32::from(lanes.size.width) * 60.0) as u32)
 }
@@ -320,6 +325,8 @@ fn show_move_track() {
 
 fn show_delete_track() {
     on_timeline("story-show-delete-track", |screen, cx| {
+        // With room for an inspector, the modern look only has the key.
+        cx.simulate_window_resize(screen.window, size(px(1200.0), px(800.0)));
         screen.click(header(0), cx);
         screen.click("delete-item", cx);
         screen.wait(cx, |session| names(session) == ["Spots"]);
@@ -799,15 +806,134 @@ fn show_steps_on_item() {
     });
 }
 
+/// Puts [`CIRCLE`] there on the second track.
+fn add_late(screen: &Screen, start: u32, cx: &mut TestAppContext) {
+    let mut evening =
+        screen.session.read_with(cx, |session, _| session.now().show.functions[&EVENING].clone());
+    let FunctionKind::Timeline(timeline) = &mut evening.kind else { panic!("it is a show") };
+    timeline.tracks[1].items.push(item(CIRCLE, start, Some(12_000)));
+    apply(screen, vec![Command::PutFunction(EVENING, evening)], cx);
+    screen.wait(cx, |session| starts(session, 1).len() == 2);
+}
+
+/// Draws and lets everything happen that waits for the next frame.
+fn draw(screen: &Screen, cx: &mut TestAppContext) {
+    for _ in 0..4 {
+        cx.run_until_parked();
+        let drawn = cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.simulate_next_frame(cx);
+        });
+        drawn.unwrap();
+    }
+}
+
+/// What the editor covers after a click comes back into view.
+fn show_reveal_edited(name: &str, is_operating: bool) {
+    on_timeline(name, |screen, cx| {
+        cx.simulate_window_resize(screen.window, size(px(1200.0), px(800.0)));
+        add_late(screen, 42_000, cx);
+        if is_operating {
+            operate(screen, cx);
+        }
+        draw(screen, cx);
+        screen.click(on(1, 1), cx);
+        draw(screen, cx);
+        let places = cx.update_window(screen.window, |_, window, cx| {
+            window.render_frame(cx);
+            (window.find(on(1, 1)).bounds(), window.find("show-lanes").bounds())
+        });
+        let (item, lanes) = places.unwrap();
+        assert!(lanes.left() <= item.left() && item.left() < lanes.right(), "{item:?} {lanes:?}");
+    });
+}
+
+/// The second click of two may be on the editor that the first one opened.
+fn show_edit_double_click(name: &str, is_operating: bool) {
+    on_timeline(name, |screen, cx| {
+        if is_operating {
+            operate(screen, cx);
+        }
+        let button = MouseButton::Left;
+        for (count, is_taken) in [(2, false), (1, true)] {
+            screen.click(on(0, 0), cx);
+            let position = screen.center("remove-steps", cx);
+            let down =
+                MouseDownEvent { button, position, click_count: count, ..Default::default() };
+            mouse(screen, down, cx);
+            let_go(screen, position, cx);
+            screen.settle(cx);
+            let left = screen.session.read_with(cx, |session, _| steps(session).len());
+            assert_eq!(left, if is_taken { 1 } else { 2 });
+        }
+    });
+}
+
+/// Beside the timeline there is no room for an inspector, too.
+fn show_edit_narrow() {
+    on_timeline("story-show-edit-narrow", |screen, cx| {
+        cx.simulate_window_resize(screen.window, size(px(1280.0), px(800.0)));
+        let kinds = screen.session.read_with(cx, |session, _| {
+            let all = session.now().show.functions.values();
+            let is_wanted = |kind: &FunctionKind| {
+                matches!(kind, FunctionKind::Matrix(_) | FunctionKind::Efx(_))
+                    || matches!(kind, FunctionKind::Collection(_))
+            };
+            all.map(|it| it.kind.clone()).filter(is_wanted).collect::<Vec<_>>()
+        });
+        assert!(kinds.len() >= 3);
+        for kind in kinds {
+            let of = mem::discriminant(&kind);
+            let function = screen.session.read_with(cx, |session, _| Function {
+                kind,
+                ..session.now().show.functions[&CIRCLE].clone()
+            });
+            apply(screen, vec![Command::PutFunction(CIRCLE, function)], cx);
+            screen.wait(cx, |session| {
+                mem::discriminant(&session.now().show.functions[&CIRCLE].kind) == of
+            });
+            draw(screen, cx);
+            screen.click(on(1, 0), cx);
+            draw(screen, cx);
+            let name = cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("name").bounds()
+            });
+            let width = name.unwrap().size.width;
+            assert!(width > px(160.0), "the name has {width}");
+        }
+    });
+}
+
 fn show_edit_item() {
+    show_edit_narrow();
+    show_edit_double_click("story-show-double", false);
+    show_edit_double_click("story-show-double-live", true);
+    show_reveal_edited("story-show-reveal", false);
+    show_reveal_edited("story-show-reveal-live", true);
     on_timeline("story-show-edit", |screen, cx| {
         assert!(!is_there(screen, "name", cx));
+        add_late(screen, 110_000, cx);
         screen.click(on(0, 0), cx);
+        is_there(screen, on(1, 1), cx);
+        assert!(!is_there(screen, on(1, 1), cx), "that is behind the editor");
+        let (item, name) = (screen.center(on(0, 0), cx), screen.center("name", cx));
+        assert!(name.x > item.x && name.y < item.y, "beside the timeline, not below it");
         type_into(screen, "name", "Slow steps", cx);
         screen.press(&["enter"], cx);
         screen.wait(cx, |session| session.now().show.functions[&STEPS].name == "Slow steps");
         point_at(screen, 1, 55_000, cx);
         assert!(!is_there(screen, "name", cx), "a click beside the items closes it");
+        is_there(screen, on(1, 1), cx);
+        assert!(is_there(screen, on(1, 1), cx), "the timeline is drawn where the editor was");
+        // The ruler does not close it below the pointer, or the timeline would scroll away.
+        screen.click(on(0, 0), cx);
+        let ruler = screen.center("show-ruler", cx);
+        let button = MouseButton::Left;
+        mouse(screen, MouseDownEvent { button, position: ruler, ..Default::default() }, cx);
+        assert!(is_there(screen, "name", cx));
+        let_go(screen, ruler, cx);
+        assert!(!is_there(screen, "name", cx));
         // The keys of the scene editor work here, too. Before the first fixture is a list of them all.
         let scene = screen.session.read_with(cx, |session, _| {
             let functions = &session.now().show.functions;

@@ -155,20 +155,23 @@ impl Shows {
         self.has_menu = event.button == MouseButton::Right;
         window.focus(&self.focus, cx);
         self.view_before = self.scroll.offset().x;
-        self.select_note(note, window, cx);
-        cx.notify();
+        self.mark(None, cx);
+        self.note = note;
         if event.button != MouseButton::Left || self.is_operating {
-            return;
+            return self.open_editor(window, cx);
         }
         let ms = self.time_at(event.position.x, window);
         if event.click_count == 2 {
             // The focus belongs to the window that opens.
             window.prevent_default();
             self.held = None;
+            self.open_editor(window, cx);
             self.ask_for_note(note.unwrap_or_else(|| self.snapped(ms, 0, &[])), window, cx);
         } else if let Some(from) = note {
             let grip = ms.saturating_sub(from);
             self.held = Some(Held::Note { from, at: event.position, grip, to: None });
+        } else {
+            self.open_editor(window, cx);
         }
     }
 

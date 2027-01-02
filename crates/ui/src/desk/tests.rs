@@ -53,6 +53,27 @@ fn flash_with_key(screen: &Screen, cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn arrow_keys_change_the_value_that_is_typed(cx: &mut TestAppContext) {
+    let screen = on_desk("desk-arrows", cx);
+    screen.click("desk-channel-value-2", cx);
+    screen.press(&["down"], cx);
+    screen.settle(cx);
+    screen.session.read_with(cx, |session, _| {
+        let held = &session.now().simple_desk.values;
+        assert!(!held.contains_key(&DmxChannel(2)), "nothing holds what did not change");
+    });
+    screen.press(&["escape"], cx);
+    screen.click("desk-channel-value-1", cx);
+    screen.write("77", cx);
+    for (key, value) in [("up", 78), ("down", 77), ("pageup", 87), ("pagedown", 77)] {
+        screen.press(&[key], cx);
+        screen.wait(cx, |session| {
+            session.now().simple_desk.values.get(&DmxChannel(1)) == Some(&value)
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn a_flash_ends_with_its_key_after_a_fader_was_moved(cx: &mut TestAppContext) {
     let screen = on_desk("desk-flash-key", cx);
     flash_with_key(&screen, cx);

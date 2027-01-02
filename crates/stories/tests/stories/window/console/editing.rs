@@ -292,6 +292,20 @@ fn console_resize() {
         let corner = center(screen, on(A), cx) + point(px(22.0), px(22.0));
         drag_by(screen, corner, (33.0, 21.0), cx);
         screen.wait(cx, |session| area(session, A) == (10, 50, 80, 70));
+
+        // The corner can be reached outside of a frame that is smaller, too.
+        let inner = Widget { area: place(10, 150, 60, 60), ..label(0, 0) };
+        let inner = Widget { kind: WidgetKind::Frame(plain()), ..inner };
+        let large =
+            Widget { parent: Some(INNER), ..widget(place(0, 0, 150, 120), WidgetKind::Label) };
+        let commands = vec![Command::PutWidget(INNER, inner), Command::PutWidget(NEW, large)];
+        apply(screen, commands, cx);
+        screen.wait(cx, has(NEW));
+        let inside = in_frame(screen, 40.0, 180.0, cx);
+        click_there(screen, inside, cx);
+        let corner = in_frame(screen, 157.0, 267.0, cx);
+        drag_by(screen, corner, (-100.0, -70.0), cx);
+        screen.wait(cx, |session| area(session, NEW) == (0, 0, 50, 50));
     });
 }
 

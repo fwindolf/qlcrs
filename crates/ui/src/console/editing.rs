@@ -137,6 +137,22 @@ impl Console {
     /// The front widget at a point of the console.
     fn spot(&self, at: (i32, i32), cx: &App) -> Spot {
         let show = &self.session.read(cx).now().show;
+        // The corners of what is selected are drawn above everything, even outside of the frame.
+        let on_corner = |id: &&WidgetId| {
+            let Some(area) = self.seen_at(**id, cx) else { return false };
+            let right = area.x.saturating_add_unsigned(area.width);
+            let bottom = area.y.saturating_add_unsigned(area.height);
+            show.console.get(*id).is_some_and(has_corner)
+                && (right - CORNER..right).contains(&at.0)
+                && (bottom - CORNER..bottom).contains(&at.1)
+        };
+        if let Some(&id) = self.editing.selected.iter().rev().find(on_corner) {
+            let widget = &show.console[&id];
+            let seen = self.seen_at(id, cx).unwrap_or_default();
+            let own = self.area_of(id, widget);
+            let at = (at.0 - seen.x + own.x, at.1 - seen.y + own.y);
+            return Spot { widget: Some(id), corner: true, frame: widget.parent, at };
+        }
         let mut spot = Spot { widget: None, corner: false, frame: None, at };
         loop {
             let (x, y) = spot.at;

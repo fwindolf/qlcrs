@@ -39,6 +39,7 @@ use crate::shared::function_tree::name_of;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::empty;
 use crate::shared::wave::Sides;
+use crate::theme::sizes;
 
 /// How loud a sound is.
 enum Wave {
@@ -48,6 +49,9 @@ enum Wave {
 
 /// What was copied, with the duration of its item.
 type Copied = (Function, Option<u32>);
+
+/// What the editor beside it leaves to the timeline and the names of its tracks.
+const LEAST_TIMELINE: Rems = rems(24.0);
 
 pub struct Shows {
     session: Entity<Session>,
@@ -90,6 +94,8 @@ pub struct Shows {
     note: Option<u32>,
     snaps: bool,
     held: Option<Held>,
+    /// The editor opened below the pointer with a click, and the next one may still belong to that.
+    has_just_opened: bool,
     /// Where the pointer is while the timeline scrolls for a drag, and what scrolls it.
     edge: Option<(Point<Pixels>, Task<()>)>,
     /// How far the timeline was scrolled when a drag began.
@@ -154,6 +160,7 @@ impl Shows {
             note: None,
             snaps: false,
             held: None,
+            has_just_opened: false,
             edge: None,
             view_before: px(0.0),
             turned: 0.0,
@@ -351,10 +358,10 @@ impl Shows {
 
     /// The values in the editor are only on stage as long as somebody sees them, and not while the show
     /// is there.
-    pub fn show_on_stage(&mut self, is_shown: bool, cx: &mut Context<Self>) {
+    pub fn show_on_stage(&mut self, is_shown: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_shown = is_shown;
-        if !is_shown {
-            self.held = None;
+        if !is_shown && self.held.take().is_some() {
+            self.open_editor(window, cx);
         }
         let is_alone = is_shown && self.position(cx).is_none();
         if let Some((_, editor)) = &self.editor {
@@ -401,7 +408,7 @@ impl Shows {
         let item = item.and_then(|spot| Some((spot, self.board.as_ref()?.item(spot)?.clone())));
         self.selected = item;
         self.open_editor(window, cx);
-        self.reveal_track(window, cx);
+        self.reveal_selected(window, cx);
         cx.notify();
     }
 
@@ -416,28 +423,40 @@ impl Shows {
     }
 
     fn select(&mut self, spot: Option<Spot>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mark(spot, cx) {
+            self.open_editor(window, cx);
+            self.reveal_selected(window, cx);
+        }
+    }
+
+    /// Selects without an editor. Gives whether something else was selected before.
+    fn mark(&mut self, spot: Option<Spot>, cx: &mut Context<Self>) -> bool {
         let item = spot.and_then(|spot| Some((spot, self.board.as_ref()?.item(spot)?.clone())));
         self.is_track_chosen = false;
         self.note = None;
         if let Some((spot, _)) = &item {
             self.track = Some(spot.track);
         }
-        if item != self.selected {
+        cx.notify();
+        let is_other = item != self.selected;
+        if is_other {
             self.finish_typing(cx);
             // What was typed may have moved the others.
             self.selected = item;
-            self.open_editor(window, cx);
-            self.reveal_track(window, cx);
         }
-        cx.notify();
+        is_other
     }
 
     fn spot(&self) -> Option<Spot> {
         self.selected.as_ref().map(|(spot, _)| *spot)
     }
 
-    /// The editor of the selected item, which stays as it is if it is there already.
+    /// The editor of the selected item, which stays as it is if it is there already. Opens once the
+    /// mouse lets go, as in QLC+, because the timeline changes its size.
     fn open_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held.is_some() {
+            return;
+        }
         let id = self.selected.as_ref().map(|(_, item)| item.function);
         let function = id
             .and_then(|id| Some((id, self.board.as_ref()?.show.functions.get(&id)?)))
@@ -455,12 +474,25 @@ impl Shows {
         let session = self.session.clone();
         self.editor = function
             .map(|(id, function)| (id, Editor::open(session, id, &function, is_alone, window, cx)));
-        if let Some(steps) = self.editor.as_ref().and_then(|(_, editor)| editor.steps()) {
-            steps.update(cx, |steps, cx| steps.stand_below(window, cx));
+        self.has_just_opened = self.editor.is_some();
+        if let Some((_, editor)) = &self.editor {
+            editor.stand_beside(window, cx);
         }
         if had_focus && self.editor.is_none() && self.is_shown && window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
+    }
+
+    /// The second half of a double click on an item changes nothing in the editor that the first one opened.
+    fn guard(editor: AnyView, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div().size_full().child(editor).capture_any_mouse_down(cx.listener(
+            |this, event: &MouseDownEvent, _, cx| {
+                this.has_just_opened &= event.click_count > 1;
+                if this.has_just_opened {
+                    cx.stop_propagation();
+                }
+            },
+        ))
     }
 
     /// Where the show is while it runs.
@@ -597,22 +629,21 @@ impl Render for Shows {
         let editor = self.editor.as_ref().map(|(_, editor)| editor);
         let beside = editor.and_then(Editor::beside);
         let below = editor.and_then(|editor| editor.below(cx));
-        let width = window.viewport_size().width * 0.5;
-        let editor = match (beside, below) {
-            (Some(beside), Some(below)) => Some(
-                h_resizable("show-editors")
-                    .child(resizable_panel().size(width).child(beside))
-                    .child(resizable_panel().child(below))
-                    .into_any_element(),
-            ),
-            (beside, below) => beside.or(below).map(IntoElement::into_any_element),
-        };
-        let height = window.viewport_size().height * 0.4;
-        // Without an editor too, because an open menu would close if the timeline moved into it, and because
-        // the height that the user chose stays.
-        let content = v_resizable("show-editor")
+        let Size { mut width, height } = window.viewport_size();
+        if has_inspector(window, cx) {
+            width -= sizes(cx).inspector.to_pixels(window.rem_size());
+        }
+        let least = LEAST_TIMELINE.to_pixels(window.rem_size());
+        // As in QLC+. Both panels are there without an editor too, because an open menu would close if the
+        // timeline moved into them, and because the sizes that the user chose stay.
+        let beside = beside.map(|editor| Self::guard(editor, cx));
+        let below = below.map(|editor| Self::guard(editor, cx));
+        let content = h_resizable("show-beside")
+            .child(resizable_panel().size_range(least..Pixels::MAX).child(content))
+            .child(resizable_panel().size(width * 0.5).visible(beside.is_some()).children(beside));
+        let content = v_resizable("show-below")
             .child(resizable_panel().child(content))
-            .child(resizable_panel().size(height).visible(editor.is_some()).children(editor));
+            .child(resizable_panel().size(height * 0.4).visible(below.is_some()).children(below));
         let actions = self.hear(cx);
         if has_inspector(window, cx) {
             return actions.child(self.modern(content.into_any_element(), cx));
@@ -621,7 +652,7 @@ impl Render for Shows {
             v_flex()
                 .size_full()
                 .child(self.draw_tools(cx))
-                .child(div().flex_1().min_h_0().child(content)),
+                .child(div().flex_1().min_h_0().overflow_hidden().child(content)),
         )
     }
 }

@@ -203,6 +203,28 @@ fn the_keyboard_goes_on_after_a_typed_value(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn arrow_keys_change_the_value_that_is_typed(cx: &mut TestAppContext) {
+    let (screen, _) = open("arrows", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    screen.click("value-0-0", cx);
+    screen.write("77", cx);
+    for (key, value) in [("up", 78), ("up", 79), ("down", 78), ("pageup", 88)] {
+        screen.press(&[key], cx);
+        screen.wait(cx, |session| {
+            let scene = session.now().show.functions[&SCENE].scene().unwrap();
+            scene.values[&FixtureId(0)].get(&0) == Some(&value)
+        });
+    }
+    // The next number replaces it, so the field is still the one that is typed in.
+    screen.write("5", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| {
+        let scene = session.now().show.functions[&SCENE].scene().unwrap();
+        scene.values[&FixtureId(0)].get(&0) == Some(&5)
+    });
+}
+
+#[gpui_kit::test]
 fn a_fixture_that_left_the_scene_is_not_selected(cx: &mut TestAppContext) {
     let (screen, _) = open("undone-fixture", cx);
     screen.click(("function", SCENE.0 as usize), cx);

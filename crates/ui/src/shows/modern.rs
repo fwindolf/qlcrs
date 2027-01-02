@@ -41,7 +41,7 @@ impl Shows {
             .flex_1()
             .min_w_0()
             .child(head)
-            .child(div().flex_1().min_h_0().child(content))
+            .child(div().flex_1().min_h_0().overflow_hidden().child(content))
             .child(foot);
         h_flex().size_full().items_stretch().child(main).child(beside)
     }

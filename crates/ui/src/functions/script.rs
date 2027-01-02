@@ -90,6 +90,8 @@ pub struct ScriptEditor {
     /// Makes an edit of what was typed.
     resting: Option<Task<()>>,
     has_inspector: bool,
+    /// Beside something else, it has no room for an inspector of its own.
+    stands_beside: bool,
     _room: [Subscription; 2],
 }
 
@@ -132,6 +134,7 @@ impl ScriptEditor {
             script,
             resting: None,
             has_inspector: false,
+            stands_beside: false,
             _room: watch_room(window, cx, Self::arrange),
         };
         this.arrange(window, cx);

@@ -131,6 +131,8 @@ pub struct MediaEditor {
     offered_devices: Vec<(String, String)>,
     offered_screens: Vec<(u32, String)>,
     has_inspector: bool,
+    /// Beside something else, it has no room for an inspector of its own.
+    stands_beside: bool,
     /// How loud the sound is, in the modern look.
     wave: Option<Arc<Waveform>>,
     /// Dropping it ends the question about that.
@@ -210,6 +212,7 @@ impl MediaEditor {
             offered_devices: Vec::new(),
             offered_screens: Vec::new(),
             has_inspector: false,
+            stands_beside: false,
             wave: None,
             listening: None,
             _subscriptions: subscriptions,

@@ -33,7 +33,7 @@ use crate::functions::inspector::{has_inspector, redraw_with_room};
 use crate::icons::QlcIcon;
 use crate::session::{Session, Status};
 use crate::shared::choice::{Choice, Choices, choices, show as show_choice};
-use crate::shared::fader::{Travel, moved, stepped};
+use crate::shared::fader::{StepTyped, Travel, moved, stepped, typed_keys};
 use crate::shared::follow::follow_mouse;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, switch, tool, toolbar, universe_name};
@@ -59,12 +59,14 @@ const TABS: [&str; 2] = [text!("Cue Stack"), text!("Channel groups")];
 pub fn bindings() -> Vec<KeyBinding> {
     // The kit takes Tab for the next control. This is the same place, and what comes later wins.
     let place = format!("{TYPING} > Input");
+    let steps = typed_keys(&place);
     let place = Some(place.as_str());
-    vec![
+    let keys = [
         KeyBinding::new("tab", NextField, place),
         KeyBinding::new("shift-tab", PreviousField, place),
         KeyBinding::new("escape", CancelField, place),
-    ]
+    ];
+    keys.into_iter().chain(steps).collect()
 }
 
 /// A button with a border and an icon of QLC+, as it stands beside faders there. Give it a height.
@@ -507,8 +509,11 @@ impl Desk {
     }
 
     fn step(&mut self, fader: Fader, key: &str, cx: &mut Context<Self>) -> bool {
-        let Some(value) = stepped(self.value_of(fader, cx), key) else { return false };
-        self.set(fader, value, cx);
+        let now = self.value_of(fader, cx);
+        let Some(value) = stepped(now, key) else { return false };
+        if value != now {
+            self.set(fader, value, cx);
+        }
         true
     }
 
@@ -549,6 +554,25 @@ impl Desk {
             }
             Field::Cue(row, column) => self.type_cue(row, column, &typed, cx),
         }
+    }
+
+    /// Changes the value that is typed right now, at once as in QLC+, and the typing goes on.
+    fn step_typed(&mut self, step: StepTyped, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Typing { field: Field::Value(fader), .. }) = self.typing else { return };
+        let typed = self.input.read(cx).value().trim().parse::<u32>();
+        let typed = typed.map_or_else(|_| self.value_of(fader, cx), |typed| typed.min(255) as u8);
+        let value = step.from(typed);
+        // At the end, as in QLC+, nothing is set.
+        if value == typed {
+            return;
+        }
+        self.set(fader, value, cx);
+        let text = value.to_string();
+        self.typing = Some(Typing { field: Field::Value(fader), before: text.clone() });
+        self.input.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            input.select_all(window, cx);
+        });
     }
 
     /// Takes what is typed into a field right now, before something depends on it.
@@ -623,6 +647,9 @@ impl Desk {
             }))
             .on_action(cx.listener(|this, _: &PreviousField, window, cx| {
                 this.type_beside(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, step: &StepTyped, window, cx| {
+                this.step_typed(*step, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CancelField, window, cx| {
                 this.cancel_typing(window, cx);

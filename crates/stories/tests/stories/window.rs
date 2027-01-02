@@ -1091,6 +1091,10 @@ fn scene_value_for_same_type() {
         screen.write("31", cx);
         screen.press(&["main-enter"], cx);
         screen.wait(cx, all(|value| value == 31));
+        screen.click(SharedString::from(channel("value", (FRONT, 2))), cx);
+        screen.press(&["main-up"], cx);
+        screen.wait(cx, all(|value| value == 32));
+        screen.press(&["escape"], cx);
         screen.session.read_with(cx, |session, _| {
             assert_eq!(value(session, (DIMMERS, 2)), None, "another type");
         });

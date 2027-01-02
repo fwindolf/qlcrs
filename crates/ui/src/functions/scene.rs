@@ -40,10 +40,13 @@ use crate::app;
 use crate::functions::speeds::{Speeds, SpeedsChanged};
 use crate::functions::steps::rules::set_values;
 use crate::icons::QlcIcon;
+use crate::main_key;
 use crate::session::{CopiedChannels, HeadLight, Session};
 use crate::settings::Skin;
 use crate::shared::channel_mark::channel_mark;
-use crate::shared::fader::{Travel, fader as draw_fader, moved, stepped, value_button};
+use crate::shared::fader::{
+    StepTyped, Travel, fader as draw_fader, moved, stepped, typed_keys, value_button,
+};
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::follow::follow_mouse;
 use crate::shared::function_tree::name_of;
@@ -63,18 +66,23 @@ const ROOMY: Pixels = px(1100.0);
 /// Where the keys work while a value is typed.
 const VALUE: &str = "ChannelValue";
 
-pub fn bindings() -> [KeyBinding; 5] {
+pub fn bindings() -> Vec<KeyBinding> {
     // The kit takes Tab for the next control. This is the same place, and what comes later wins.
     let place = format!("{VALUE} > Input");
+    let steps = typed_keys(&place);
     let place = Some(place.as_str());
-    [
+    let keys = [
         KeyBinding::new("tab", NextValue, place),
         KeyBinding::new("shift-tab", PreviousValue, place),
         KeyBinding::new("escape", CancelValue, place),
+        // Ctrl reaches as far as with a fader.
+        KeyBinding::new(main_key!("up"), StepTyped { by: 1, same_type: true }, place),
+        KeyBinding::new(main_key!("down"), StepTyped { by: -1, same_type: true }, place),
         // From everywhere on the page, as in QLC+.
         KeyBinding::new("alt-right", NextTab, Some(app::CONTEXT)),
         KeyBinding::new("alt-left", PreviousTab, Some(app::CONTEXT)),
-    ]
+    ];
+    keys.into_iter().chain(steps).collect()
 }
 
 // In rems, so that everything grows with the text.
@@ -923,6 +931,25 @@ impl SceneEditor {
         cx.notify();
     }
 
+    /// Changes the value that is typed right now, at once as in QLC+, and the typing goes on.
+    fn step_typed(&mut self, step: StepTyped, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((fader, _)) = self.typing else { return };
+        let typed = self.input.read(cx).value().trim().parse::<u32>();
+        let typed = typed.map_or_else(|_| self.value_of(fader, cx), |typed| typed.min(255) as u8);
+        let value = step.from(typed);
+        // At the end, as in QLC+, nothing is set.
+        if value == typed {
+            return;
+        }
+        self.set(fader, value, Reach::of(step.same_type), cx);
+        let text = value.to_string();
+        self.typing = Some((fader, text.clone()));
+        self.input.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            input.select_all(window, cx);
+        });
+    }
+
     /// Goes on with the channel beside the one that is typed, also into the next fixture.
     fn type_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((fader, _)) = self.typing else { return };
@@ -1508,6 +1535,9 @@ impl SceneEditor {
                 }))
                 .on_action(cx.listener(|this, _: &PreviousValue, window, cx| {
                     this.type_beside(false, window, cx);
+                }))
+                .on_action(cx.listener(|this, step: &StepTyped, window, cx| {
+                    this.step_typed(*step, window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &CancelValue, window, cx| {
                     this.typing = None;

@@ -41,6 +41,28 @@ pub fn stepped(value: u8, key: &str) -> Option<u8> {
     Some(value.clamp(0, 255) as u8)
 }
 
+/// Changes the value that is typed right now.
+#[derive(Clone, Copy, Debug, PartialEq, Action)]
+#[action(namespace = fader, no_json)]
+pub struct StepTyped {
+    pub by: i16,
+    /// Whether it is for all fixtures of the same type.
+    pub same_type: bool,
+}
+
+impl StepTyped {
+    pub fn from(self, value: u8) -> u8 {
+        (i16::from(value) + self.by).clamp(0, 255) as u8
+    }
+}
+
+/// The keys for [`StepTyped`], with the steps of a number field in QLC+.
+pub fn typed_keys(place: &str) -> impl Iterator<Item = KeyBinding> {
+    let keys = [("up", 1), ("down", -1), ("pageup", 10), ("pagedown", -10)];
+    keys.into_iter()
+        .map(move |(key, by)| KeyBinding::new(key, StepTyped { by, same_type: false }, Some(place)))
+}
+
 /// A value in percent. Only the ends are 0 and 100, so that one step away from them is seen.
 pub fn percent(value: u8) -> String {
     let percent = match value {
