@@ -15,6 +15,7 @@ const SCENE: FunctionId = FunctionId(23);
 const LOOP: FunctionId = FunctionId(6);
 const STEPS: FunctionId = FunctionId(9);
 const SWEEP: FunctionId = FunctionId(11);
+const LETTERS: FunctionId = FunctionId(22);
 
 type Picked = Rc<RefCell<Vec<FunctionId>>>;
 
@@ -254,4 +255,22 @@ fn another_project_closes_it(cx: &mut TestAppContext) {
     });
     screen.wait(cx, |session| session.opened > before);
     assert!(!is_there(&screen, "take", cx));
+}
+
+#[gpui_kit::test]
+fn only_a_search_for_a_name_opens_folders(cx: &mut TestAppContext) {
+    let (screen, _) = open("pick-effect", cx);
+    pick(&screen, false, cx);
+    let search = |text: &str, cx: &mut TestAppContext| {
+        screen.click("search", cx);
+        screen.press(&["main-a"], cx);
+        screen.write(text, cx);
+        is_there(&screen, row(LETTERS), cx)
+    };
+    assert!(search("#col", cx));
+    screen.click("RGB Matrix", cx);
+    assert!(search("#col let", cx));
+    assert!(!search("#col", cx));
+    screen.click("RGB Matrix", cx);
+    assert!(search("#col", cx));
 }

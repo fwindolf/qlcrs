@@ -22,7 +22,7 @@ use crate::session::Session;
 use crate::settings::{change, settings};
 use crate::shared::dialog::ask;
 use crate::shared::function_rows::{FunctionRows, function_of, function_search};
-use crate::shared::function_tree::{Kind, kind_of, kinds_of, wanted_by_type};
+use crate::shared::function_tree::{Kind, kind_of, kinds_of, opens_folders, wanted_by_type};
 use crate::shared::panel::list_box;
 use crate::shared::parts::empty;
 use crate::shared::tree::{item_of, tree_row};
@@ -94,7 +94,7 @@ impl FunctionPicker {
         let several = pick.several;
         let tree = cx.new(|cx| TreeState::new(cx).multiple(several));
         cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
-            if this.search.read(cx).value().trim().is_empty() {
+            if !opens_folders(&this.search.read(cx).value()) {
                 let open = &mut cx.global_mut::<Memory>().open;
                 match event {
                     TreeEvent::Expanded(folder) => open.insert(folder.clone()),
@@ -231,7 +231,7 @@ impl FunctionPicker {
                 && (!self.running_only || self.running.contains(&id))
         };
         let kinds = wanted_by_type(&self.rows.show, &search, wanted);
-        let all_open = !search.trim().is_empty() || self.running_only;
+        let all_open = opens_folders(&search) || self.running_only;
         let items = self.rows.list(&kinds, |path| all_open || memory.open.contains(path));
         if !self.pick.several {
             // Nobody would see what OK takes.

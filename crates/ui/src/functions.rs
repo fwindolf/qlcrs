@@ -54,7 +54,9 @@ use crate::settings::Skin;
 use crate::shared::dialog::tell;
 use crate::shared::file::{for_project, pick_files};
 use crate::shared::function_rows::{FunctionRows, function_of, function_search};
-use crate::shared::function_tree::{SEPARATOR, add_folders, functions_by_type, name_of};
+use crate::shared::function_tree::{
+    SEPARATOR, add_folders, functions_by_type, name_of, opens_folders,
+};
 use crate::shared::parts::{divider, empty, switch, tool, toolbar};
 use crate::shared::patterns;
 use crate::shared::tree::{item_of, tree_row};
@@ -106,7 +108,7 @@ pub struct Functions {
     search: Entity<InputState>,
     rows: FunctionRows,
     tree: Entity<TreeState>,
-    /// The folders the user opened. A search opens the others only as long as it lasts.
+    /// The folders the user opened. A search for a name opens the others only as long as it lasts.
     folders: Folders,
     selected: BTreeSet<FunctionId>,
     /// Where a drag stays, until it opens a folder or scrolls the list.
@@ -169,7 +171,7 @@ impl Functions {
         })
         .detach();
         cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
-            if this.search.read(cx).value().trim().is_empty() {
+            if !opens_folders(&this.search.read(cx).value()) {
                 match event {
                     TreeEvent::Expanded(folder) => this.folders.open.insert(folder.clone()),
                     TreeEvent::Collapsed(folder) => this.folders.open.remove(folder),
@@ -255,8 +257,8 @@ impl Functions {
         if !searching {
             add_folders(&mut kinds, &self.folders.kept);
         }
-        let open = &self.folders.open;
-        let items = self.rows.list(&kinds, |path| searching || open.contains(path));
+        let (all_open, open) = (opens_folders(&search), &self.folders.open);
+        let items = self.rows.list(&kinds, |path| all_open || open.contains(path));
         let (selected, alone) = (&self.selected, &self.folders.alone);
         let folders = &self.rows.folders;
         let rows = self.tree.update(cx, |tree, cx| {

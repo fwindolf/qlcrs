@@ -558,6 +558,22 @@ fn search_functions_by_effect() {
             screen.write(search, cx);
             assert_eq!(shown(cx), wanted, "{search}");
         }
+
+        // Only a name opens folders. Without one, they stay as somebody left them.
+        let search = |text: &str, cx: &mut TestAppContext| {
+            screen.click("search", cx);
+            screen.press(&["main-a"], cx);
+            screen.write(text, cx);
+            is_there(screen, row(PALETTES), cx)
+        };
+        assert!(search("#col", cx));
+        screen.click(folders::folder("Scene"), cx);
+        assert!(!is_there(screen, row(PALETTES), cx));
+        assert!(search("#col pal", cx));
+        assert!(!search("#Col", cx));
+        assert!(is_there(screen, folders::folder("Scene"), cx));
+        screen.click(folders::folder("Scene"), cx);
+        assert!(is_there(screen, row(PALETTES), cx));
     });
 }
 

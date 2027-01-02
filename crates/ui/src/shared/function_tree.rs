@@ -93,6 +93,16 @@ pub fn name_of(id: FunctionId, function: &Function) -> String {
 const TAGS: [(&str, &[Aspect]); 2] =
     [("#col", &[Aspect::Colour]), ("#pos", &[Aspect::Position, Aspect::Movement])];
 
+fn tag_of(word: &str) -> Option<&'static [Aspect]> {
+    TAGS.iter().find(|(tag, _)| tag.eq_ignore_ascii_case(word)).map(|(_, aspects)| *aspects)
+}
+
+/// Whether the folders open by themselves for this search. What only asks for `#col` or `#pos` finds
+/// too much for that.
+pub fn opens_folders(search: &str) -> bool {
+    search.split_whitespace().any(|word| tag_of(word).is_none())
+}
+
 /// What somebody searches among functions.
 pub struct FunctionSearch {
     pub words: String,
@@ -106,8 +116,8 @@ impl FunctionSearch {
     pub fn new(show: &Show, search: &str) -> Self {
         let (mut words, mut asked) = (Vec::new(), Vec::new());
         for word in search.split_whitespace() {
-            match TAGS.iter().find(|(tag, _)| tag.eq_ignore_ascii_case(word)) {
-                Some((_, aspects)) => asked.push(*aspects),
+            match tag_of(word) {
+                Some(aspects) => asked.push(aspects),
                 None => words.push(word),
             }
         }

@@ -17,7 +17,7 @@ pub fn tests() -> Vec<Test> {
 }
 
 /// The row of a folder.
-fn folder(path: &str) -> SharedString {
+pub fn folder(path: &str) -> SharedString {
     path.to_owned().into()
 }
 
