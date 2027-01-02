@@ -56,7 +56,7 @@ impl Render for NoteForm {
             .child(line("note-text", tr!("Text"), &self.text))
             .child(line("note-start", tr!("Start time"), &self.start))
             .child(line("note-duration", tr!("Duration"), &self.length))
-            .child(form_line(tr!("Colour"), colours, cx))
+            .child(form_line(tr!("Color"), colours, cx))
     }
 }
 

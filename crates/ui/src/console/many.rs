@@ -234,7 +234,7 @@ impl Console {
             let (id, name) = match likeness {
                 Likeness::Lamps => ("same-fixtures", tr!("Same fixtures ({count})", count)),
                 Likeness::LampType => ("same-type", tr!("Same type of fixture ({count})", count)),
-                Likeness::Colour => ("same-colour", tr!("Same colour ({count})", count)),
+                Likeness::Colour => ("same-colour", tr!("Same color ({count})", count)),
             };
             Button::new(id).outline().small().label(name).on_click(cx.listener(
                 move |this, _, window, cx| {

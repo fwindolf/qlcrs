@@ -30,10 +30,10 @@ impl Kind {
     /// As in QLC+.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Colours => tr!("Colours"),
+            Self::Colours => tr!("Colors"),
             Self::Shutter => tr!("Shutter macros"),
             Self::Gobos => tr!("Gobo macros"),
-            Self::ColourMacros => tr!("Colour macros"),
+            Self::ColourMacros => tr!("Color macros"),
             Self::Animations => tr!("Animations"),
         }
     }

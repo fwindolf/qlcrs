@@ -38,10 +38,10 @@ impl SceneEditor {
     pub(super) fn colour_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let can_mix = !self.mixing(cx).is_empty();
         let name = match (can_mix, self.tab(cx).is_some(), self.chosen(cx).is_empty()) {
-            (false, ..) => tr!("Colour: no fixture here mixes red, green and blue"),
-            (true, true, _) => tr!("Colour of this fixture"),
-            (true, false, true) => tr!("Colour of all fixtures"),
-            (true, false, false) => tr!("Colour of the selected fixtures"),
+            (false, ..) => tr!("Color: no fixture here mixes red, green and blue"),
+            (true, true, _) => tr!("Color of this fixture"),
+            (true, false, true) => tr!("Color of all fixtures"),
+            (true, false, false) => tr!("Color of the selected fixtures"),
         };
         tool("colour-tool", QlcIcon::Colour, name, can_mix)
             .on_click(cx.listener(|this, _, window, cx| this.choose_colour(window, cx)))
@@ -54,8 +54,8 @@ impl SceneEditor {
         let Some(first) = fixtures.first() else { return };
         let value = |channel| self.value_of(Fader::Channel(channel), cx);
         let now = channels::colour_of(self.show(cx), *first, value).unwrap_or(0);
-        let title = tr!("Colour of {fixtures}", fixtures = self.name_of_all(&fixtures, cx));
-        let show = self.trying(tr!("Change the colour"), cx, move |show, colour| {
+        let title = tr!("Color of {fixtures}", fixtures = self.name_of_all(&fixtures, cx));
+        let show = self.trying(tr!("Change the color"), cx, move |show, colour| {
             channels::mixed(show, fixtures.iter().copied(), colour)
         });
         try_colours(title, now, window, cx, show);

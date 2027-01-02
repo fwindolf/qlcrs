@@ -182,9 +182,9 @@ pub(super) const STACKING: [Tool; 2] = [
     ("to-back", QlcIcon::Down, text!("Send to back"), Do::ToBack),
 ];
 pub(super) const LOOKS: [Tool; 4] = [
-    ("background", QlcIcon::Colour, text!("Background colour"), Do::Background),
+    ("background", QlcIcon::Colour, text!("Background color"), Do::Background),
     ("picture", QlcIcon::Picture, text!("Background image"), Do::Picture),
-    ("text-colour", QlcIcon::TextColour, text!("Font colour"), Do::TextColour),
+    ("text-colour", QlcIcon::TextColour, text!("Font color"), Do::TextColour),
     ("font", QlcIcon::Font, text!("Font"), Do::Font),
 ];
 pub(super) const OTHERS: [Tool; 2] = [
@@ -309,7 +309,7 @@ impl Console {
             }
             Do::NoTextColour => {
                 let reset = |widget: &mut Widget| widget.style.foreground = None;
-                self.change_all(tr!("Default font colour"), &self.looked_at(), reset, cx);
+                self.change_all(tr!("Default font color"), &self.looked_at(), reset, cx);
             }
             Do::NoFont => {
                 let reset = |widget: &mut Widget| widget.style.font = None;
@@ -412,12 +412,12 @@ impl Console {
             &[(text!("Swap fixtures…"), Do::SwapLamps)],
         ];
         const BACKGROUND: &[(&str, Do)] = &[
-            (text!("Background colour"), Do::Background),
+            (text!("Background color"), Do::Background),
             (text!("Background image"), Do::Picture),
             (text!("Default"), Do::NoBackground),
         ];
         const FOREGROUND: &[(&str, Do)] =
-            &[(text!("Font colour"), Do::TextColour), (text!("Default"), Do::NoTextColour)];
+            &[(text!("Font color"), Do::TextColour), (text!("Default"), Do::NoTextColour)];
         const FONT: &[(&str, Do)] = &[(text!("Font"), Do::Font), (text!("Default"), Do::NoFont)];
         const ORDER: &[(&str, Do)] =
             &[(text!("Bring to front"), Do::ToFront), (text!("Send to back"), Do::ToBack)];
@@ -476,7 +476,7 @@ impl Console {
                     let name = match likeness {
                         Likeness::Lamps => tr!("Same fixtures ({count})", count),
                         Likeness::LampType => tr!("Same type of fixture ({count})", count),
-                        Likeness::Colour => tr!("Same colour ({count})", count),
+                        Likeness::Colour => tr!("Same color ({count})", count),
                     };
                     menu.menu(name, Box::new(Edit(Do::SelectLike(*likeness))))
                 })

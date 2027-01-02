@@ -181,7 +181,7 @@ impl Preferences {
         });
         let shade = usize::from(!is_dark);
         let shade =
-            segments("shades", tr!("Colours"), shades, Some(shade), cx, move |_, index, cx| {
+            segments("shades", tr!("Colors"), shades, Some(shade), cx, move |_, index, cx| {
                 if (index == 0) != is_dark {
                     theme::toggle(cx);
                 }

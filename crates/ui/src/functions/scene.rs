@@ -466,7 +466,7 @@ impl SceneEditor {
             return vec![button.into_any_element()];
         }
         let colours = Checkbox::new("light-colours")
-            .label(tr!("A colour for each"))
+            .label(tr!("A color for each"))
             .checked(wanted.has_colours)
             .disabled(problem.is_some())
             .on_change(cx.listener(|this, on: &bool, _, cx| {
@@ -476,7 +476,7 @@ impl SceneEditor {
         let dark = self.lit.values().filter_map(|lit| lit.dark).collect::<Vec<_>>();
         if problem.is_none() && !dark.is_empty() {
             let why = if dark.contains(&Dark::Set) {
-                tr!("Their dimmer, shutter or colours are closed in this scene")
+                tr!("Their dimmer, shutter or colors are closed in this scene")
             } else {
                 tr!("Their fixture definition does not say what opens the dimmer or shutter")
             };

@@ -165,7 +165,7 @@ fn colours_become_scenes_and_a_chaser() {
     assert_eq!(values(&show, "Bar - Amber scene"), amber.collect::<Vec<_>>());
     let white = [(1, 1, 0), (1, 2, 0), (1, 3, 0), (1, 4, 255)];
     assert_eq!(values(&show, "Bar - White scene")[..4], white);
-    let chaser = named(&show, "Bar - Colours chaser");
+    let chaser = named(&show, "Bar - Colors chaser");
     assert_eq!((chaser.children().len(), chaser.folder.as_str()), (8, "Bar"));
     assert_eq!((chaser.speed.fade_in, chaser.speed.duration), (3000, 10_000));
 
@@ -239,7 +239,7 @@ fn widgets_stand_side_by_side_below_the_others() {
     let end = lowest(&before);
     let choice = choice(&[1], &[("Bar", Kind::Colours)]);
     let show = made(&before, &with_all_widgets(choice, &before));
-    let frame = widget(&show, "Colours - Bar");
+    let frame = widget(&show, "Colors - Bar");
     assert_eq!((frame.area.x, frame.area.y), (10, end + 10));
     let solo = widget(&show, "Presets solo frame");
     assert!(solo.frame().unwrap().solo.is_some());

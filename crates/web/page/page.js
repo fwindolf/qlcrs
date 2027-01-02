@@ -746,7 +746,7 @@ class Widget {
     const rest = make("div", { className: "rest" });
     if (named) rest.append(make("span", { textContent: face.caption }));
     const pickers = new Map(colours.map((at) => {
-      const picker = make("input", { type: "color", ariaLabel: say("Colour {number}", { number: at + 1 }) });
+      const picker = make("input", { type: "color", ariaLabel: say("Color {number}", { number: at + 1 }) });
       picker.oninput = () =>
         this.send("MATRIX_COLOR_CHANGE", `COLOR_${at + 1}`, parseInt(picker.value.slice(1), 16));
       // It only follows others without the focus.

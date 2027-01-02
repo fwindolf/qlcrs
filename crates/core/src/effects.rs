@@ -220,7 +220,7 @@ impl<'a> Builder<'a> {
             Some(dimmers.chain(can.shutter_open).collect())
         });
 
-        let folder = format!("{name}/Colours");
+        let folder = format!("{name}/Colors");
         let mut scenes = Vec::new();
         for (colour, rgb) in &wish.colours {
             let Some(scene) = self.scene(&folder, colour, lamps, |can| can.colour(*rgb)) else {

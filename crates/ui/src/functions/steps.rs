@@ -382,11 +382,11 @@ impl StepsEditor {
     fn colour_menu(this: &Entity<Self>, now: Option<Option<u32>>, menu: PopupMenu) -> PopupMenu {
         // The editor may be closed once another colour is chosen.
         let this = this.downgrade();
-        colour_menu(menu, tr!("Step colour"), now, move |colour, cx| {
+        colour_menu(menu, tr!("Step color"), now, move |colour, cx| {
             _ = this.update(cx, |this, cx| {
                 this.finish_typing(cx);
                 let selected = this.selected(cx);
-                this.change(tr!("Change the step colour"), cx, |steps| {
+                this.change(tr!("Change the step color"), cx, |steps| {
                     for (index, step) in steps.list.iter_mut().enumerate() {
                         if selected.contains(&index) {
                             step.colour = colour;
@@ -728,7 +728,7 @@ impl StepsEditor {
     fn colour_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let now = self.step_colours(cx);
         let this = cx.entity();
-        let button = tool("step-colour", QlcIcon::Colour, tr!("Step colour"), now.is_some());
+        let button = tool("step-colour", QlcIcon::Colour, tr!("Step color"), now.is_some());
         let button = button.dropdown_menu(move |menu, _, _| match now {
             Some(now) => Self::colour_menu(&this, now, menu),
             None => menu,

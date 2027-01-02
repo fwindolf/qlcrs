@@ -124,7 +124,7 @@ const GROUPS: &[(&str, &[Property])] = &[
             },
             Property {
                 id: "colour-temperature",
-                label: text!("Colour temp (K)"),
+                label: text!("Color temp (K)"),
                 takes: whole(99_999),
                 get: |it| it.colour_temperature.to_string(),
                 set: |it, text| it.colour_temperature = number(text),

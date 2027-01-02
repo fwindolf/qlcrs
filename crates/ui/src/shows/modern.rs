@@ -83,7 +83,7 @@ impl Shows {
             });
             let colours = v_flex()
                 .gap_2()
-                .child(label(tr!("Colour"), cx))
+                .child(label(tr!("Color"), cx))
                 .child(swatches)
                 .child(h_flex().child(colour));
             let [edit, _, _, delete] = tools;
@@ -131,7 +131,7 @@ impl Shows {
         });
         let colours = v_flex()
             .gap_2()
-            .child(label(tr!("Colour"), cx))
+            .child(label(tr!("Color"), cx))
             .child(colours)
             .child(h_flex().child(colour));
         let tools = h_flex().gap_1().children(tools);

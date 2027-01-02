@@ -472,9 +472,9 @@ impl Shows {
             return menu;
         }
         let this = this.clone();
-        menu.separator().submenu(tr!("Colour"), window, cx, move |menu, _, _| {
+        menu.separator().submenu(tr!("Color"), window, cx, move |menu, _, _| {
             let this = this.clone();
-            colour_menu(menu, tr!("Colour"), Some(now), move |colour, cx| {
+            colour_menu(menu, tr!("Color"), Some(now), move |colour, cx| {
                 this.update(cx, |this, cx| this.colour_note(colour, cx));
             })
         })

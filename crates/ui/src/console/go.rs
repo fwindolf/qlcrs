@@ -162,7 +162,7 @@ impl RenderOnce for GoButton {
                 range_button(key, sign, ranges, window, cx, pick)
             }
             Choice::Colours(picked) => {
-                let trigger = button(tr!("Pick a colour"), sign);
+                let trigger = button(tr!("Pick a color"), sign);
                 let pick = move |colour, cx: &mut App| act(DeskAction::Pick(id, colour), cx);
                 opens_colours(key, trigger, picked, window, cx, pick)
             }

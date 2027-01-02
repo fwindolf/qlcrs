@@ -567,7 +567,7 @@ impl Shows {
     fn ask_for_colour(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
         let Some(look) = self.look(spot) else { return };
         let this = cx.weak_entity();
-        pick_colour(tr!("Item colour"), look.colour, window, cx, move |colour, cx| {
+        pick_colour(tr!("Item color"), look.colour, window, cx, move |colour, cx| {
             _ = this.update(cx, |this, cx| {
                 // The selection follows the item if others change the show.
                 let edit = this.spot().and_then(|spot| this.board.as_ref()?.colour(spot, colour));
@@ -599,7 +599,7 @@ impl Shows {
         let note = self.board.as_ref().and_then(|board| board.note(spot));
         let now = note.and_then(|note| note.colour).unwrap_or(0xff_ffff);
         let this = cx.weak_entity();
-        pick_colour(tr!("Colour of the text"), now, window, cx, move |colour, cx| {
+        pick_colour(tr!("Color of the text"), now, window, cx, move |colour, cx| {
             // Something else can be selected once others change the show.
             _ = this.update(cx, |this, cx| {
                 if this.note == Some(spot) {
@@ -649,8 +649,8 @@ impl Shows {
     pub(super) fn tools(&self, cx: &mut Context<Self>) -> Tools {
         let time = self.draw_clock(cx).into_any_element();
         let [colour, times] = match self.note {
-            Some(_) => [tr!("Text colour…"), tr!("Edit text…")],
-            None => [tr!("Item colour…"), tr!("Item times…")],
+            Some(_) => [tr!("Text color…"), tr!("Edit text…")],
+            None => [tr!("Item color…"), tr!("Item times…")],
         };
         let button = |id, icon, name: &'static str, what: Do| {
             let place = match what {
@@ -787,7 +787,7 @@ impl Shows {
             .menu_with_disabled(tr!("Delete"), Box::new(Change(Do::Delete)), !page.can(Do::Delete))
             .separator()
             .menu_with_disabled(
-                tr!("Item colour…"),
+                tr!("Item color…"),
                 Box::new(Change(Do::Colour)),
                 !page.can(Do::Colour),
             )
@@ -800,9 +800,9 @@ impl Shows {
         let colour = page.board.as_ref().and_then(|board| board.colour_of_steps(id, &steps));
         if let Some(now) = colour.filter(|_| page.can(Do::Colour)) {
             let this = this.clone();
-            return menu.separator().submenu(tr!("Step colour"), window, cx, move |menu, _, _| {
+            return menu.separator().submenu(tr!("Step color"), window, cx, move |menu, _, _| {
                 let (this, steps) = (this.clone(), steps.clone());
-                colour_menu(menu, tr!("Step colour"), now, move |colour, cx| {
+                colour_menu(menu, tr!("Step color"), now, move |colour, cx| {
                     this.update(cx, |this, cx| this.colour_steps(id, &steps, colour, cx));
                 })
             });

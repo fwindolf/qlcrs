@@ -122,7 +122,7 @@ impl ChannelDef {
                 _ => 0,
             };
             if colours < needed {
-                add(format!("{from} to {to} has no colour"));
+                add(format!("{from} to {to} has no color"));
             }
             if let Some(Shows::Picture(path)) = &range.shows
                 && (path.starts_with('/') || path.contains(':'))

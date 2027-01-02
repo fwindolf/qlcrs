@@ -161,7 +161,7 @@ impl Render for ColourChoice {
                             .id("colour-code")
                             .test_support()
                             .w_32()
-                            .child(Input::new(state.hex_input()).aria_label(tr!("Colour code"))),
+                            .child(Input::new(state.hex_input()).aria_label(tr!("Color code"))),
                     ),
             )
     }

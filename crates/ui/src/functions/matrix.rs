@@ -507,7 +507,7 @@ impl MatrixEditor {
         }
         let accepted = self.accepted();
         let what = match (colours.is_empty(), is_drawn, &pattern) {
-            (false, ..) => tr!("Change the colours"),
+            (false, ..) => tr!("Change the colors"),
             (_, true, PatternRef::Picture(_)) => tr!("Change the picture"),
             (_, true, _) => tr!("Change the text"),
             _ => tr!("Change the properties"),

@@ -171,7 +171,7 @@ impl Render for AddressTool {
                     .justify_between()
                     .gap_4()
                     .child(self.address.clone())
-                    .child(h_flex().gap_2().child(colour.child(tr!("Colour"))).children(swatches)),
+                    .child(h_flex().gap_2().child(colour.child(tr!("Color"))).children(swatches)),
             )
             .child(h_flex().gap_6().child(turned).child(mirrored))
     }

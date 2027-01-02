@@ -123,14 +123,13 @@ fn a_look_has_the_same_colour_on_a_wheel_and_from_leds() {
 fn what_a_lamp_cannot_do_is_named_and_left_out() {
     let mut history = rig();
     let effects = build(&mut history, &EffectWish::default());
-    for left_out in
-        ["Head/Colours/Cyan", "Head: no Rainbow", "LED: no strobe", "Head: no positions"]
+    for left_out in ["Head/Colors/Cyan", "Head: no Rainbow", "LED: no strobe", "Head: no positions"]
     {
         assert!(effects.left_out.iter().any(|it| it.contains(left_out)), "{left_out}: {effects:?}");
     }
     let show = history.show();
-    assert!(find(show, "Effects/LED/Colours", "Cyan").is_some());
-    assert_eq!(find(show, "Effects/Head/Colours", "Cyan"), None);
+    assert!(find(show, "Effects/LED/Colors", "Cyan").is_some());
+    assert_eq!(find(show, "Effects/Head/Colors", "Cyan"), None);
     // The channel for the reset is the fifth one.
     let scenes = show.functions.values().filter_map(Function::scene);
     assert!(scenes.filter_map(|scene| scene.values.get(&HEAD)).all(|it| !it.contains_key(&4)));
@@ -273,8 +272,8 @@ fn what_a_lamp_does_follows_from_the_ranges_of_its_channels() {
     type Case<'a> = (&'a str, &'a str, &'a [(u16, u8)]);
     let cases: [Case; 9] = [
         ("", "On", &[(0, 255), (6, 14)]),
-        ("/Colours", "Red", &[(3, 0), (4, 255), (5, 255)]),
-        ("/Colours", "White", &[(3, 0), (4, 0), (5, 0)]),
+        ("/Colors", "Red", &[(3, 0), (4, 255), (5, 255)]),
+        ("/Colors", "White", &[(3, 0), (4, 0), (5, 0)]),
         // It gets slower to the top of the range, so slow is above fast.
         ("", "Strobe slow", &[(6, 197)]),
         ("", "Strobe fast", &[(6, 44)]),

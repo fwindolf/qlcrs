@@ -265,7 +265,7 @@ impl CapabilityList {
         cx: &mut Context<Self>,
     ) {
         let this = cx.weak_entity();
-        pick_colour(tr!("Colour"), now, window, cx, move |colour, cx| {
+        pick_colour(tr!("Color"), now, window, cx, move |colour, cx| {
             _ = this.update(cx, |this, cx| {
                 let change = |it: &mut Capability| {
                     it.shows = Some(match (&it.shows, which) {
@@ -400,11 +400,11 @@ impl CapabilityList {
         let parts = match needs {
             Needs::Nothing => parts,
             Needs::Colour => {
-                parts.child(colour("first-colour", tr!("Colour"), first, Which::First, cx))
+                parts.child(colour("first-colour", tr!("Color"), first, Which::First, cx))
             }
             Needs::Colours => parts
-                .child(colour("first-colour", tr!("Colour 1"), first, Which::First, cx))
-                .child(colour("second-colour", tr!("Colour 2"), second, Which::Second, cx)),
+                .child(colour("first-colour", tr!("Color 1"), first, Which::First, cx))
+                .child(colour("second-colour", tr!("Color 2"), second, Which::Second, cx)),
             Needs::Value(unit) => {
                 parts.child(value("first-value", tr!("Value"), &self.first)).child(unit)
             }

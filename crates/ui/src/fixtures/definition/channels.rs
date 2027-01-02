@@ -5,7 +5,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{ChannelDef, ChannelGroup, Colour, channel_presets};
-use qlcrs_language::{text, tr, translate};
+use qlcrs_language::{text, tr};
 
 use super::capabilities::CapabilityList;
 use super::draft::{Copied, Draft, Went, edit, first_change, type_in};
@@ -13,7 +13,7 @@ use super::fields::{Picks, input, line, listed, put, row, start, text};
 
 use crate::icons::QlcIcon;
 use crate::session::Session;
-use crate::shared::channel_mark::channel_mark;
+use crate::shared::channel_mark::{channel_mark, name_of_kind};
 use crate::shared::choice::{Choice, Choices, ManyChoices, choices, many_choices, named, show};
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{empty, tool};
@@ -43,7 +43,7 @@ fn kinds() -> Vec<Choice<Kind>> {
         let colours = colours.map(move |it| ((group, Some(it)), it.name()));
         std::iter::once(((group, None), group.name())).chain(colours)
     });
-    kinds.map(|(value, title)| Choice { value, title: translate(title).into() }).collect()
+    kinds.map(|(value, title)| Choice { value, title: name_of_kind(title).into() }).collect()
 }
 
 fn presets() -> Vec<Choice<&'static str>> {

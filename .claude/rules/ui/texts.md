@@ -8,6 +8,7 @@ paths:
 
 - Every text that the user reads is written in English where it is shown, inside the macros of `crates/language`, and
   its German goes into `crates/language/texts/de.toml` in the same change. The other languages fall back to English.
+- The English is American, as in QLC+: color, not colour. Names in the code and words that files have stay as they are.
 - A translator gets whole sentences with names in braces. Never join words into a sentence or append an "s", because
   other languages have another order and other endings. What is counted has one text for one and one for many. Only the
   name of an edit may put a name behind what was done, with `{what} {name}`, which German writes with a colon.

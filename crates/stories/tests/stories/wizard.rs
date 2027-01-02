@@ -102,7 +102,7 @@ fn wizard_functions() {
         screen.wait(cx, has("Lamp - Animation Rows"));
         screen.session.read_with(cx, |session, _| {
             let show = &session.now().show;
-            let (_, chaser) = named(show, "Lamp - Colours chaser").unwrap();
+            let (_, chaser) = named(show, "Lamp - Colors chaser").unwrap();
             assert_eq!(chaser.children().len(), 6, "eight without blue and red");
             assert_eq!(chaser.folder, "Lamp");
             assert_eq!(lit(session, "Lamp - Amber scene"), LAMPS);
@@ -114,7 +114,7 @@ fn wizard_functions() {
         });
         // All of it is one step.
         screen.click("undo", cx);
-        screen.wait(cx, |session| !has("Lamp - Colours chaser")(session));
+        screen.wait(cx, |session| !has("Lamp - Colors chaser")(session));
     });
 }
 

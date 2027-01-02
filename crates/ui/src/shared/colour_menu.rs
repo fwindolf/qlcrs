@@ -48,10 +48,8 @@ pub fn colour_menu(
         .fold(menu, |menu, &(colour, name)| menu.item(entry(Some(colour), translate(name))));
     let choose = choose.clone();
     let start = now.flatten().unwrap_or(0xff_ffff);
-    menu.separator().item(PopupMenuItem::new(tr!("Other colour…")).on_click(
-        move |_, window, cx| {
-            let choose = choose.clone();
-            pick_colour(title, start, window, cx, move |colour, cx| choose(Some(colour), cx));
-        },
-    ))
+    menu.separator().item(PopupMenuItem::new(tr!("Other color…")).on_click(move |_, window, cx| {
+        let choose = choose.clone();
+        pick_colour(title, start, window, cx, move |colour, cx| choose(Some(colour), cx));
+    }))
 }

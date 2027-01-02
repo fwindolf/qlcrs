@@ -239,7 +239,7 @@ fn a_type_for_qlc_is_described_completely() {
     assert!(wrong(|def| def.channels[0].group = ChannelGroup::Pan).contains("how far it pans"));
     let colour =
         |def: &mut FixtureDef| def.channels[4].capabilities[0].preset = "ColorMacro".into();
-    assert!(wrong(colour).contains("0 to 127 has no colour"));
+    assert!(wrong(colour).contains("0 to 127 has no color"));
     let gaps = wrong(|def| {
         def.channels[4].capabilities = vec![range(200, 250, ""), range(10, 99, "On")];
     });

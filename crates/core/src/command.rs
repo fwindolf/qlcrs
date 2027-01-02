@@ -256,7 +256,7 @@ impl fmt::Display for CommandError {
                 write!(f, "audio triggers {} do not have that many bands", id.0)
             }
             Self::TooManyColours(id) => {
-                write!(f, "matrix widget {} has a control for a colour that does not exist", id.0)
+                write!(f, "matrix widget {} has a control for a color that does not exist", id.0)
             }
             Self::PadOutOfRange(id) => write!(f, "XY pad {} has a place outside itself", id.0),
             Self::SliderOutOfRange(id) => {

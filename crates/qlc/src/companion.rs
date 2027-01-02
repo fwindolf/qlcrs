@@ -781,7 +781,7 @@ fn selection_of(name: &str) -> String {
 }
 
 fn step_colours_of(sequence: &str) -> String {
-    format!("colours of the steps of {sequence}")
+    format!("colors of the steps of {sequence}")
 }
 
 fn colours_of(function: &str) -> String {

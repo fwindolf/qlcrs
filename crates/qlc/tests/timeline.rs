@@ -206,7 +206,7 @@ fn steps_keep_their_colours_unless_qlc_changed_how_many_there_are() {
     let companion = import.original.companion(&show);
     let with = |file: &str| read_project_with(file, &Library::default(), &companion).unwrap();
     assert_eq!((with(file).show, with(file).skipped), (show, Vec::new()));
-    let what = "colours of the steps of Beat".to_owned();
+    let what = "colors of the steps of Beat".to_owned();
     assert_eq!(companion.unknown_to_qlc(false), [what.as_str()]);
     let changed = [sequence("Beat", &step.repeat(3)), sequence("Other", &step.repeat(2))];
     for file in changed {

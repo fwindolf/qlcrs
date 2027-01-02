@@ -1077,7 +1077,7 @@ impl EfxEditor {
                 this.change_light(|light| light.is_on = on, cx);
             }));
         let colours_each = Checkbox::new("aim-light-colours")
-            .label(tr!("A colour for each"))
+            .label(tr!("A color for each"))
             .checked(wanted.has_colours)
             .on_change(cx.listener(|this, on: &bool, _, cx| {
                 let on = *on;

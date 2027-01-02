@@ -219,7 +219,7 @@ impl Render for WidgetFields {
             }));
         // In the classic look they are always filled, as in QLC+.
         let colour =
-            (skin(cx) == Skin::Modern).then(|| group(tr!("Colour of buttons")).child(colour));
+            (skin(cx) == Skin::Modern).then(|| group(tr!("Color of buttons")).child(colour));
         v_flex()
             .gap_2()
             .child(group(tr!("New widgets")).children(sizes).child(time))

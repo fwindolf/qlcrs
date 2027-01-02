@@ -349,7 +349,7 @@ impl Board {
     }
 
     pub fn colour(&self, spot: Spot, colour: u32) -> Option<Edit> {
-        self.edit_item(tr!("Change the colour of"), spot, |item| item.colour = Some(colour))
+        self.edit_item(tr!("Change the color of"), spot, |item| item.colour = Some(colour))
     }
 
     /// The colour that steps of a sequence have in common, see [`common_colour`].
@@ -371,7 +371,7 @@ impl Board {
         colour: Option<u32>,
     ) -> Option<Edit> {
         let label = |name: &str| {
-            let what = tr!("Change the step colour");
+            let what = tr!("Change the step color");
             tr!("{what} of {name}", what, name)
         };
         let (label, command) = changed(id, self.show.functions.get(&id)?, label, |function| {

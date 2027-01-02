@@ -119,7 +119,7 @@ impl Console {
     }
 
     pub(super) fn choose_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((ids, last, title)) = self.ask_about(tr!("Background colour"), cx) else { return };
+        let Some((ids, last, title)) = self.ask_about(tr!("Background color"), cx) else { return };
         let now = code(self.seen_look(last, cx).background);
         let this = cx.weak_entity();
         pick_colour(title, now, window, cx, move |colour, cx| {
@@ -129,13 +129,12 @@ impl Console {
                 widget.style.picture = None;
             };
             // The console may be closed by now.
-            _ = this
-                .update(cx, |this, cx| this.change_all(tr!("Background colour"), &ids, set, cx));
+            _ = this.update(cx, |this, cx| this.change_all(tr!("Background color"), &ids, set, cx));
         });
     }
 
     pub(super) fn choose_text_colour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((ids, last, title)) = self.ask_about(tr!("Font colour"), cx) else { return };
+        let Some((ids, last, title)) = self.ask_about(tr!("Font color"), cx) else { return };
         let widget = self.session.read(cx).now().show.console.get(&last);
         let own = widget.and_then(|widget| widget.style.foreground);
         let now = own.unwrap_or_else(|| code(readable_on(self.seen_look(last, cx).background)));
@@ -143,7 +142,7 @@ impl Console {
         pick_colour(title, now, window, cx, move |colour, cx| {
             let set = |widget: &mut Widget| widget.style.foreground = Some(colour);
             // The console may be closed by now.
-            _ = this.update(cx, |this, cx| this.change_all(tr!("Font colour"), &ids, set, cx));
+            _ = this.update(cx, |this, cx| this.change_all(tr!("Font color"), &ids, set, cx));
         });
     }
 

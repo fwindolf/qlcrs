@@ -65,7 +65,7 @@ pub fn function_search(search: &Entity<InputState>) -> Stateful<Div> {
 }
 
 pub fn search_hint(window: &mut Window, cx: &mut App) -> AnyView {
-    Tooltip::new(tr!("#col finds functions that change colours, #pos those that set pan or tilt"))
+    Tooltip::new(tr!("#col finds functions that change colors, #pos those that set pan or tilt"))
         .build(window, cx)
 }
 
@@ -150,7 +150,7 @@ impl FunctionRows {
         let active = session.is_active(id);
         let hint = self.hints.get(&id).unwrap_or(&Hint::Mixed);
         let words = match hint {
-            Hint::Colours(_) => tr!("{label} (only colour)", label),
+            Hint::Colours(_) => tr!("{label} (only color)", label),
             Hint::Position => tr!("{label} (only pan and tilt)", label),
             Hint::Mixed => label.to_string(),
         };

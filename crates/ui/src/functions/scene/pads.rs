@@ -164,7 +164,7 @@ impl SceneEditor {
 
     fn take_values(&mut self, pad: Pad, taken: &[(Channel, u8)], cx: &mut Context<Self>) {
         let what = match pad {
-            Pad::Colour => tr!("Change the colour"),
+            Pad::Colour => tr!("Change the color"),
             Pad::Position => tr!("Change the position"),
         };
         self.change(what, cx, |_, values| super::tools::put(values, taken));
@@ -193,7 +193,7 @@ impl SceneEditor {
             .id("colour-pad")
             .test_support()
             .role(Role::Group)
-            .aria_label(tr!("Colour"))
+            .aria_label(tr!("Color"))
             .relative()
             .h(rems(COLOUR_HEIGHT))
             .rounded(sizes(cx).radius_sm)

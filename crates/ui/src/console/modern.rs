@@ -176,7 +176,7 @@ impl Console {
         let mixed = background.is_none().then(|| label(tr!("Mixed"), cx));
         let colour = v_flex()
             .gap_2()
-            .child(h_flex().justify_between().child(label(tr!("Colour"), cx)).children(mixed))
+            .child(h_flex().justify_between().child(label(tr!("Color"), cx)).children(mixed))
             .child(swatches(background, true, cx, |this, colour, _, cx| {
                 let set = |widget: &mut Widget| {
                     widget.style.background = colour;
@@ -184,7 +184,7 @@ impl Console {
                     widget.style.picture = None;
                 };
                 let ids = this.editing.selected.clone();
-                this.change_all(tr!("Background colour"), &ids, set, cx);
+                this.change_all(tr!("Background color"), &ids, set, cx);
             }))
             .child(tools(&LOOKS, cx));
         parts.push(colour.into_any_element());

@@ -1352,7 +1352,7 @@ fn theme_switch(cx: &gpui_kit::App) -> Button {
     Button::new("theme")
         .ghost()
         .icon(if is_dark { IconName::Sun } else { IconName::Moon })
-        .tooltip(if is_dark { tr!("Light colours") } else { tr!("Dark colours") })
+        .tooltip(if is_dark { tr!("Light colors") } else { tr!("Dark colors") })
         .on_click(|_, _, cx| theme::toggle(cx))
 }
 

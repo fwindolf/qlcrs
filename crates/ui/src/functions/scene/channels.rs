@@ -42,7 +42,7 @@ impl Aspect {
     pub fn name(self) -> &'static str {
         match self {
             Self::Dimmer => tr!("Dimmer"),
-            Self::Colour => tr!("Colour"),
+            Self::Colour => tr!("Color"),
             Self::Position => tr!("Position"),
             Self::Shutter => tr!("Shutter"),
             Self::Gobo => tr!("Gobo"),

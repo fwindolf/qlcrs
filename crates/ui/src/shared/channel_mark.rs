@@ -58,7 +58,7 @@ pub fn rgb_of(colour: Colour) -> u32 {
 /// The names of groups and colours of channels, and the kinds of fixtures. Files have them in English.
 const NAMES: [&str; 36] = [
     text!("Beam"),
-    text!("Colour"),
+    text!("Color"),
     text!("Effect"),
     text!("Gobo"),
     text!("Intensity"),
@@ -95,8 +95,14 @@ const NAMES: [&str; 36] = [
     text!("Strobe"),
 ];
 
+/// Files write the name of this group in another way than everything else.
+fn as_shown(name: &str) -> &str {
+    if name == ChannelGroup::Colour.name() { "Color" } else { name }
+}
+
 /// Translates one of these names. Another one stays as it is.
 pub fn name_of_kind(name: &str) -> String {
+    let name = as_shown(name);
     let known = NAMES.iter().find(|known| **known == name);
     known.map_or(name, |known| translate(known)).to_owned()
 }
@@ -105,7 +111,7 @@ pub fn name_of_kind(name: &str) -> String {
 pub fn channel_kind(channel: &ChannelDef) -> &'static str {
     match (channel.group, channel.colour) {
         (ChannelGroup::Intensity, Some(colour)) => translate(colour.name()),
-        (group, _) => translate(group.name()),
+        (group, _) => translate(as_shown(group.name())),
     }
 }
 
@@ -113,13 +119,13 @@ pub fn channel_kind(channel: &ChannelDef) -> &'static str {
 mod tests {
     use qlcrs_core::{ChannelGroup, Colour, FIXTURE_KINDS};
 
-    use super::NAMES;
+    use super::{NAMES, as_shown};
 
     #[test]
     fn every_kind_can_be_translated() {
         let groups = ChannelGroup::ALL.into_iter().map(ChannelGroup::name);
         let colours = Colour::ALL.into_iter().map(Colour::name);
-        let mut all = groups.chain(colours).chain(FIXTURE_KINDS);
+        let mut all = groups.chain(colours).chain(FIXTURE_KINDS).map(as_shown);
         assert_eq!(all.find(|name| !NAMES.contains(name)), None);
     }
 }

@@ -899,7 +899,7 @@ impl PadForm {
                 this.change_light(|light| light.is_on = on, cx);
             }));
         let colours = Checkbox::new("light-colours")
-            .label(tr!("A colour for each"))
+            .label(tr!("A color for each"))
             .checked(wanted.has_colours)
             .disabled(!self.moves_heads)
             .on_change(cx.listener(|this, on: &bool, _, cx| {
