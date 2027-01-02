@@ -258,9 +258,11 @@ fn a_head_that_hits_four_points_hangs_where_it_really_does(cx: &mut TestAppConte
             type_in(&monitor, field, &format!("{degrees:.1}"), cx);
         }
         monitor.click("measure-hit", cx);
-        cx.run_until_parked();
-        let frames = monitor.session.read_with(cx, |session, _| session.latest_frames().to_vec());
-        assert_eq!([frames[0][400], frames[0][402]], [sent[0], sent[2]], "{target:?}");
+        // The engine may still send what was typed before.
+        monitor.wait(cx, |session| {
+            let frame = session.latest_frames().first();
+            frame.is_some_and(|frame| [frame[400], frame[402]] == [sent[0], sent[2]])
+        });
     }
     assert!(!is_there(&monitor, "measure-off", cx));
     monitor.click("measure-take", cx);
