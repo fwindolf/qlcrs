@@ -54,6 +54,8 @@ pub enum Skipped {
     Layout { profile: String },
     /// The scan of the room has no file, size or direction.
     Scan,
+    /// A piece of the scanned room is not flat or has no size, or its room is left out.
+    Surface { name: String },
     /// The script of the matrix was not found, so the matrix is left out.
     UnknownScript { id: FunctionId, name: String, script: String },
     /// A fixture, group, palette or function has the number that QLC+ uses for none.
@@ -112,6 +114,7 @@ impl fmt::Display for Skipped {
                 write!(f, "the layout of {profile} does not fit its input profile any more")
             }
             Self::Scan => write!(f, "the scan of the room is damaged and was left out"),
+            Self::Surface { name } => write!(f, "surface {name} is damaged and was left out"),
             Self::UnknownProfile { profile } => write!(f, "input profile {profile} not found"),
             Self::UnknownScript { name, script, .. } => {
                 write!(f, "{name}: left out, because script {script} was not found")
@@ -283,6 +286,8 @@ pub fn read_project_with(
     if !companion.complete_scan(&mut import.show) {
         import.skipped.push(Skipped::Scan);
     }
+    let damaged = companion.complete_surfaces(&mut import.show).into_iter();
+    import.skipped.extend(damaged.map(|name| Skipped::Surface { name }));
     Ok(import)
 }
 

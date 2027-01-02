@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use qlcrs_core::{Place, StagePlan};
-use qlcrs_stage::{Beam, Body, Pose, Solid, Vector, corner, put_corner};
+use qlcrs_stage::{Beam, Body, Moves, Pose, Solid, Vector, corner, pivot, put_corner};
 
-use crate::monitor::lamp::{Lamp, Moves, Points, Seen};
+use crate::monitor::lamp::{Lamp, Seen};
 
 /// A fixture at its place.
 pub struct Rig {
@@ -17,37 +17,16 @@ pub fn size(lamp: &Lamp) -> Vector {
     Vector::from(lamp.body_size) * 0.001
 }
 
-/// Pan and tilt around the axes of the fixture. The rules are those of QLC+ 5.
-fn turned(head: &Seen, moves: Moves, place: &Place) -> [f32; 2] {
-    let way = |points: Option<Points>, is_inverted| {
-        points.map(|Points { at, of }| (if is_inverted { -at } else { at }, of))
-    };
-    let pan = way(head.pan, place.is_pan_inverted);
-    let tilt = way(head.tilt, place.is_tilt_inverted).map_or(0.0, |(at, _)| at);
-    match moves {
-        Moves::Not => [0.0; 2],
-        Moves::Head => [pan.map_or(0.0, |(at, of)| at + of / 2.0), -tilt],
-        // Without its mirror, the light would go out at the front.
-        Moves::Mirror => [pan.map_or(0.0, |(at, _)| at) + 180.0, 90.0 + tilt],
-    }
-}
-
 pub fn way_of_light(place: &Place, moves: Moves, head: &Seen) -> Vector {
-    let [pan, tilt] = turned(head, moves, place);
+    let [pan, tilt] = moves.turned([head.pan, head.tilt], place);
     Pose::of(place).head(pan, tilt).light()
-}
-
-/// From the middle of a fixture to where pan and tilt cross, as the fixture sees it. It hangs by its base.
-fn pivot(lamp: &Lamp) -> Vector {
-    let up = lamp.model.axis.map_or(0.0, |axis| size(lamp).y / 2.0 - axis);
-    Vector::new(0.0, up, 0.0)
 }
 
 /// Hangs a fixture so that its pan and tilt cross there.
 pub fn hang(plan: &StagePlan, place: &mut Place, lamp: &Lamp, at: Vector, pose: &Pose) {
     let size = size(lamp);
     place.rotation = pose.rotation();
-    put_corner(plan, place, at - pose.turn(pivot(lamp)) - size * 0.5);
+    put_corner(plan, place, at - pose.turn(pivot(&lamp.model, size.y)) - size * 0.5);
 }
 
 /// `moved` is added to the place, for a fixture that is being dragged.
@@ -63,7 +42,7 @@ pub fn rig(
     let model = &lamp.model;
     let middle = corner(plan, place, size) + size * 0.5 + moved;
     let pose = Pose::of(place);
-    let pivot = middle + pose.turn(pivot(lamp));
+    let pivot = middle + pose.turn(pivot(&lamp.model, size.y));
     let lights: Arc<[_]> = seen.iter().map(|head| head.light).collect();
     let body = |solid: &Arc<Solid>, at, axes| Body {
         solid: solid.clone(),
@@ -79,7 +58,8 @@ pub fn rig(
         Some(_) => {
             let each = model.heads.iter().enumerate().map(|(number, (at, _))| {
                 let head = seen.get(number).or(seen.first());
-                let [pan, tilt] = head.map_or([0.0; 2], |head| turned(head, lamp.moves, place));
+                let [pan, tilt] =
+                    head.map_or([0.0; 2], |head| lamp.moves.turned([head.pan, head.tilt], place));
                 let [x, y, z] = upside_down(pose.head(pan, 0.0));
                 let at = pivot + x * at.x + y * at.y + z * at.z;
                 (at, forwards(pose.head(pan, tilt)))
@@ -92,7 +72,8 @@ pub fn rig(
     let mut bodies: Vec<_> =
         heads.map(|((_, solid), (at, axes))| body(solid, *at, *axes)).collect();
     if model.axis.is_some() {
-        let [pan, _] = seen.first().map_or([0.0; 2], |head| turned(head, lamp.moves, place));
+        let [pan, _] =
+            seen.first().map_or([0.0; 2], |head| lamp.moves.turned([head.pan, head.tilt], place));
         let foot = middle + pose.turn(Vector::new(0.0, size.y / 2.0, 0.0));
         bodies.push(body(&model.base, foot, upside_down(pose)));
         bodies.push(body(&model.arms, pivot, upside_down(pose.head(pan, 0.0))));

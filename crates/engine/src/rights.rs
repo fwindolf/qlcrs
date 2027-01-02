@@ -236,6 +236,7 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         | Part::Fixture(_)
         | Part::Stage
         | Part::Scan
+        | Part::Surface(_)
         | Part::Monitor
         | Part::Places(_)
         | Part::Group(_)

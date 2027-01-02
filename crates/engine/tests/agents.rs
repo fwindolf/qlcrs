@@ -630,6 +630,30 @@ fn an_agent_never_starts_a_program() {
 }
 
 #[test]
+fn a_surface_that_waits_is_outdated_by_another_room() {
+    let (mut user, mut agent) = user_and_agent("agent-surface");
+    let turn = [0.0, 0.0, 0.0, 1.0];
+    let scan = |file: &str, scale| {
+        Command::SetScan(Some(RoomScan { file: file.into(), scale, turn, at: [0.0; 3] }))
+    };
+    let wall = |far: f32| Command::PutSurface {
+        name: "wall".into(),
+        scan: "first.ply".into(),
+        surface: Surface { corners: vec![[0.0; 3], [4.0, 0.0, 0.0], [4.0, 3.0, far]] },
+    };
+    user.edit(vec![scan("first.ply", 1.0), wall(0.0)]).unwrap();
+    agent.follow(&user);
+    change(agent.start_task(vec![wall(1.0)]).1);
+    user.until(|now| !now.agents.waiting.is_empty());
+    // The same room in another size.
+    user.edit(vec![scan("first.ply", 2.0)]).unwrap();
+    user.until(|now| now.show.scan.as_ref().is_some_and(|scan| scan.scale == 2.0));
+    assert_eq!(user.now().agents.waiting.len(), 1);
+    user.edit(vec![scan("second.ply", 1.0)]).unwrap();
+    user.until(|now| now.agents.waiting.is_empty());
+}
+
+#[test]
 fn the_scan_of_the_room_is_the_users() {
     let (mut user, mut agent) = user_and_agent("agent-scan");
     let turn = [0.0, 0.0, 0.0, 1.0];

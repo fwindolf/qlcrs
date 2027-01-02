@@ -12,9 +12,9 @@ use crate::{
     Beats, CentralColour, CentralColourId, ChannelsGroup, ChannelsGroupId, ConsoleSize,
     ControllerLayout, CueStack, CueStackId, DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId,
     FixtureLook, Function, FunctionId, FunctionKind, GrandMaster, GroupId, InputProfile,
-    LayoutProblems, Matrix, Modifier, Monitor, Palette, PaletteId, PatternRef, Place, RoomScan,
-    Scene, Scope, SelectionGroup, Show, SpareConsole, StagePlan, StageView, UNIVERSE_SIZE,
-    Universe, Values, Widget, WidgetId,
+    LayoutProblems, MOST_SURFACES, Matrix, Modifier, Monitor, Palette, PaletteId, PatternRef,
+    Place, RoomScan, Scene, Scope, SelectionGroup, Show, SpareConsole, StagePlan, StageView,
+    Surface, UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
 /// The only way to change a [`Show`].
@@ -36,7 +36,15 @@ pub enum Command {
     /// Choosing the view of a flat plan also moves the places to where they are then.
     SetStagePlan(StagePlan),
     /// `None` leaves the stage without a room.
+    /// Another file is another room, so the surfaces of the one before go.
     SetScan(Option<RoomScan>),
+    /// `scan` is the file that it was measured in, because it is wrong in another room.
+    PutSurface {
+        name: String,
+        scan: String,
+        surface: Surface,
+    },
+    RemoveSurface(String),
     SetMonitor(Monitor),
     /// Sets all places of a fixture: the fixture itself, and then its heads and copies. Without any
     /// it is not on the stage.
@@ -198,6 +206,14 @@ pub enum CommandError {
     /// A side of the stage is 0 or too long.
     InvalidStage,
     InvalidScan,
+    /// The show has no scan that it could be a piece of.
+    NoScan,
+    /// It was measured in another one than the show has now.
+    OtherScan(String),
+    TooManySurfaces,
+    /// It is not flat, has no size, crosses itself, or has no name.
+    InvalidSurface(String),
+    UnknownSurface(String),
     InvalidSelectionGroups,
     /// Two places of the fixture are for the same head and copy, the one of the fixture itself is
     /// missing, or a value is not possible.
@@ -287,6 +303,13 @@ impl fmt::Display for CommandError {
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
             Self::InvalidScan => write!(f, "the scan of the room has no file, size or direction"),
+            Self::NoScan => write!(f, "the show has no scan of the room"),
+            Self::OtherScan(name) => write!(f, "surface {name} was measured in another scan"),
+            Self::TooManySurfaces => write!(f, "a room has at most {MOST_SURFACES} surfaces"),
+            Self::InvalidSurface(name) => {
+                write!(f, "surface {name} is not flat, crosses itself, or has no size or name")
+            }
+            Self::UnknownSurface(name) => write!(f, "surface {name} is not in the show"),
             Self::InvalidSelectionGroups => write!(
                 f,
                 "a show has at most {} selection groups, each with fixtures and a name of its own of at most {} characters",
@@ -440,7 +463,20 @@ impl Command {
                 if scan.as_ref().is_some_and(|scan| !scan.is_valid()) {
                     return Err(CommandError::InvalidScan);
                 }
-                Ok(vec![Self::SetScan(std::mem::replace(&mut show.scan, scan.clone()))])
+                let old = std::mem::replace(&mut show.scan, scan.clone());
+                let file = |scan: &Option<RoomScan>| scan.as_ref().map(|scan| scan.file.clone());
+                let before = file(&old);
+                let mut undo = vec![Self::SetScan(old)];
+                if before != file(scan) {
+                    let scan = before.unwrap_or_default();
+                    let gone = std::mem::take(&mut show.surfaces).into_iter();
+                    undo.extend(gone.map(|(name, surface)| Self::PutSurface {
+                        name,
+                        scan: scan.clone(),
+                        surface,
+                    }));
+                }
+                Ok(undo)
             }
             Self::SetStagePlan(plan) => {
                 if !plan.is_valid() {
@@ -491,6 +527,30 @@ impl Command {
                     false => show.places.insert(*id, places),
                 };
                 Ok(vec![Self::PutPlaces(*id, old.unwrap_or_default())])
+            }
+            Self::PutSurface { name, scan, surface } => {
+                let own = show.scan.as_ref().ok_or(CommandError::NoScan)?;
+                if own.file != *scan {
+                    return Err(CommandError::OtherScan(name.clone()));
+                }
+                if name.is_empty() || !surface.is_valid() {
+                    return Err(CommandError::InvalidSurface(name.clone()));
+                }
+                if show.surfaces.len() >= MOST_SURFACES && !show.surfaces.contains_key(name) {
+                    return Err(CommandError::TooManySurfaces);
+                }
+                Ok(vec![match show.surfaces.insert(name.clone(), surface.clone()) {
+                    Some(old) => {
+                        Self::PutSurface { name: name.clone(), scan: scan.clone(), surface: old }
+                    }
+                    None => Self::RemoveSurface(name.clone()),
+                }])
+            }
+            Self::RemoveSurface(name) => {
+                let old = show.surfaces.remove(name);
+                let old = old.ok_or_else(|| CommandError::UnknownSurface(name.clone()))?;
+                let scan = show.scan.as_ref().map(|scan| scan.file.clone()).unwrap_or_default();
+                Ok(vec![Self::PutSurface { name: name.clone(), scan, surface: old }])
             }
             Self::PutScript(name, source) => {
                 Ok(vec![match show.scripts.insert(name.clone(), source.clone()) {

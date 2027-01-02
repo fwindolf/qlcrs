@@ -8,8 +8,8 @@ use std::{env, fs};
 use qlcrs_core::{
     Bpm, Command, ControlGrid, ControlKind, ControlShape, ControllerCase, ControllerLayout, DefKey,
     DeviceRef, Fixture, FixtureDef, FixtureId, FixtureLook, Function, FunctionId, FunctionKind,
-    InputProfile, InputProtocol, Modifier, Patch, Place, ProfileControl, RoomScan, Show, Timeline,
-    Universe,
+    InputProfile, InputProtocol, Modifier, Patch, Place, ProfileControl, RoomScan, Show, Surface,
+    Timeline, Universe,
 };
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
 use qlcrs_qlc::{
@@ -740,6 +740,37 @@ fn the_scan_of_the_room_goes_along_and_is_found_from_another_folder() {
     let file = format!("{}/scans/room.ply", folder.0.display());
     let opened = folder.open("other/new.qxw", &own).show.scan.clone();
     assert_eq!(opened, Some(RoomScan { file, ..scan }));
+}
+
+#[test]
+fn surfaces_of_the_room_go_along_and_damaged_ones_are_left_out() {
+    let folder = Folder::new("surfaces");
+    let own = library("Dimmer", &["Small"]);
+    let mut running = folder.engine("old.qxw", &own);
+    let turn = [0.0, 0.0, 0.0, 1.0];
+    let scan = RoomScan { file: "room.ply".into(), scale: 1.0, turn, at: [0.0; 3] };
+    let wall = |far: f32| Surface { corners: vec![[0.0; 3], [4.0, 0.0, 0.0], [4.0, 3.0, far]] };
+    let put = |name: &str, far| Command::PutSurface {
+        name: name.into(),
+        scan: "room.ply".into(),
+        surface: wall(far),
+    };
+    let edit = vec![Command::SetScan(Some(scan)), put("back", 0.25), put("floor", 0.5)];
+    running.engine.apply("Test", "Room", edit).unwrap();
+    let saved = running.save("new.qxw", &own).unwrap();
+    let name = "the surfaces of the room".to_owned();
+    assert!(saved.unknown.contains(&name), "{:?}", saved.unknown);
+    let all = running.engine.show().surfaces.clone();
+    assert_eq!((all.len(), &folder.open("new.qxw", &own).show.surfaces), (2, &all));
+
+    let whole = folder.read("new.qxw");
+    // Its third corner goes where the second one is.
+    let damaged = whole.replace("3.0,\n          0.25", "0.0,\n          0.0");
+    assert_ne!(damaged, whole);
+    folder.write("damaged.qxw", &damaged);
+    let import = folder.open("damaged.qxw", &own);
+    assert_eq!(import.show.surfaces.keys().collect::<Vec<_>>(), ["floor"]);
+    assert_eq!(import.skipped, [Skipped::Surface { name: "back".into() }]);
 }
 
 #[test]

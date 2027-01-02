@@ -1,9 +1,11 @@
 //! The body of a fixture type, from its look or from what its `.qxf` says.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use qlcrs_core::{FixtureDef, FixtureLook, LookLenses, LookPart, Paint};
+use qlcrs_core::{Fixture, FixtureDef, FixtureLook, LookLenses, LookPart, Paint, Show};
 
+use crate::Moves;
 use crate::Vector;
 use crate::solid::{Part, Shape, Solid};
 
@@ -57,6 +59,56 @@ pub fn told_size(def: Option<&FixtureDef>, mode: &str) -> [f32; 3] {
 /// The same as large as the body is drawn.
 pub fn body_size(def: Option<&FixtureDef>, mode: &str) -> [f32; 3] {
     sane(def.map_or("", |def| def.kind.as_str()), told_size(def, mode))
+}
+
+/// What a fixture looks like, and how it turns. `shining` is how many of its heads give light.
+pub fn model_of(show: &Show, fixture: &Fixture, shining: usize) -> (Moves, Model) {
+    let def = show.definitions.get(&fixture.def).map(|def| &**def);
+    let physical = def.map(|def| def.physical(&fixture.mode));
+    let head = |index: u16| def?.head(&fixture.mode, index);
+    let heads: Vec<_> = (0..u16::MAX).map_while(head).collect();
+    let kind = def.map_or("", |def| def.kind.as_str());
+    let moves = Moves::of(kind, heads.iter().any(|head| head.pan.is_some() || head.tilt.is_some()));
+    if let Some(look) = show.looks.get(&fixture.def) {
+        return (moves, Model::new(look, heads.len()));
+    }
+    let size = body_size(def, &fixture.mode);
+    let [width, height, depth] = size;
+    let own = physical.and_then(|it| it.layout).map(|(columns, rows)| [columns, rows]);
+    let own = own.filter(|[columns, rows]| usize::from(*columns) * usize::from(*rows) == shining);
+    let places = match shining {
+        0 => [0; 2],
+        _ => own.unwrap_or_else(|| {
+            let front = if moves == Moves::Not { [width, height] } else { [width, depth] };
+            // Lenses that are left over at the end stay dark.
+            layout(shining, front).map(|side| side as u16)
+        }),
+    };
+    let tilts: BTreeSet<_> = heads.iter().filter_map(|head| head.tilt).collect();
+    let look = Usual {
+        kind,
+        size,
+        turns: moves == Moves::Head,
+        is_apart: shining > 1 && tilts.len() == shining,
+        heads: places,
+    };
+    (moves, Model::new(&look.look(), heads.len()))
+}
+
+/// Columns and rows of the heads in a fixture of this size, so that they are as large as they can be.
+pub fn layout(heads: usize, [width, height]: [f32; 2]) -> [usize; 2] {
+    let heads = heads.max(1);
+    let side = (width * height / heads as f32).sqrt().max(f32::EPSILON);
+    let [mut columns, mut rows] = [width, height].map(|it| (it / side + 0.5) as usize);
+    if rows <= 1 {
+        columns = heads;
+    }
+    if columns <= 1 {
+        rows = heads;
+    }
+    let columns = columns.clamp(1, heads);
+    // QLC+ leaves heads out that do not fit.
+    [columns, rows.max(heads.div_ceil(columns))]
 }
 
 /// The sides of a fixture in millimetres, without the mistakes that some files of QLC+ have, such as 4980 for 498.
@@ -482,5 +534,17 @@ mod tests {
         let places = places(&lenses);
         assert_eq!(places.len(), 14);
         assert!(places[1][0].abs() < 1e-6 && places[3][1] < places[0][1]);
+    }
+
+    #[test]
+    fn every_head_has_a_cell() {
+        assert_eq!(layout(1, [300.0, 300.0]), [1, 1]);
+        assert_eq!(layout(8, [1000.0, 60.0]), [8, 1]);
+        assert_eq!(layout(8, [60.0, 1000.0]), [1, 8]);
+        assert_eq!(layout(16, [500.0, 500.0]), [4, 4]);
+        for heads in 1..40 {
+            let [columns, rows] = layout(heads, [500.0, 300.0]);
+            assert!(columns * rows >= heads);
+        }
     }
 }

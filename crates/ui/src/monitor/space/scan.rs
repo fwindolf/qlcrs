@@ -6,17 +6,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::Button;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use qlcrs_core::{Command, RoomScan};
 use qlcrs_language::{heard, tr};
-use qlcrs_stage::{Camera, Fit, Scan, ScanPicture, Vector, stage_size};
+use qlcrs_stage::{Camera, Fit, Scan, ScanPicture, Vector, Wall, stage_size};
 
 use super::Space;
 use super::fit::Fitting;
+use crate::icons::QlcIcon;
 use crate::shared::dialog::tell;
 use crate::shared::file::{for_project, pick_file};
+use crate::shared::parts::tool;
 
 /// A room in full detail takes long. It waits until the camera stands still for this long.
 const STILL: Duration = Duration::from_millis(150);
@@ -55,6 +58,10 @@ pub struct Room {
     /// How small a quick picture is.
     part: f32,
     pub fitting: Option<Fitting>,
+    /// Whether the picture shows where the surfaces are.
+    pub has_edges: bool,
+    /// The surface whose row the mouse is on.
+    pub marked: Option<String>,
 }
 
 impl Default for Room {
@@ -69,6 +76,8 @@ impl Default for Room {
             refining: None,
             part: 0.25,
             fitting: None,
+            has_edges: false,
+            marked: None,
         }
     }
 }
@@ -180,8 +189,23 @@ impl Space {
         let before = self.show.scan.as_ref().and_then(Fit::new);
         let before = before.filter(|_| self.scanned.problem.is_some());
         self.scanned = Room { path: Some(path), scan: Some(Arc::new(scan)), ..Room::default() };
-        let scan = before.unwrap_or(fit).scan(file);
-        self.set_scan(tr!("Open the scan of a room"), Some(scan), cx);
+        let scan = before.unwrap_or(fit).scan(file.clone());
+        let mut commands = vec![Command::SetScan(Some(scan))];
+        if before.is_some() {
+            // Another file takes the surfaces with it.
+            let surfaces = self.show.surfaces.clone().into_iter();
+            commands.extend(surfaces.map(|(name, surface)| Command::PutSurface {
+                name,
+                scan: file.clone(),
+                surface,
+            }));
+        }
+        let were_any = before.is_none() && !self.show.surfaces.is_empty();
+        self.edit_room(tr!("Open the scan of a room").into(), commands, cx);
+        if were_any {
+            let title = tr!("The surfaces of the room were removed");
+            tell(title, vec![tr!("They belonged to the other scan.").into()], window, cx);
+        }
         match before {
             Some(_) => self.redraw(cx),
             None => self.start_fitting(fit, false, window, cx),
@@ -189,9 +213,27 @@ impl Space {
     }
 
     pub(super) fn set_scan(&mut self, label: &str, scan: Option<RoomScan>, cx: &mut Context<Self>) {
-        self.session.update(cx, |session, cx| {
-            session.edit(label.to_owned(), vec![Command::SetScan(scan)], cx);
+        self.edit_room(label.to_owned(), vec![Command::SetScan(scan)], cx);
+    }
+
+    fn edit_room(&mut self, label: String, commands: Vec<Command>, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| session.edit(label, commands, cx));
+    }
+
+    /// The surfaces of the room as they are around the stage now, whether all are outlined, and which one is pointed at.
+    pub(super) fn walls(&self) -> (Vec<Wall>, bool, Option<usize>) {
+        let fit = self.fit().filter(|_| self.scanned.scan.is_some());
+        let walls = fit.into_iter().flat_map(|fit| {
+            self.show
+                .surfaces
+                .iter()
+                .filter_map(move |(name, it)| Some((name, Wall::new(it, &fit)?)))
         });
+        let (names, walls): (Vec<_>, Vec<_>) = walls.unzip();
+        // Nobody could switch them off during a show.
+        let marked = self.scanned.marked.as_ref().filter(|_| !self.is_operating);
+        let marked = names.iter().position(|name| Some(*name) == marked);
+        (walls, self.scanned.has_edges && !self.is_operating, marked)
     }
 
     /// How the scan is around the stage now.
@@ -322,5 +364,58 @@ impl Space {
             .child(
                 h_flex().gap_2().child(choose("scan-replace", tr!("Replace…"), cx)).child(remove),
             )
+            .children(self.about_surfaces(cx))
+    }
+
+    /// The surfaces that the light of the room ends on. Nobody sees them otherwise.
+    fn about_surfaces(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let surfaces = &self.show.surfaces;
+        if surfaces.is_empty() {
+            return None;
+        }
+        let edges = Checkbox::new("surfaces-show")
+            .label(tr!("Show outlines"))
+            .checked(self.scanned.has_edges)
+            .on_change(cx.listener(|this, is_on: &bool, _, cx| {
+                this.scanned.has_edges = *is_on;
+                this.redraw(cx);
+                cx.notify();
+            }));
+        let rows = surfaces.keys().map(|name| {
+            let whole = SharedString::from(name.clone());
+            let label = div().id(SharedString::from(format!("surface {name}"))).test_support();
+            let label = label.flex_1().min_w_0().truncate().child(whole.clone());
+            let label =
+                label.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
+            let (name, marked) = (name.clone(), name.clone());
+            let says = tr!("Remove the surface {name}", name = name);
+            let remove = tool(
+                SharedString::from(format!("surface-remove {name}")),
+                QlcIcon::Remove,
+                says.clone(),
+                true,
+            );
+            let remove = remove.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                // The next one is under the mouse now.
+                if event.click_count() > 1 {
+                    return;
+                }
+                let command = Command::RemoveSurface(name.clone());
+                this.edit_room(says.to_string(), vec![command], cx);
+            }));
+            let row = h_flex().id(SharedString::from(format!("surface-row {marked}")));
+            row.gap_1().child(label).child(remove).on_hover(cx.listener(
+                move |this, is_over: &bool, _, cx| {
+                    if *is_over {
+                        this.scanned.marked = Some(marked.clone());
+                    } else if this.scanned.marked.as_ref() == Some(&marked) {
+                        this.scanned.marked = None;
+                    }
+                    this.redraw(cx);
+                },
+            ))
+        });
+        let title = div().font_semibold().child(tr!("Surfaces of the room"));
+        Some(v_flex().gap_2().pt_2().child(title).child(edges).child(v_flex().children(rows)))
     }
 }

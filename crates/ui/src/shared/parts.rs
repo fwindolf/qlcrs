@@ -46,7 +46,7 @@ pub fn address_of(fixture: &Fixture) -> String {
 
 /// A button with an icon of QLC+, named by its tooltip.
 pub fn tool(
-    id: &'static str,
+    id: impl Into<ElementId>,
     icon: QlcIcon,
     name: impl Into<SharedString>,
     enabled: bool,

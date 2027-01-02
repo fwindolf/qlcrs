@@ -274,12 +274,16 @@ impl Space {
         let scale = (MOST_PIXELS / (width * height)).sqrt().min(1.0);
         let is_fitting = self.scanned.fitting.is_some();
         let room_light = self.room_light.read(cx).value().end();
+        let (walls, has_edges, marked) = self.walls();
         let mut scene = Scene {
             plan: self.show.stage.clone(),
             // Whoever fits the room has to see all of it.
             room: if is_fitting { 0.6 + 0.4 * room_light } else { room_light },
             haze: self.haze.read(cx).value().end(),
             has_grid: is_fitting,
+            walls,
+            has_edges,
+            marked,
             ..Scene::default()
         };
         for Rig { bodies, beams } in self.drawn().filter_map(|id| self.rig(*id)) {
