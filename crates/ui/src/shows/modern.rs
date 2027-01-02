@@ -58,7 +58,8 @@ impl Shows {
             .children(all.snap)
             .child(all.grid)
             .child(self.bpm.clone())
-            .children(self.view_tools(cx));
+            .child(self.low_tracks(cx))
+            .children(self.zoom_buttons(cx));
         let steps_editor = self.editor.as_ref().and_then(|(_, editor)| editor.steps().cloned());
         let cards = steps_editor.filter(|editor| editor.read(cx).has_cards);
         let editor = self.editor.as_ref().map(|(_, editor)| editor);

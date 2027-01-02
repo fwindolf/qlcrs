@@ -22,6 +22,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::*;
 use qlcrs_api::{Answer, Request};
@@ -86,6 +87,10 @@ pub struct Shows {
     grid: Entity<Choices<Grid>>,
     bpm: Entity<NumberField>,
     scale: Scale,
+    /// Shows `scale` and changes it.
+    zoom_slider: Entity<SliderState>,
+    /// What stays in its place while the slider is dragged, see [`Self::held_by_zoom`].
+    held_by_slider: Option<(u32, Pixels)>,
     scroll: ScrollHandle,
     /// The last single click was on the bar below the timeline.
     foot_has_click: Rc<Cell<bool>>,
@@ -160,6 +165,22 @@ impl Shows {
             this.follow_position(window, cx);
             cx.notify();
         });
+        let (smallest, largest) = (Scale::SMALLEST.into(), Scale::LARGEST.into());
+        let scale = Scale::default().on_slider();
+        let zoom_slider = cx
+            .new(|_| SliderState::new().min(smallest).max(largest).step(1.0).default_value(scale));
+        let zoomed = cx.subscribe_in(&zoom_slider, window, |this, _, event, window, cx| {
+            match event {
+                SliderEvent::Change(value) => {
+                    // Chosen once, so that a drag there and back ends where it began.
+                    let held = this.held_by_slider;
+                    let held = held.unwrap_or_else(|| this.held_by_zoom(None, window));
+                    this.held_by_slider = Some(held);
+                    this.zoom(Scale::of_slider(value.end()), held, window, cx);
+                }
+                SliderEvent::Release(_) => this.held_by_slider = None,
+            }
+        });
         let set = on_change(cx, Self::hear_settings);
         let (time, time_typed) = clock::field(window, cx);
         let mut this = Self {
@@ -176,6 +197,8 @@ impl Shows {
             grid,
             bpm,
             scale: Scale::default(),
+            zoom_slider,
+            held_by_slider: None,
             scroll: ScrollHandle::new(),
             foot_has_click: Rc::default(),
             note_scroll: ScrollHandle::new(),
@@ -203,7 +226,7 @@ impl Shows {
             waves: BTreeMap::new(),
             drawn: (shown_picture(cx), marked_changes(cx)),
             _measures: Task::ready(()),
-            _subscriptions: vec![show_chosen, grid_chosen, typed, time_typed, changed, set],
+            _subscriptions: vec![show_chosen, grid_chosen, typed, time_typed, changed, zoomed, set],
         };
         this.load(window, cx);
         this

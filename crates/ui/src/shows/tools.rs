@@ -95,6 +95,7 @@ pub enum Do {
 /// The whole page, and the part with the tracks.
 pub(super) const PAGE: &str = "Shows";
 pub(super) const TIMELINE: &str = "ShowTimeline";
+pub(super) const ZOOM: &str = "ShowZoom";
 
 /// As in QLC+. Those that need what is selected only work in the timeline.
 pub fn bindings() -> Vec<KeyBinding> {
@@ -140,6 +141,10 @@ pub fn bindings() -> Vec<KeyBinding> {
     let others = page.iter().filter(|(_, what)| *what != Do::NewAudio);
     all.extend(others.map(|(key, _)| KeyBinding::new(key, NoAction, Some(typing.as_str()))));
     all.extend(keys(TIMELINE, &timeline));
+    // The slider for the zoom uses the arrows itself.
+    let zoom = format!("{TIMELINE} > {ZOOM}");
+    let arrows = ["up", "down", "left", "right"];
+    all.extend(arrows.map(|key| KeyBinding::new(key, NoAction, Some(zoom.as_str()))));
     all.push(super::clock::binding());
     all.push(KeyBinding::new("space", Change(Do::Play), Some(steps.as_str())));
     let cell = format!("{steps} > Input");
@@ -362,7 +367,10 @@ impl Shows {
             }
             (Do::Play, ..) => return self.play(cx),
             (Do::Stop, ..) => return self.stop(window, cx),
-            (Do::Zoom(closer), ..) => return self.zoom(closer, None, window, cx),
+            (Do::Zoom(closer), ..) => {
+                let held = self.held_by_zoom(None, window);
+                return self.zoom(self.scale.zoomed(closer), held, window, cx);
+            }
             (Do::RenameTrack | Do::Rename, _, Some(track)) => {
                 return self.ask_for_track(track, window, cx);
             }

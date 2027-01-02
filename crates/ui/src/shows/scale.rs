@@ -32,8 +32,17 @@ impl Default for Scale {
 }
 
 impl Scale {
-    const SMALLEST: u8 = 1;
-    const LARGEST: u8 = 15;
+    pub const SMALLEST: u8 = 1;
+    pub const LARGEST: u8 = 15;
+
+    /// For the slider, which has the numbers of QLC+: farther away on the right.
+    pub fn of_slider(value: f32) -> Self {
+        Self((value.round() as u8).clamp(Self::SMALLEST, Self::LARGEST))
+    }
+
+    pub fn on_slider(self) -> f32 {
+        f32::from(self.0)
+    }
 
     pub fn can_zoom(self, closer: bool) -> bool {
         self.0 != if closer { Self::SMALLEST } else { Self::LARGEST }

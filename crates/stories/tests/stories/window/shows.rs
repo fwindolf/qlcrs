@@ -3,7 +3,8 @@
 use std::mem;
 
 use gpui_kit::{
-    InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, px,
+    InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, ScrollDelta, ScrollEvent, TouchPhase, px,
 };
 use qlcrs_core::{
     Chaser, ChaserStep, Note, NoteTrack, Speed, SpeedSource, Tempo, Timeline, TimelineItem, Timing,
@@ -1051,11 +1052,73 @@ fn show_zoom() {
             .unwrap()
         };
         assert!((width(cx) - 300.0).abs() < 1.0);
-        screen.click("zoom-in", cx);
-        assert!((width(cx) - 450.0).abs() < 1.0);
-        screen.click("zoom-out", cx);
-        screen.click("zoom-out", cx);
-        assert!((width(cx) - 225.0).abs() < 1.0);
+        if cx.update(|cx| skin(cx)) == Skin::Modern {
+            screen.click("zoom-in", cx);
+            assert!((width(cx) - 450.0).abs() < 1.0);
+            screen.click("zoom-out", cx);
+            screen.click("zoom-out", cx);
+            assert!((width(cx) - 225.0).abs() < 1.0);
+            return;
+        }
+        // As in QLC+, the left end is the nearest and the right end the farthest.
+        let slider =
+            cx.update_window(screen.window, |_, window, _| window.find("zoom-slider").bounds());
+        let slider = slider.unwrap();
+        let on_slider = |part: f32| {
+            gpui_kit::point(slider.left() + slider.size.width * part, slider.center().y)
+        };
+        let drag = |from: f32, to: f32, cx: &mut TestAppContext| {
+            let (from, to) = (on_slider(from), on_slider(to));
+            cx.update_window(screen.window, |_, window, cx| window.drag(from, to, cx)).unwrap();
+            cx.run_until_parked();
+        };
+        drag(0.5, 0.0, cx);
+        assert!((width(cx) - 900.0).abs() < 1.0);
+        drag(0.5, 1.0, cx);
+        assert!((width(cx) - 60.0).abs() < 1.0);
+        screen.press(&["left"], cx);
+        assert!((width(cx) - 900.0 / 14.0).abs() < 1.0);
+        // While the cursor is out of sight, the middle of what is seen stays where it is.
+        let texts = [(80_000, 0, "Middle"), (82_000, 0, "Later"), (200_000, 0, "End")];
+        put_texts(screen, &[&texts], cx);
+        drag(0.5, 0.0, cx);
+        let from_middle = |text: &'static str, cx: &mut TestAppContext| {
+            cx.update_window(screen.window, |_, window, cx| {
+                window.render_frame(cx);
+                let middle = window.find("show-lanes").bounds().center().x;
+                (window.find(text).bounds().left() - middle) / window.rem_size() * 16.0
+            })
+            .unwrap()
+        };
+        let (middle, later) = ("show-text-0-80000", "show-text-0-82000");
+        let half = cx.update_window(screen.window, |_, window, _| {
+            window.find("show-lanes").bounds().size.width / 2.0
+        });
+        let way = px(4000.0) - half.unwrap();
+        let event = ScrollEvent {
+            position: at(screen, 0, 1000, cx),
+            delta: ScrollDelta::Pixels(gpui_kit::point(-way, px(0.0))),
+            modifiers: Modifiers::none(),
+            touch_phase: TouchPhase::default(),
+            source: Default::default(),
+        };
+        send(screen, event, cx);
+        assert!(from_middle(middle, cx).abs() < 2.0);
+        assert!((from_middle(later, cx) - 100.0).abs() < 2.0);
+        screen.press(&["right"], cx);
+        assert!((from_middle(later, cx) - 50.0).abs() < 2.0);
+        assert!(from_middle(middle, cx).abs() < 2.0);
+        // Far enough out for the cursor to be seen, and back in the same drag.
+        screen.press(&["left"], cx);
+        let (button, position) = (MouseButton::Left, on_slider(0.0));
+        mouse(screen, MouseDownEvent { button, position, ..Default::default() }, cx);
+        for part in [0.2, 0.5, 0.5, 0.0, 0.0] {
+            let (pressed_button, position) = (Some(button), on_slider(part));
+            mouse(screen, MouseMoveEvent { pressed_button, position, ..Default::default() }, cx);
+        }
+        mouse(screen, MouseUpEvent { button, position, ..Default::default() }, cx);
+        assert!((from_middle(later, cx) - 100.0).abs() < 2.0);
+        assert!(from_middle(middle, cx).abs() < 2.0);
     });
 }
 

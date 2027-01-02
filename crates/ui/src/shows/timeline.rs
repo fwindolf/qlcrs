@@ -8,6 +8,7 @@ use gpui_kit::assets::IconName as RowIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::slider::Slider;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,8 +18,8 @@ use qlcrs_language::tr;
 
 use super::edits::{Look, Spot};
 use super::notes::NoteSpot;
-use super::scale::{Line, clock};
-use super::tools::{Change, Do, PAGE, TIMELINE};
+use super::scale::{Line, Scale, clock};
+use super::tools::{Change, Do, PAGE, TIMELINE, ZOOM};
 use super::{Shows, Wave};
 use crate::console::notches;
 use crate::functions::inspector::has_inspector;
@@ -203,24 +204,33 @@ impl Shows {
         });
     }
 
-    /// What is at `around` stays there. Without it, this is the cursor.
+    /// The time that stays where it is while the scale changes, and its place from the left edge. It is the one at
+    /// `around`. Without that, it is the cursor, or the middle if the cursor is out of sight.
+    pub(super) fn held_by_zoom(&self, around: Option<Pixels>, window: &Window) -> (u32, Pixels) {
+        let (offset, view) = (self.scroll.offset().x, self.scroll.bounds());
+        let place = |ms| px(self.scale.x(ms) * factor(window)) + offset;
+        let ms = match around {
+            Some(x) => self.time_at(x, window),
+            None if (px(0.0)..=view.size.width).contains(&place(self.cursor)) => self.cursor,
+            None => self.time_at(view.center().x, window),
+        };
+        (ms, place(ms))
+    }
+
     pub(super) fn zoom(
         &mut self,
-        closer: bool,
-        around: Option<Pixels>,
-        window: &Window,
+        scale: Scale,
+        (ms, at): (u32, Pixels),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (factor, offset) = (factor(window), self.scroll.offset());
-        let ms = around.map_or(self.cursor, |x| self.time_at(x, window));
-        let place = |shows: &Self| px(shows.scale.x(ms) * factor);
-        let mut at = place(self) + offset.x;
-        let width = self.scroll.bounds().size.width;
-        if !(px(0.0)..=width).contains(&at) {
-            at = width * 0.1;
+        if scale == self.scale {
+            return;
         }
-        self.scale = self.scale.zoomed(closer);
-        self.scroll.set_offset(point((at - place(self)).min(px(0.0)), offset.y));
+        self.scale = scale;
+        self.zoom_slider.update(cx, |slider, cx| slider.set_value(scale.on_slider(), window, cx));
+        let place = px(scale.x(ms) * factor(window));
+        self.scroll.set_offset(point((at - place).min(px(0.0)), self.scroll.offset().y));
         cx.notify();
     }
 
@@ -228,7 +238,7 @@ impl Shows {
     pub(super) fn wheel(
         &mut self,
         event: &ScrollEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if !event.modifiers.secondary(cx) {
@@ -236,7 +246,11 @@ impl Shows {
         }
         self.turned += notches(event);
         if self.turned.abs() >= 1.0 {
-            self.zoom(self.turned > 0.0, Some(event.position.x), window, cx);
+            let scale = self.scale.zoomed(self.turned > 0.0);
+            // Above the names of the tracks, it is over no time.
+            let x = event.position.x;
+            let around = (x >= self.scroll.bounds().left()).then_some(x);
+            self.zoom(scale, self.held_by_zoom(around, window), window, cx);
             self.turned = 0.0;
         }
         true
@@ -760,28 +774,39 @@ impl Shows {
             .child(marks.size_full())
     }
 
-    /// What changes how the timeline looks: low tracks, and the zoom.
-    pub(super) fn view_tools(&self, cx: &mut Context<Self>) -> [Button; 3] {
-        // As on the console.
+    /// As on the console.
+    pub(super) fn zoom_buttons(&self, cx: &mut Context<Self>) -> [Button; 2] {
         let zoom = |id: &'static str, label: &'static str, name: &'static str, closer: bool| {
             let zoom = Button::new(id).outline().small().label(label).tooltip(name);
             zoom.accessibility_label(name).disabled(!self.can(Do::Zoom(closer))).on_click(
                 cx.listener(move |this, _, window, cx| this.act_on(Do::Zoom(closer), window, cx)),
             )
         };
-        let (low, is_low) = (tr!("Low tracks"), settings(cx).has_low_tracks);
-        let low_tracks =
-            line_switch("low-tracks", RowIcon::Rows4, low, self.can(Do::LowTracks), is_low, cx)
-                .small()
-                .tooltip_with_action(low, &Change(Do::LowTracks), Some(PAGE))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.act_on(Do::LowTracks, window, cx);
-                }));
         [
-            low_tracks,
             zoom("zoom-out", "−", tr!("Zoom out (Ctrl+wheel)"), false),
             zoom("zoom-in", "+", tr!("Zoom in (Ctrl+wheel)"), true),
         ]
+    }
+
+    /// Where QLC+ has it, above the names of the tracks.
+    fn draw_zoom_slider(&self) -> impl IntoElement + use<> {
+        let name = tr!("Zoom (Ctrl+wheel)");
+        div()
+            .id("zoom-slider")
+            .key_context(ZOOM)
+            .test_support()
+            .flex_1()
+            .px_2()
+            .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
+            .child(Slider::new(&self.zoom_slider).accessibility_label(name))
+    }
+
+    pub(super) fn low_tracks(&self, cx: &mut Context<Self>) -> Button {
+        let (low, is_low) = (tr!("Low tracks"), settings(cx).has_low_tracks);
+        line_switch("low-tracks", RowIcon::Rows4, low, self.can(Do::LowTracks), is_low, cx)
+            .small()
+            .tooltip_with_action(low, &Change(Do::LowTracks), Some(PAGE))
+            .on_click(cx.listener(|this, _, window, cx| this.act_on(Do::LowTracks, window, cx)))
     }
 
     /// `is_bare` if something else has the tools.
@@ -802,12 +827,15 @@ impl Shows {
             .gap_1()
             .border_b_1()
             .border_color(colours(cx).line)
+            .on_scroll(cx.listener(|this, event, window, cx| _ = this.wheel(event, window, cx)))
             .map(|corner| match is_bare {
                 true => {
                     let name = div().flex_1().pl_1().text_sm().text_color(colours(cx).ink_muted);
                     corner.child(name.child(tr!("Tracks"))).child(add)
                 }
-                false => corner.child(add).child(div().flex_1()).children(self.view_tools(cx)),
+                false => {
+                    corner.child(add).child(self.draw_zoom_slider()).child(self.low_tracks(cx))
+                }
             });
         let headers: Vec<_> = (0..self.looks.len())
             .filter_map(|track| self.draw_header(track, has_tooltips, cx))
