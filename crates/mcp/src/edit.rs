@@ -7,6 +7,7 @@ use qlcrs_core::{Command, Part, Show, Trigger};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::aim::{AimStep, aim_at};
 use crate::draft::{Draft, with_waiting};
 use crate::items::{self, Fields};
 use crate::link::{Link, unexpected};
@@ -35,6 +36,7 @@ struct Operation {
     swap_lamps: Option<[String; 2]>,
     swap_places: Option<[Vec<String>; 2]>,
     join: Option<meaning::JoinStep>,
+    aim: Option<AimStep>,
 }
 
 /// One item or several that get the same.
@@ -158,12 +160,12 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>,
     let (mut deletions, mut notes) = (Vec::new(), Vec::new());
     for (at, operation) in (1..).zip(operations) {
         let in_place = |error: String| format!("Operation {at}: {error} Nothing was changed.");
-        let Operation { add, change, to, delete, swap_lamps, swap_places, join } = operation;
-        match (add, change, to, delete, swap_lamps, swap_places, join) {
-            (Some(fields), None, None, None, None, None, None) => {
+        let Operation { add, change, to, delete, swap_lamps, swap_places, join, aim } = operation;
+        match (add, change, to, delete, swap_lamps, swap_places, join, aim) {
+            (Some(fields), None, None, None, None, None, None, None) => {
                 items::add(draft, fields).map_err(in_place)?;
             }
-            (None, Some(names), Some(fields), None, None, None, None) => {
+            (None, Some(names), Some(fields), None, None, None, None, None) => {
                 let names = match names {
                     Names::One(name) => vec![name],
                     Names::Many(names) if names.is_empty() => {
@@ -179,26 +181,30 @@ fn draw_up(draft: &mut Draft, operations: Vec<Operation>) -> Result<Vec<String>,
                         .map_err(|error| in_place(format!("{label}: {error}")))?;
                 }
             }
-            (None, None, None, Some(text), None, None, None) => {
+            (None, None, None, Some(text), None, None, None, None) => {
                 let part = draft.find(&text, &Kind::ALL).map_err(in_place)?;
                 if items::delete(draft, &part).is_err() {
                     deletions.push((at, part));
                 }
             }
-            (None, None, None, None, Some(both), None, None) => {
+            (None, None, None, None, Some(both), None, None, None) => {
                 notes.extend(meaning::swap_lamps(draft, &both).map_err(in_place)?);
             }
-            (None, None, None, None, None, Some(both), None) => {
+            (None, None, None, None, None, Some(both), None, None) => {
                 notes.extend(meaning::swap_places(draft, &both).map_err(in_place)?);
             }
-            (None, None, None, None, None, None, Some(step)) => {
+            (None, None, None, None, None, None, Some(step), None) => {
                 notes.extend(meaning::join(draft, &step).map_err(in_place)?);
+            }
+            (None, None, None, None, None, None, None, Some(step)) => {
+                notes.extend(aim_at(draft, &step).map_err(in_place)?);
             }
             _ => {
                 return Err(in_place(
                     "It has to be {\"add\": {...}}, {\"change\": \"...\", \"to\": {...}}, \
                      {\"delete\": \"...\"}, {\"swap_lamps\": [\"...\", \"...\"]}, \
-                     {\"swap_places\": [[\"...\"], [\"...\"]]} or {\"join\": {\"lamp\": \"...\"}}."
+                     {\"swap_places\": [[\"...\"], [\"...\"]]}, {\"join\": {\"lamp\": \"...\"}} or \
+                     {\"aim\": {\"lamps\": [\"...\"], \"at\": \"...\", \"scene\": \"...\"}}."
                         .into(),
                 ));
             }

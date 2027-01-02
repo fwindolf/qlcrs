@@ -18,7 +18,7 @@ use qlcrs_stage::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::items::Fields;
+use crate::items::{Fields, surface};
 use crate::link::Link;
 use crate::names::{Kind, Label, find};
 use crate::values::{parse, to_thousandth};
@@ -77,22 +77,46 @@ fn failed(path: &Path, error: &std::io::Error) -> String {
 }
 
 /// In metres, as the place of a fixture.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Point {
+pub struct Point {
     from_left: f64,
     from_back: f64,
     height: f64,
 }
 
 impl Point {
-    fn of(Vector { x, y, z }: Vector) -> Self {
+    pub fn of(Vector { x, y, z }: Vector) -> Self {
         let [from_left, height, from_back] = [x, y, z].map(to_thousandth);
         Self { from_left, from_back, height }
     }
 
-    fn vector(self) -> Vector {
+    pub fn vector(self) -> Vector {
         Vector::new(self.from_left as f32, self.height as f32, self.from_back as f32)
+    }
+}
+
+/// What light goes to: the middle of a surface, or a place.
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    expecting = "expected the name of a surface, or `from_left`, `from_back` and `height`"
+)]
+pub enum Target {
+    Surface(String),
+    Place(Point),
+}
+
+impl Target {
+    pub fn place(&self, show: &Show) -> Result<Vector, String> {
+        let name = match self {
+            Self::Place(point) => return Ok(point.vector()),
+            Self::Surface(name) => name,
+        };
+        let Part::Surface(name) = find(show, &BTreeSet::new(), name, &[Kind::Surface])? else {
+            unreachable!("only surfaces were looked for")
+        };
+        surface::middle(show, &name).ok_or_else(|| format!("The surface {name} has no size."))
     }
 }
 
@@ -125,10 +149,14 @@ fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
-fn scan_of(show: &Show) -> Result<&RoomScan, String> {
+pub fn scan_of(show: &Show) -> Result<&RoomScan, String> {
     show.scan.as_ref().ok_or_else(|| {
         "The show has no scan of the room. The user can open one in the 3D view.".into()
     })
+}
+
+pub fn fit_of(scan: &RoomScan) -> Result<Fit, String> {
+    Fit::new(scan).ok_or_else(|| "The scan has no size or direction.".into())
 }
 
 /// How large the body is, in metres.
@@ -146,10 +174,28 @@ fn fixtures_in(now: &Snapshot, camera: &Camera) -> BTreeMap<String, [f64; 2]> {
         let middle = corner(&show.stage, place, size) + size * 0.5;
         let [x, y] = camera.project(middle, sides())?;
         let is_inside = (0.0..sides()[0]).contains(&x) && (0.0..sides()[1]).contains(&y);
-        let tenth = |pixel: f32| (f64::from(pixel) * 10.0).round() / 10.0;
-        is_inside.then(|| (Label(show, &Part::Fixture(*id)).to_string(), [x, y].map(tenth)))
+        is_inside.then(|| (Label(show, &Part::Fixture(*id)).to_string(), [x, y].map(to_tenth)))
     });
     places.collect()
+}
+
+/// The corners of each surface that is in front of the camera, also those beside the picture.
+fn surfaces_in(show: &Show, fit: &Fit, camera: &Camera) -> BTreeMap<String, Vec<[f64; 2]>> {
+    let surfaces = show.surfaces.iter().filter_map(|(name, surface)| {
+        let corners = surface.corners.iter().map(|corner| {
+            let pixel = camera.project(fit.to_stage(Vector::from(*corner)), sides())?;
+            Some(pixel.map(to_tenth))
+        });
+        Some((
+            Label(show, &Part::Surface(name.clone())).to_string(),
+            corners.collect::<Option<_>>()?,
+        ))
+    });
+    surfaces.collect()
+}
+
+fn to_tenth(pixel: f32) -> f64 {
+    (f64::from(pixel) * 10.0).round() / 10.0
 }
 
 fn sides() -> [f32; 2] {
@@ -199,7 +245,7 @@ pub fn look_at_scan(link: &mut Link, arguments: Fields) -> Result<(Value, String
         }
         _ => return Err("Give both `from` and `at`, or none of them.".into()),
     };
-    let fit = Fit::new(scan).ok_or("The scan has no size or direction.")?;
+    let fit = fit_of(scan)?;
     let source = Source::of(&now, scan)?;
     let read = link.room.read(&source)?;
     let room = read.room(&fit).map(|corners| corners.map(Point::of));
@@ -218,8 +264,34 @@ pub fn look_at_scan(link: &mut Link, arguments: Fields) -> Result<(Value, String
         "at": Point::of(camera.at),
         "room": room,
         "fixtures": fixtures_in(&now, &camera),
+        "surfaces": surfaces_in(&now.show, &fit, &camera),
     });
     Ok((answer, BASE64_STANDARD.encode(file)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rough {
+    corners: Vec<Point>,
+}
+
+/// Lays rough corners onto what was scanned there.
+pub fn measure_surface(link: &mut Link, arguments: Fields) -> Result<Value, String> {
+    let Rough { corners } = parse(arguments)?;
+    let now = link.connect()?.now().clone();
+    let scan = scan_of(&now.show)?;
+    let fit = fit_of(scan)?;
+    let source = Source::of(&now, scan)?;
+    let corners: Vec<_> = corners.into_iter().map(Point::vector).collect();
+    let flat = link.room.read(&source)?.flat(&fit, &corners).ok_or(
+        "Hardly anything flat was scanned there. The corners may be up to 0.3 m off, and have to go around the \
+         surface in their order. Look at the place with `look_at_scan`.",
+    )?;
+    Ok(json!({
+        "corners": flat.corners.into_iter().map(Point::of).collect::<Vec<_>>(),
+        "missed_by": to_thousandth(flat.missed),
+        "covered": (f64::from(flat.covered) * 100.0).round() / 100.0,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -227,7 +299,7 @@ pub fn look_at_scan(link: &mut Link, arguments: Fields) -> Result<(Value, String
 struct Locate {
     marks: Vec<Mark>,
     fixture: Option<String>,
-    points_at: Option<Point>,
+    points_at: Option<Target>,
 }
 
 #[derive(Deserialize)]
@@ -278,6 +350,7 @@ pub fn locate(link: &mut Link, arguments: Fields) -> Result<Value, String> {
         let Part::Fixture(id) = find(show, &BTreeSet::new(), &name, &[Kind::Fixture])? else {
             return Err(format!("{name} is no fixture."));
         };
+        let points_at = points_at.map(|at| at.place(show)).transpose()?;
         answer["place"] = place_of(show, id, place, points_at)?;
     } else if points_at.is_some() {
         return Err("`points_at` needs a `fixture`.".into());
@@ -290,12 +363,12 @@ fn place_of(
     show: &Show,
     id: FixtureId,
     middle: Vector,
-    points_at: Option<Point>,
+    points_at: Option<Vector>,
 ) -> Result<Value, String> {
     let from = middle - size_of(show, &show.fixtures[&id]) * 0.5;
     let mut place = json!(Point::of(from));
     if let Some(at) = points_at {
-        let way = at.vector() - middle;
+        let way = at - middle;
         if way.length() < 0.01 {
             return Err("`points_at` is where the fixture itself is.".into());
         }

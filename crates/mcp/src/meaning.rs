@@ -55,7 +55,11 @@ pub fn like(show: &Show, text: &str) -> Result<BTreeMap<Part, Vec<&'static str>>
 }
 
 /// The lamps that an item stands for.
-fn lamps(draft: &Draft, meanings: &Meanings, text: &str) -> Result<BTreeSet<FixtureId>, String> {
+pub fn lamps(
+    draft: &Draft,
+    meanings: &Meanings,
+    text: &str,
+) -> Result<BTreeSet<FixtureId>, String> {
     let kinds = [Kind::Fixture, Kind::Group, Kind::Function, Kind::Widget];
     let part = draft.find(text, &kinds)?;
     let lamps = match &part {

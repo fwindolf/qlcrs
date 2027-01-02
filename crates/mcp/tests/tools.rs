@@ -4,14 +4,14 @@ use common::*;
 use qlcrs_api::{AgentMode, Request, WaitingChange};
 use qlcrs_core::{
     ButtonAction, Capability, ChannelDef, ChannelGroup, Command, DefKey, Fixture, FixtureDef,
-    FixtureId, FixtureMode, Function, FunctionId, FunctionKind, LiveAction, Part, Scope, Show,
-    Shows, SpareConsole, Widget, WidgetId, WidgetKind,
+    FixtureId, FixtureMode, Function, FunctionId, FunctionKind, LiveAction, Part, RoomScan, Scope,
+    Show, Shows, SpareConsole, Widget, WidgetId, WidgetKind,
 };
 use qlcrs_qlc::{Library, read_layout, read_profile};
 use serde_json::{Value, json};
 
 /// Other kinds need those before them.
-const KINDS: [&str; 23] = [
+const KINDS: [&str; 24] = [
     "fixture_type",
     "fixture",
     "group",
@@ -19,6 +19,7 @@ const KINDS: [&str; 23] = [
     "central_colour",
     "universe",
     "controller",
+    "surface",
     "scene",
     "collection",
     "chaser",
@@ -49,7 +50,9 @@ const PADS: &str = r#"<InputProfile><Manufacturer>Maker</Manufacturer><Model>Pad
 fn each_example_works_and_reads_as_it_is_described() {
     let (mut user, mut agent) = start("examples");
     let profile = Command::PutProfile(read_profile(PADS).unwrap().into());
-    user.edit(vec![profile]);
+    let turn = [0.0, 0.6, 0.0, 0.8];
+    let scan = RoomScan { file: "room.ply".into(), scale: 0.7, turn, at: [1.0, 0.2, 3.0] };
+    user.edit(vec![profile, Command::SetScan(Some(scan))]);
     agent.catch_up();
     let kinds = agent.call("describe", json!({}))["kinds"].clone();
     assert_eq!(kinds.as_array().unwrap().len(), KINDS.len() + 1, "{kinds}");

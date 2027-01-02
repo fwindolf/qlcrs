@@ -8,7 +8,11 @@ use base64::prelude::BASE64_STANDARD;
 use common::*;
 use image::{ImageFormat, RgbImage};
 use qlcrs_api::{Request, WaitingChange};
-use qlcrs_core::{Command, Place, RoomScan};
+use qlcrs_core::{
+    ChannelDef, ChannelGroup, Command, FixtureDef, FixtureMode, Place, RoomScan, Surface,
+};
+use qlcrs_qlc::Library;
+use qlcrs_stage::Vector;
 use serde_json::{Value, json};
 
 /// From the left, up and to the audience, in metres.
@@ -180,4 +184,144 @@ fn a_dark_scan_is_shown_brighter_and_read_again_when_it_changes() {
     let (_, picture) = look(&mut agent, json!({}));
     assert!(brightest(&picture) < 60, "{}", brightest(&picture));
     std::fs::remove_file(path).unwrap();
+}
+
+/// A moving head that hangs by its base, and whose pan is exact to 16 bits.
+fn head() -> FixtureDef {
+    let channel = |name: &str, group, fine| ChannelDef {
+        name: name.into(),
+        group,
+        fine,
+        ..ChannelDef::default()
+    };
+    FixtureDef {
+        manufacturer: "Maker".into(),
+        model: "Head".into(),
+        kind: "Moving Head".into(),
+        channels: vec![
+            channel("Pan", ChannelGroup::Pan, false),
+            channel("Pan fine", ChannelGroup::Pan, true),
+            channel("Tilt", ChannelGroup::Tilt, false),
+        ],
+        modes: vec![FixtureMode {
+            name: "One".into(),
+            channels: vec![0, 1, 2],
+            ..FixtureMode::default()
+        }],
+        ..FixtureDef::default()
+    }
+}
+
+#[test]
+fn a_surface_is_measured_and_heads_aim_at_it() {
+    let mut library = Library::default();
+    library.add(head());
+    let (mut user, mut agent) = start_with("surface", library);
+    let rough = [[0.2, 0.2, 0.1], [5.5, 0.2, -0.1], [5.5, 3.5, 0.1], [0.2, 3.5, 0.05]];
+    let rough = json!({ "corners": rough.map(point) });
+    assert!(agent.fail("measure_surface", rough.clone()).contains("no scan"));
+    let path = scan_file("surface", 1.0);
+    open_scan(&mut user, &mut agent, path.to_str().unwrap(), 1.0);
+
+    let measured = agent.call("measure_surface", rough);
+    for corner in measured["corners"].as_array().unwrap() {
+        assert!(corner["from_back"].as_f64().unwrap().abs() < 0.05, "{measured}");
+    }
+    assert!(measured["covered"].as_f64().unwrap() > 0.8, "{measured}");
+    let nowhere = [[0.0, 0.0, 3.0], [4.0, 0.0, 3.0], [4.0, 3.0, 3.0]].map(point);
+    let nowhere = json!({ "corners": nowhere });
+    assert!(agent.fail("measure_surface", nowhere).contains("Hardly anything"));
+
+    let place = json!({ "from_left": 3, "from_back": 4, "height": 3 });
+    let lamp = |name: &str| json!({ "add": { "kind": "fixture", "name": name, "type": "Maker/Head", "mode": "One" } });
+    let mut placed = lamp("Hung");
+    placed["add"]["place"] = place;
+    let aim = |lamps: &[&str], at: Value| json!({ "aim": { "lamps": lamps, "at": at, "scene": "Altar" } });
+    let operations = json!([
+        { "add": { "kind": "surface", "name": "Wall: back", "corners": measured["corners"] } },
+        placed,
+        lamp("Lost"),
+        { "add": { "kind": "scene", "name": "Altar" } },
+        aim(&["Hung", "Lost", "Dimmers"], json!("Wall: back")),
+    ]);
+    let answer = agent.call("edit", json!({ "new_task": "Light", "operations": operations }));
+    assert_eq!(answer["waiting"], 0, "{answer}");
+    let notes = texts(&answer["notes"]).join(" ");
+    assert!(notes.contains("(Lost) has no place") && notes.contains("no pan or tilt"), "{notes}");
+    assert!(!notes.contains("Hung"), "{notes}");
+
+    // The light of the head meets the wall in its middle.
+    user.until(|now| !now.show.surfaces.is_empty());
+    let show = user.now().show.clone();
+    let id = *show.fixtures.iter().find(|(_, it)| it.name == "Hung").unwrap().0;
+    let scene = show.functions.values().find(|it| it.name == "Altar").unwrap();
+    let values = &scene.scene().unwrap().values;
+    assert_eq!(values.len(), 1);
+    let middle = agent.call("get", json!({ "items": ["surface:Wall: back"] }));
+    let place = &middle["items"][0]["info"]["middle"];
+    is_near(place, [2.85, 1.85, 0.0]);
+    let middle = ["from_left", "height", "from_back"].map(|it| place[it].as_f64().unwrap() as f32);
+    let now = [0.5; 2];
+    let [pan, tilt] = qlcrs_stage::aim(&show, id, 0, now, Vector::from(middle)).unwrap();
+    let own = &values[&id];
+    let found = f32::from(u16::from_be_bytes([own[&0], own[&1]])) / 65536.0;
+    assert!((found - pan).abs() < 1e-3, "{found} {pan}");
+    assert!((f32::from(own[&2]) / 256.0 - tilt).abs() < 3e-3, "{own:?} {tilt}");
+
+    let edit = |operation: Value| json!({ "task": answer["task"], "operations": [operation] });
+    let refused = agent.fail("edit", edit(aim(&["Dimmers"], json!("Wall: back"))));
+    assert!(refused.contains("no pan or tilt"), "{refused}");
+    let refused = agent.fail("edit", edit(aim(&["Hung"], json!("Ceiling"))));
+    assert!(refused.contains("no surface called \"Ceiling\""), "{refused}");
+    let refused = agent.fail("edit", edit(aim(&["Hung"], json!(7))));
+    assert!(refused.contains("name of a surface"), "{refused}");
+    let up = json!({ "from_left": 3, "from_back": 4, "height": 9 });
+    let refused = agent.fail("edit", edit(aim(&["Hung"], up)));
+    assert!(refused.contains("cannot turn there"), "{refused}");
+    let (about, picture) = look(&mut agent, json!({}));
+    let seen = about["surfaces"]["surface:Wall: back"].as_array().unwrap();
+    assert_eq!(seen.len(), 4, "{about}");
+
+    // A lamp that does not move can point at it, too.
+    let one = mark(&about, red(&picture));
+    let there = json!({ "from": point([5.0, 2.0, 4.0]), "at": point([2.5, 2.0, 0.5]) });
+    let (two, picture) = look(&mut agent, there);
+    let two = mark(&two, red(&picture));
+    let mut locate = |at: &Value| {
+        let asked = json!({ "marks": [one, two], "fixture": "Dimmers", "points_at": at });
+        agent.call("locate", asked)["place"].clone()
+    };
+    let to_surface = locate(&json!("Wall: back"));
+    // `place` is rounded to millimetres.
+    let is_same = |other: &Value| {
+        ["turned", "tilted"].iter().all(|side| {
+            let [a, b] = [&to_surface, other].map(|it| it[side].as_f64().unwrap());
+            (a - b).abs() < 0.05
+        })
+    };
+    assert!(is_same(&locate(place)) && !is_same(&locate(&point([0.0; 3]))), "{to_surface}");
+    let gone = agent.call("edit", edit(json!({ "delete": "surface:Wall: back" })));
+    assert_eq!(gone["applied"], 1, "{gone}");
+    std::fs::remove_file(path).unwrap();
+}
+
+/// A surface of the user waits for them, and one cannot be taken to another room.
+#[test]
+fn a_surface_of_the_user_waits() {
+    let (mut user, mut agent) = start("own-surface");
+    open_scan(&mut user, &mut agent, "room.ply", 2.0);
+    let corners = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0]];
+    let surface = Surface { corners };
+    let scan = "room.ply".into();
+    user.edit(vec![Command::PutSurface { name: "Wall".into(), scan, surface }]);
+    agent.catch_up();
+    let to =
+        json!({ "corners": [point([0.0; 3]), point([2.0, 0.0, 0.0]), point([2.0, 1.0, 0.0])] });
+    let change = json!([{ "change": "Wall", "to": to }]);
+    let answer = agent.call("edit", json!({ "new_task": "Smaller", "operations": change }));
+    assert_eq!(answer["waiting"], 1, "{answer}");
+    let Command::PutSurface { surface, .. } = &user.waiting().commands[0] else { panic!() };
+    assert_eq!(surface.corners[2], [1.0, 0.5, 0.0]);
+    open_scan(&mut user, &mut agent, "other.ply", 2.0);
+    user.until(|now| now.agents.waiting.is_empty());
 }

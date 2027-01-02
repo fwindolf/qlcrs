@@ -6,7 +6,7 @@ use std::sync::Arc;
 use qlcrs_api::WaitingChange;
 use qlcrs_core::{
     Command, ControllerLayout, Fixture, FixtureGroup, FixtureId, Function, FunctionId,
-    InputProfile, Part, Place, Show, Universe, Widget,
+    InputProfile, Part, Place, Show, Surface, Universe, Widget,
 };
 
 use crate::shared::function_tree::name_of;
@@ -20,6 +20,7 @@ pub enum Item {
     Universe(Box<Universe>),
     Places(Vec<Place>),
     Layout(Arc<ControllerLayout>),
+    Surface(Surface),
     /// Nothing that is told in detail.
     Other,
 }
@@ -47,6 +48,7 @@ impl Item {
             }
             Part::Places(id) => show.places.get(id).cloned().map(Self::Places),
             Part::Layout(name) => show.layouts.get(name).cloned().map(Self::Layout),
+            Part::Surface(name) => show.surfaces.get(name).cloned().map(Self::Surface),
             other => show.has(other).then_some(Self::Other),
         }
     }
@@ -63,6 +65,7 @@ impl Item {
             command if removes(command) => return Some(None),
             Command::PutPlaces(_, it) => Self::Places(it.clone()),
             Command::PutLayout(it) => Self::Layout(it.clone()),
+            Command::PutSurface { surface, .. } => Self::Surface(surface.clone()),
             Command::SetSceneChannel { .. } => return None,
             _ => Self::Other,
         }))

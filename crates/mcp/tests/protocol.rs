@@ -32,12 +32,13 @@ fn clients_of_all_versions_get_the_tools() {
         "read_output",
         "look_at_scan",
         "locate",
+        "measure_surface",
         "describe",
         "edit",
         "build_effects",
         "changes",
     ];
-    assert!(names.eq(expected.iter()));
+    assert_eq!(names.collect::<Vec<_>>(), expected);
     assert!(agent.leave());
 }
 

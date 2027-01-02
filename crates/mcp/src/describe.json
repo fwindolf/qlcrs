@@ -262,6 +262,43 @@
     ],
     "note": "A drawing for the windows. Every channel of the profile needs a place, and the answer names each mistake. Use measures from a manual or photo, and tell the user which ones you guessed. Controllers always wait for the user."
   },
+  "surface": {
+    "fields": {
+      "name": "Such as \"Back wall\". It cannot change later.",
+      "corners": "3 to 64 places around it in their order, each {from_left, from_back, height} in metres as `locate` gives them. All have to be in one plane."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "surface",
+          "name": "Back wall",
+          "corners": [
+            {
+              "from_left": 0,
+              "from_back": 0,
+              "height": 0
+            },
+            {
+              "from_left": 6,
+              "from_back": 0,
+              "height": 0
+            },
+            {
+              "from_left": 6,
+              "from_back": 0,
+              "height": 4
+            },
+            {
+              "from_left": 0,
+              "from_back": 0,
+              "height": 4
+            }
+          ]
+        }
+      }
+    ],
+    "note": "A flat piece of the scanned room. Nobody sees it: in the 3D view, light ends on it, and what is behind it stays dark. The show needs a scan. Get the corners from `measure_surface`, and look at them with `look_at_scan` afterwards. An arch or stairs are several flat pieces. Another scan takes all surfaces away. The step `aim` turns moving lamps to one."
+  },
   "scene": {
     "fields": {
       "name": "Text.",

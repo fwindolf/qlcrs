@@ -6,10 +6,10 @@ use std::sync::Arc;
 use qlcrs_core::{
     Area, ButtonAction, ControllerLayout, Fixture, FixtureGroup, FixtureId, Function, FunctionId,
     FunctionKind, InputProfile, Part, Patch, Place, PlacedControl, RunOrder, Show, SliderDrives,
-    StagePlan, Timing, Trigger, Universe, Values, Widget, WidgetId, WidgetKind, duration,
+    StagePlan, Surface, Timing, Trigger, Universe, Values, Widget, WidgetId, WidgetKind, duration,
 };
 use qlcrs_language::{count, device_name, heard, tr};
-use qlcrs_stage::{Vector, corner, is_height_unknown};
+use qlcrs_stage::{Fit, Vector, corner, is_height_unknown};
 
 use super::item::{Coming, Item};
 use crate::console::kind_name;
@@ -92,6 +92,7 @@ pub fn name_of_part(
             tr!("Place of {name}", name)
         }
         (Part::Layout(name), _) => tr!("Drawing of {name}", name),
+        (Part::Surface(name), _) => tr!("Surface {name}", name),
         (part, _) => capital(&heard(&part.to_string())),
     }
 }
@@ -262,6 +263,9 @@ fn differences(lookup: &Lookup, before: &Item, after: &Item) -> [Side; 2] {
             of_places(&lookup.show.stage, before, after, &mut all);
         }
         (Item::Layout(before), Item::Layout(after)) => of_layouts(before, after, &mut all),
+        (Item::Surface(before), Item::Surface(after)) => {
+            of_surfaces(lookup.show, before, after, &mut all);
+        }
         _ => all.rest(true),
     }
     all.sides()
@@ -610,19 +614,110 @@ fn of_universes(before: &Universe, after: &Universe, all: &mut Differences) {
     all.rest(told != *after);
 }
 
+/// `parts` is how exact it is told, such as 1000 for thousandths.
+fn length_text(plan: &StagePlan, metres: f32, parts: f32) -> String {
+    let (unit, name) = if plan.is_in_feet { (0.3048, "ft") } else { (1.0, "m") };
+    // To add 0 makes 0 of the -0 that a little less than it is rounded to.
+    format!("{} {name}", (metres / unit * parts).round() / parts + 0.0)
+}
+
+/// A surface as it is on the stage.
+struct Flat {
+    corners: Vec<Vector>,
+}
+
+impl Flat {
+    fn of(show: &Show, surface: &Surface) -> Option<Self> {
+        let fit = Fit::new(show.scan.as_ref()?)?;
+        let corners = surface.corners.iter().map(|it| fit.to_stage(Vector::from(*it)));
+        Some(Self { corners: corners.collect() })
+    }
+
+    /// The two sides of a rectangle: the level one and the one that goes up, or on a floor the one
+    /// to the right and the one to the audience.
+    fn sides(&self) -> Option<[Vector; 2]> {
+        let &[a, b, c, d] = &self.corners[..] else { return None };
+        let [one, other] = [b - a, d - a];
+        let is_rectangle = (c - b - other).length() < 0.05
+            && one.dot(other).abs() < 0.03 * one.length() * other.length();
+        let up = |side: Vector| 2.0 * side.unit().y.abs() - side.unit().x.abs();
+        let sides = if up(one) <= up(other) { [one, other] } else { [other, one] };
+        is_rectangle.then_some(sides)
+    }
+
+    /// Whether the size and the place tell all that is different.
+    fn is_shaped_like(&self, other: &Self) -> bool {
+        if let (Some(old), Some(new)) = (self.sides(), other.sides()) {
+            // By less than about one degree.
+            let is_along = |(a, b): (&Vector, &Vector)| a.unit().cross(b.unit()).length() < 0.02;
+            return old.iter().zip(&new).all(is_along);
+        }
+        // From the first corner of each, as it can be moved.
+        let count = self.corners.len();
+        let from = |all: &[Vector], first: usize, step: usize| -> Vec<Vector> {
+            (0..count).map(|it| all[(first + it * step) % count] - all[first]).collect()
+        };
+        let old = from(&self.corners, 0, 1);
+        let is_same = |new: Vec<Vector>| old.iter().zip(new).all(|(a, b)| (*a - b).length() < 0.01);
+        // The same corners can be told from another one on, and the other way round.
+        count == other.corners.len()
+            && (0..count).any(|first| {
+                [1, count - 1].iter().any(|step| is_same(from(&other.corners, first, *step)))
+            })
+    }
+
+    fn texts(&self, plan: &StagePlan) -> [(&'static str, String); 4] {
+        let (unit, name) = if plan.is_in_feet { (0.3048, "ft") } else { (1.0, "m") };
+        let length = |metres| length_text(plan, metres, 100.0);
+        // The last one tells the unit for both.
+        let number = |metres| length(metres).trim_end_matches(name).trim_end().to_string();
+        let size = match self.sides() {
+            Some([wide, high]) => format!("{} × {}", number(wide.length()), length(high.length())),
+            None => {
+                let next = self.corners.iter().cycle().skip(1);
+                let sides = self.corners.iter().zip(next);
+                let double = sides.fold(Vector::default(), |sum, (a, b)| sum + a.cross(*b));
+                format!("{:.1} {name}²", double.length() / 2.0 / (unit * unit))
+            }
+        };
+        let range = |side: fn(&Vector) -> f32| {
+            let low = self.corners.iter().map(side).fold(f32::INFINITY, f32::min);
+            let high = self.corners.iter().map(side).fold(f32::NEG_INFINITY, f32::max);
+            match length(low) == length(high) {
+                true => length(low),
+                false => format!("{} – {}", number(low), length(high)),
+            }
+        };
+        [
+            (tr!("Size"), size),
+            (tr!("From the left"), range(|it| it.x)),
+            (tr!("From the back"), range(|it| it.z)),
+            (tr!("Height"), range(|it| it.y)),
+        ]
+    }
+}
+
+fn of_surfaces(show: &Show, before: &Surface, after: &Surface, all: &mut Differences) {
+    let [Some(old), Some(new)] = [before, after].map(|it| Flat::of(show, it)) else {
+        return all.rest(before != after);
+    };
+    let [size, places @ ..] = old.texts(&show.stage);
+    let [new_size, new_places @ ..] = new.texts(&show.stage);
+    all.add(size.0, size.1, new_size.1);
+    all.add(tr!("Corners"), old.corners.len(), new.corners.len());
+    // Before the place, because the end of a long text is cut.
+    all.changed(tr!("Shape"), !old.is_shaped_like(&new));
+    for ((what, old), (_, new)) in places.into_iter().zip(new_places) {
+        all.add(what, old, new);
+    }
+    all.rest(before != after && all.0.is_empty());
+}
+
 /// Where the fixture itself is, as the 3D view says it, and not a copy or a single head of it.
 fn place_texts(plan: &StagePlan, places: &[Place]) -> Option<[(&'static str, String); 5]> {
     let place = places.iter().find(|place| place.is_own())?;
     let at = corner(plan, place, Vector::default());
-    let unit = if plan.is_in_feet { 0.3048 } else { 1.0 };
-    // To add 0 makes 0 of the -0 that a little less than it is rounded to.
-    let length = |metres: f32| {
-        let length = ((metres / unit * 1000.0).round() / 1000.0 + 0.0).to_string();
-        match plan.is_in_feet {
-            true => format!("{length} ft"),
-            false => format!("{length} m"),
-        }
-    };
+    let length = |metres| length_text(plan, metres, 1000.0);
     let angle = |degrees: f32| format!("{}°", degrees.round() + 0.0);
     let is_unknown = is_height_unknown(plan, place);
     let height = if is_unknown { tr!("Not known").into() } else { length(at.y) };
@@ -765,6 +860,14 @@ fn summary(lookup: &Lookup, item: &Item) -> Side {
             let controls = count!(layout.placed().count(), "{count} control", "{count} controls");
             format!("{}, {controls}", size_of_layout(layout))
         }
+        Item::Surface(surface) => {
+            let Some(flat) = Flat::of(lookup.show, surface) else {
+                return Side::text(tr!("In the show"));
+            };
+            let [(_, size), places @ ..] = flat.texts(&lookup.show.stage);
+            let places = places.map(|(what, value)| tr!("{what}: {value}", what, value));
+            format!("{size}, {}", places.join(", "))
+        }
         Item::Other => tr!("In the show").into(),
     };
     Side::text(text)
@@ -786,8 +889,8 @@ mod tests {
     use qlcrs_core::{
         Area, Button, ButtonAction, Chaser, ChaserStep, Command, Control, ControlGrid,
         ControllerLayout, DefKey, Feedback, Fixture, FixtureDef, FixtureId, Function, FunctionId,
-        FunctionKind, GenericMode, InputProfile, Place, Scene, Show, Speed, Style, Trigger, Widget,
-        WidgetKind,
+        FunctionKind, GenericMode, InputProfile, Place, RoomScan, Scene, Show, Speed, Style,
+        Surface, Trigger, Widget, WidgetKind,
     };
     use serde_json::json;
 
@@ -917,6 +1020,49 @@ mod tests {
         let mut wider = layout(vec![pads(0, [2, 1], [10.0, 10.0])]);
         wider.case.corner = 9.0;
         assert_eq!(sides(&wider)[1], ("Case and print: changed".into(), Vec::new()));
+    }
+
+    #[test]
+    fn a_surface_is_told_as_it_is_on_the_stage() {
+        let mut show = show();
+        let turn = [0.0, 0.0, 0.0, 1.0];
+        let scan = RoomScan { file: "room.ply".into(), scale: 2.0, turn, at: [1.0, 0.0, 0.0] };
+        show.apply(&[Command::SetScan(Some(scan))]).unwrap();
+        let lookup = Lookup { show: &show, looks: &looks_of(&show), coming: Coming::default() };
+        let wall = |[width, height]: [f32; 2], [lean, right]: [f32; 2]| {
+            let corner = |x: f32, y: f32| [right + x * width, y * height, lean * (y - 0.5)];
+            let corners = [corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)];
+            Item::Surface(Surface { corners: corners.into() })
+        };
+        let old = wall([2.0, 1.0], [0.0, 0.0]);
+        let told =
+            |after: &Item| compare(&lookup, Some(Some(&old)), Some(after)).map(|side| side.text);
+        let moved = told(&wall([2.0, 1.0], [0.0, 1.5]));
+        assert_eq!(moved, ["From the left: 1 – 5 m", "From the left: 4 – 8 m"]);
+        let leaning = told(&wall([2.0, 1.0], [0.5, 0.0]))[1].clone();
+        assert!(leaning.contains("Shape: changed, From the back: -0.5 – 0.5 m"), "{leaning}");
+        let higher = told(&wall([2.0, 2.0], [0.0, 0.0]))[1].clone();
+        assert_eq!(higher, "Size: 4 × 4 m, Height: 0 – 4 m");
+        // Longer and lower around the same middle, with about the same area.
+        let narrow = wall([0.5, 4.0], [0.0, 0.75]);
+        assert!(told(&narrow)[1].starts_with("Size: 1 × 8 m, From the left"));
+        let surface = |corners: &[[f32; 3]]| Item::Surface(Surface { corners: corners.into() });
+        let floor = [[0.0, 0.0, -1.0], [2.0, 0.0, -1.0], [2.0, 0.0, 1.0], [0.0, 0.0, 1.0]];
+        let floor = told(&surface(&floor))[1].clone();
+        assert!(floor.starts_with("Size: 4 × 4 m, Shape: changed, "), "{floor}");
+        // The same corners in another order.
+        let turned = [[2.0, 1.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        assert_eq!(told(&surface(&turned))[1], "Other settings: changed");
+        // What is no rectangle has no sides to tell.
+        let roof = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [1.0, 1.0, 0.0]];
+        let other = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.5, 1.0, 0.0]];
+        let other = surface(&other);
+        let [_, side] = compare(&lookup, Some(Some(&surface(&roof))), Some(&other));
+        assert_eq!(side.text, "Shape: changed");
+        assert!(told(&other)[1].starts_with("Size: 4.0 m², Corners: 3, Shape: changed"));
+        let [before, after] = compare(&lookup, Some(None), Some(&old)).map(|side| side.text);
+        assert_eq!(before, "Not there");
+        assert_eq!(after, "4 × 2 m, From the left: 1 – 5 m, From the back: 0 m, Height: 0 – 2 m");
     }
 
     #[test]

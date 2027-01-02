@@ -46,6 +46,7 @@ pub fn call(link: &mut Link, name: &str, arguments: Fields) -> Result<Report, In
             answer
         }),
         "locate" => scan::locate(link, arguments),
+        "measure_surface" => scan::measure_surface(link, arguments),
         "describe" => describe::describe(arguments),
         "edit" => edit::edit(link, arguments),
         "build_effects" => effects::build_effects(link, arguments),

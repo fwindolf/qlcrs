@@ -1,6 +1,7 @@
 //! Lets an agent read and change the show. It translates between the Model Context Protocol and the engine, which
 //! alone decides what the agent may do.
 
+mod aim;
 mod changes;
 mod check;
 mod describe;

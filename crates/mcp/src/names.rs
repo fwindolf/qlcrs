@@ -23,10 +23,11 @@ pub enum Kind {
     Widget,
     Universe,
     Controller,
+    Surface,
 }
 
 impl Kind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::FixtureType,
         Self::Fixture,
         Self::Group,
@@ -36,6 +37,7 @@ impl Kind {
         Self::Widget,
         Self::Universe,
         Self::Controller,
+        Self::Surface,
     ];
 
     pub fn name(self) -> &'static str {
@@ -49,6 +51,7 @@ impl Kind {
             Self::Widget => "widget",
             Self::Universe => "universe",
             Self::Controller => "controller",
+            Self::Surface => "surface",
         }
     }
 
@@ -64,6 +67,7 @@ impl Kind {
             Part::Widget(_) => Self::Widget,
             Part::Universe(_) => Self::Universe,
             Part::Layout(_) => Self::Controller,
+            Part::Surface(_) => Self::Surface,
             _ => return None,
         })
     }
@@ -81,6 +85,7 @@ impl Kind {
             Self::Widget => show.console.keys().copied().map(Part::Widget).collect(),
             Self::Universe => show.universe_range().map(Part::Universe).collect(),
             Self::Controller => show.layouts.keys().cloned().map(Part::Layout).collect(),
+            Self::Surface => show.surfaces.keys().cloned().map(Part::Surface).collect(),
         }
     }
 
@@ -88,11 +93,12 @@ impl Kind {
         match self {
             Self::FixtureType => return Some(Part::Definition(DefKey(number.into()))),
             Self::Controller => return Some(Part::Layout(number.into())),
+            Self::Surface => return Some(Part::Surface(number.into())),
             _ => {}
         }
         let number: u32 = number.parse().ok()?;
         Some(match self {
-            Self::FixtureType | Self::Controller => return None,
+            Self::FixtureType | Self::Controller | Self::Surface => return None,
             Self::Fixture => Part::Fixture(FixtureId(number)),
             Self::Group => Part::Group(GroupId(number)),
             Self::Palette => Part::Palette(PaletteId(number)),
@@ -165,6 +171,7 @@ pub fn name_of(show: &Show, part: &Part) -> Option<String> {
         Part::InSpare(_) => widget_in_spare(show, part)?.caption.clone(),
         Part::Universe(id) => show.universe_name(*id),
         Part::Layout(name) if show.layouts.contains_key(name) => name.clone(),
+        Part::Surface(name) if show.surfaces.contains_key(name) => name.clone(),
         _ => return None,
     })
 }
@@ -181,7 +188,7 @@ impl fmt::Display for Label<'_> {
         }
         match part {
             Part::Definition(key) => return write!(f, "{}", key.0),
-            Part::Layout(name) => return write!(f, "{name}"),
+            Part::Layout(name) | Part::Surface(name) => return write!(f, "{name}"),
             Part::Fixture(FixtureId(id))
             | Part::Group(GroupId(id))
             | Part::Palette(PaletteId(id))
@@ -204,7 +211,7 @@ pub fn find(show: &Show, new: &BTreeSet<Part>, text: &str, kinds: &[Kind]) -> Re
     if let Some((prefix, rest)) = text.split_once(':')
         && let Some(kind) = Kind::ALL.into_iter().find(|kind| kind.name() == prefix)
         && let Some(part) = kind.part(match kind {
-            Kind::FixtureType | Kind::Controller => rest,
+            Kind::FixtureType | Kind::Controller | Kind::Surface => rest,
             _ => rest.split_once(' ').map_or(rest, |(number, _)| number),
         })
     {

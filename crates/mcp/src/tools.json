@@ -18,7 +18,7 @@
   {
     "name": "find",
     "title": "Find items",
-    "description": "Lists items of the show, 100 at once: fixtures, fixture types, groups, palettes, central colours, functions, widgets, universes and drawn controllers. Of widgets, it also tells the place, function and input. With `library`, it lists fixture types, patterns and input profiles of this computer instead.",
+    "description": "Lists items of the show, 100 at once: fixtures, fixture types, groups, palettes, central colours, functions, widgets, universes, drawn controllers and surfaces of the room. Of widgets, it also tells the place, function and input. With `library`, it lists fixture types, patterns and input profiles of this computer instead.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -131,7 +131,7 @@
   {
     "name": "look_at_scan",
     "title": "Look at the scan of the room",
-    "description": "A picture of the scanned room, from anywhere in it. All places are in metres from the corner of the stage at the back on the left, on the floor; `from_back` grows towards the audience. Without `from` and `at`, it is seen from the audience. Dark pictures are made brighter. `room` is two opposite corners of the scanned room. `fixtures` tells at which pixel each fixture of the show that has a place would be, also if something hides it. To see something better, go closer to it. Mark what you find with `locate`.",
+    "description": "A picture of the scanned room, from anywhere in it. All places are in metres from the corner of the stage at the back on the left, on the floor; `from_back` grows towards the audience. Without `from` and `at`, it is seen from the audience. Dark pictures are made brighter. `room` is two opposite corners of the scanned room. `fixtures` tells at which pixel each fixture of the show that has a place would be, also if something hides it. To see something better, go closer to it. Mark what you find with `locate`. `surfaces` tells at which pixels the corners of each surface would be, so that you see whether they are right. A surface with a corner behind the camera is left out.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -204,7 +204,7 @@
           "description": "The fixture that is there, by name, or by a reference such as fixture:12."
         },
         "points_at": {
-          "type": "object",
+          "type": ["object", "string"],
           "properties": {
             "from_left": { "type": "number" },
             "from_back": { "type": "number" },
@@ -212,7 +212,7 @@
           },
           "required": ["from_left", "from_back", "height"],
           "additionalProperties": false,
-          "description": "For a fixture that does not move: a place in its light. Then `place` also tells how it is turned, tilted and rolled."
+          "description": "For a fixture that does not move: a place in its light, or a surface by its name for its middle. Then `place` also tells how it is turned, tilted and rolled."
         }
       },
       "required": ["marks"],
@@ -223,6 +223,35 @@
       "destructiveHint": false,
       "openWorldHint": false
     }
+  },
+  {
+    "name": "measure_surface",
+    "title": "Measure a surface in the scan",
+    "description": "Lays a flat surface, such as a wall, the floor or the front of an altar, onto what was scanned there. Get rough corners with `locate` or from pictures first; they may be up to 0.3 m off. The answer has the corners as `edit` takes them for the kind `surface`. `covered` is the part of the area where something flat was scanned, from 0 to 1: below 0.3 there is probably no such surface, or much stands before it. `missed_by` tells in metres how uneven it is. Nothing is changed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "corners": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "from_left": { "type": "number" },
+              "from_back": { "type": "number" },
+              "height": { "type": "number" }
+            },
+            "required": ["from_left", "from_back", "height"],
+            "additionalProperties": false
+          },
+          "description": "In their order around it, in metres."
+        }
+      },
+      "required": ["corners"],
+      "additionalProperties": false
+    },
+    "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false }
   },
   {
     "name": "describe",
@@ -318,6 +347,35 @@
                   }
                 },
                 "required": ["lamp"],
+                "additionalProperties": false
+              },
+              "aim": {
+                "type": "object",
+                "description": "Turns moving lamps so that they light a place in the room, and puts their pan and tilt into a scene. Other values of the scene stay. It does not switch their light on. Only for lamps with a place on the stage. `notes` lists those that cannot turn there.",
+                "properties": {
+                  "lamps": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 1,
+                    "description": "Fixtures or groups."
+                  },
+                  "at": {
+                    "type": ["object", "string"],
+                    "properties": {
+                      "from_left": { "type": "number" },
+                      "from_back": { "type": "number" },
+                      "height": { "type": "number" }
+                    },
+                    "required": ["from_left", "from_back", "height"],
+                    "additionalProperties": false,
+                    "description": "A surface by its name, for its middle, or a place in metres."
+                  },
+                  "scene": {
+                    "type": "string",
+                    "description": "The scene that gets the values. To make a new one, add it in an operation before."
+                  }
+                },
+                "required": ["lamps", "at", "scene"],
                 "additionalProperties": false
               }
             },

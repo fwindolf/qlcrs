@@ -10,6 +10,7 @@ mod palette;
 mod scene;
 pub mod script;
 mod steps;
+pub mod surface;
 mod universe;
 pub mod widget;
 
@@ -51,6 +52,7 @@ pub fn add(draft: &mut Draft, mut fields: Fields) -> Result<Part, String> {
         "central_colour" => central_colour::put(draft, None, fields)?,
         "universe" => universe::put(draft, None, fields)?,
         "controller" => controller::put(draft, None, fields)?,
+        "surface" => surface::put(draft, None, fields)?,
         kind if function::ADDABLE.contains(&kind) => function::add(draft, kind, fields)?,
         kind if widget::ADDABLE.contains(&kind) => widget::add(draft, kind, fields)?,
         kind => {
@@ -77,6 +79,7 @@ pub fn change(draft: &mut Draft, part: &Part, mut fields: Fields) -> Result<(), 
         Part::CentralColour(id) => central_colour::put(draft, Some(*id), fields)?,
         Part::Universe(id) => universe::put(draft, Some(*id), fields)?,
         Part::Layout(name) => controller::put(draft, Some(name), fields)?,
+        Part::Surface(name) => surface::put(draft, Some(name), fields)?,
         Part::Function(id) => return function::change(draft, *id, fields),
         Part::Widget(id) => return widget::change(draft, *id, fields),
         _ => return Err(format!("An agent cannot change {part}.")),
@@ -94,6 +97,7 @@ pub fn delete(draft: &mut Draft, part: &Part) -> Result<(), String> {
         Part::Function(id) => Command::RemoveFunction(*id),
         Part::Widget(id) => Command::RemoveWidget(*id),
         Part::Layout(name) => Command::RemoveLayout(name.clone()),
+        Part::Surface(name) => Command::RemoveSurface(name.clone()),
         Part::Universe(id) => return universe::delete(draft, *id),
         _ => return Err(format!("An agent cannot delete {part}.")),
     };
@@ -111,6 +115,7 @@ pub fn read(show: &Show, part: &Part) -> Option<Value> {
         Part::CentralColour(id) => central_colour::read(show, show.central_colours.get(id)?),
         Part::Universe(id) => universe::read(show, *id)?,
         Part::Layout(name) => controller::read(show, name)?,
+        Part::Surface(name) => surface::read(show, name)?,
         Part::Function(id) => function::read(show, show.functions.get(id)?),
         Part::Widget(id) => widget::read(show, show.console.get(id)?),
         _ => return None,
@@ -121,11 +126,13 @@ pub fn read(show: &Show, part: &Part) -> Option<Value> {
     Some(fields)
 }
 
-/// What else helps to work with it: the channels and heads of a fixture, the controls and lights of a controller.
+/// What else helps to work with it: the channels and heads of a fixture, the controls and lights of a controller, the
+/// middle of a surface.
 pub fn info(show: &Show, part: &Part) -> Option<Value> {
     match part {
         Part::Fixture(id) => Some(fixture::info(show, *id)),
         Part::Universe(id) => universe::info(show, *id),
+        Part::Surface(name) => surface::info(show, name),
         Part::Function(id) => match &show.functions.get(id)?.kind {
             FunctionKind::Script(script) => Some(script::info(show, script)),
             _ => None,
