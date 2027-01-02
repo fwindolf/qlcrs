@@ -85,14 +85,14 @@ fn show_from_console() {
         let commands = vec![Command::PutFunction(EVENING, evening), Command::PutWidget(A, empty)];
         apply(screen, commands, cx);
         screen.wait(cx, |session| session.now().show.functions.contains_key(&EVENING));
-        editing::properties::settle(cx);
+        editing::properties::settle(screen, cx);
         editing::properties::open(screen, cx);
         screen.click("attach", cx);
         screen.click(row(EVENING), cx);
         editing::properties::take(screen, cx);
         screen.click("take", cx);
         screen.wait(cx, |session| editing::get(session, A).function() == Some(EVENING));
-        editing::properties::settle(cx);
+        editing::properties::settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         screen.click(on(A), cx);

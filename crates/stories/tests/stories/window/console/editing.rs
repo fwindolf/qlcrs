@@ -589,7 +589,7 @@ fn live_edit_console() {
         fill(screen, "caption", "Curtain", cx);
         screen.click("take", cx);
         screen.wait(cx, |session| get(session, A).caption == "Curtain");
-        properties::settle(cx);
+        properties::settle(screen, cx);
         screen.session.read_with(cx, |session, _| {
             assert!(session.is_active(WARM) && session.now().live.operating);
             assert_eq!(state(session, A), ButtonState::On);
@@ -617,7 +617,7 @@ fn console_size() {
         screen.click("take", cx);
         let size = |session: &Session| session.now().show.console_size;
         screen.wait(cx, |session| size(session) == ConsoleSize { width: 3000, height: 2000 });
-        properties::settle(cx);
+        properties::settle(screen, cx);
         let room = |cx: &mut TestAppContext| {
             cx.update_window(screen.window, |_, window, cx| {
                 window.render_frame(cx);
@@ -642,7 +642,7 @@ fn console_size() {
         std::fs::write(folder.join("Newer.qxw"), newer).unwrap();
         save_as(screen, &folder.join("Older.qxw"), cx);
         open_file(screen, &folder.join("Newer.qxw"), cx);
-        properties::settle(cx);
+        properties::settle(screen, cx);
         in_settings(screen, 0, cx);
         fill(screen, "Width", "3000", cx);
         screen.click("take", cx);
@@ -655,7 +655,7 @@ fn console_size() {
                 .any(|it| it.parent.is_none() && it.area.width == 3000)
         };
         screen.wait(cx, is_wide);
-        properties::settle(cx);
+        properties::settle(screen, cx);
         save_as(screen, &folder.join("Saved.qxw"), cx);
         open_file(screen, &folder.join("Saved.qxw"), cx);
         screen.wait(cx, is_wide);
@@ -670,7 +670,7 @@ fn console_default_sizes() {
         fill(screen, "button-height", "40", cx);
         fill(screen, "dial-time", "2s", cx);
         screen.click("take", cx);
-        properties::settle(cx);
+        properties::settle(screen, cx);
         screen.click("new-button", cx);
         screen.wait(cx, has(NEW));
         screen.click("new-dial", cx);
@@ -692,7 +692,7 @@ fn console_button_status_style() {
             in_settings(screen, 1, cx);
             screen.click(if has_led { "LED" } else { "Border" }, cx);
             screen.click("take", cx);
-            properties::settle(cx);
+            properties::settle(screen, cx);
             assert_eq!(is_there(screen, part("led", A), cx), has_led);
             if has_led {
                 let is_lit = |cx: &mut TestAppContext| {

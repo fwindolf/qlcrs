@@ -29,7 +29,7 @@ fn add(screen: &Screen, how: &'static str, cx: &mut TestAppContext) {
     screen.click("add-console", cx);
     screen.click(how, cx);
     screen.wait(cx, |session| spare(session).is_some());
-    settle(cx);
+    settle(screen, cx);
 }
 
 pub fn add_copy(screen: &Screen, cx: &mut TestAppContext) {
@@ -117,12 +117,12 @@ fn second_console_detect() {
         screen.wait(cx, running(WARM));
 
         // The pads are back when the window closes while it waits.
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         screen.click("input-detect", cx);
         until_there(screen, "input-detecting", cx);
         screen.click("take", cx);
-        settle(cx);
+        settle(screen, cx);
         device.sends("7 127\n7 0\n8 127\n8 0\n8 127\n");
         screen.wait(cx, stopped(WARM));
     });
@@ -213,14 +213,14 @@ fn second_console_change_over() {
         // It changes the light, so a slip must not do it.
         screen.click("use-console", cx);
         screen.click("Cancel", cx);
-        settle(cx);
+        settle(screen, cx);
         screen.settle(cx);
         assert!(screen.session.read_with(cx, |session, _| !spare(session).unwrap().is_first));
         screen.click("use-console", cx);
         // The button of the question has the same name as the one in the bar.
         screen.press(&["shift-tab", "enter"], cx);
         screen.wait(cx, |session| spare(session).unwrap().is_first);
-        settle(cx);
+        settle(screen, cx);
         screen.session.read_with(cx, |session, _| {
             assert!(session.is_active(WARM), "functions go on");
             assert!(!session.now().show.console.contains_key(&B));
@@ -233,7 +233,7 @@ fn second_console_change_over() {
         // Undo would change over as well, so it asks the same.
         undo(screen, cx);
         screen.click("Cancel", cx);
-        settle(cx);
+        settle(screen, cx);
         screen.settle(cx);
         assert!(screen.session.read_with(cx, |session, _| spare(session).unwrap().is_first));
         undo(screen, cx);
@@ -251,7 +251,7 @@ fn second_console_delete() {
         show(screen, 1, cx);
         screen.click("delete-console", cx);
         screen.wait(cx, |session| spare(session).is_none());
-        settle(cx);
+        settle(screen, cx);
         assert!(is_there(screen, on(A), cx) && !is_there(screen, "consoles", cx));
         assert!(is_there(screen, "add-console", cx));
         undo(screen, cx);

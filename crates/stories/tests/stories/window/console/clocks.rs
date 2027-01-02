@@ -104,7 +104,7 @@ fn clock_stopwatch() {
             let channel = |trigger: &Trigger| trigger.control.unwrap().channel;
             assert_eq!([&now(session).play, &now(session).reset].map(channel), [7, 8]);
         });
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         screen.click("Stopwatch", cx);
         assert!(!is_there(screen, "add-functions", cx));
@@ -130,7 +130,7 @@ fn clock_schedule() {
         screen.wait(cx, |session| {
             now(session).entries == [entry(PALETTES, 28_830), entry(PALETTES, 72_900)]
         });
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         screen.click(("remove-line", 0_usize), cx);
         // What is no time is not taken.

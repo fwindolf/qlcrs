@@ -135,7 +135,7 @@ fn trigger_bars() {
             // QLC+ 4 measures up to 5 kHz.
             now(session).bands == 4 && now(session).bars[&1].name == "#1 (0Hz - 1250Hz)"
         });
-        settle(cx);
+        settle(screen, cx);
         assert!(is_there(screen, SharedString::from("band-102-3"), cx));
         assert!(!is_there(screen, SharedString::from("band-102-4"), cx));
     });
@@ -152,7 +152,7 @@ fn trigger_target() {
             let bar = now(session).bars.get(&1);
             bar.is_some_and(|bar| bar.drives == BarDrives::Function(Some(PALETTES)))
         });
-        settle(cx);
+        settle(screen, cx);
         open(screen, cx);
         choose(screen, ("kind", 2_usize), 1, cx);
         let add = |tick: &'static str, cx: &mut TestAppContext| {

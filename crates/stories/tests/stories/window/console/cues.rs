@@ -149,7 +149,7 @@ fn cue_chaser() {
         screen.click("take", cx);
         screen.wait(cx, |session| get(session, A).caption == "Evening");
         screen.session.read_with(cx, |session, _| assert_eq!(*now(session), plays()));
-        settle(cx);
+        settle(screen, cx);
         for row in 0..3 {
             for column in ["Number", "Name", "Time(FadeIn)", "Time(Duration)", "Notes"] {
                 assert!(is_there(screen, cell(row, column), cx), "{row} {column}");
@@ -209,7 +209,7 @@ fn cue_button_layout() {
         screen.click("Play/Stop + Pause", cx);
         screen.click("take", cx);
         screen.wait(cx, |session| now(session).buttons == PlayButtons::PlayStop);
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         screen.click(part("cue-play", A), cx);
@@ -237,7 +237,7 @@ fn cue_next_when_stopped() {
         choose(screen, "skips", 2, cx);
         screen.click("take", cx);
         screen.wait(cx, |session| now(session).skip == SkipWhenStopped::Select);
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         screen.click(part("cue-next", A), cx);
@@ -300,7 +300,7 @@ fn cue_crossfade() {
         screen.session.read_with(cx, |session, _| {
             assert_eq!(now(session).fader.control.unwrap().channel, 7);
         });
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         screen.click(part("cue-play", A), cx);
@@ -399,13 +399,13 @@ fn cue_edit_note() {
         let to = Request::Operate(DeskAction::Cue(A, CueAction::Cue(30)));
         screen.session.update(cx, |session, cx| session.ask(to, cx));
         screen.wait(cx, |session| state(session).current == 30);
-        settle(cx);
+        settle(screen, cx);
         screen.write("p", cx);
         screen.press(&["enter"], cx);
         screen.wait(cx, |session| note(session, 1) == "Curp");
         screen.session.read_with(cx, |session, _| assert_eq!(state(session).current, 30));
         // Now the list goes there.
-        settle(cx);
+        settle(screen, cx);
         assert!(is_there(screen, name(30), cx) && !is_there(screen, name(1), cx));
     });
 }

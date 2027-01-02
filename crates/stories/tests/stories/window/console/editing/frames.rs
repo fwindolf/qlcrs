@@ -43,7 +43,7 @@ fn set(
         }
         screen.click("take", cx);
         screen.wait(cx, |session| *now(session) != Frame::default());
-        settle(cx);
+        settle(screen, cx);
         story(screen, cx);
     });
 }
@@ -91,7 +91,7 @@ fn solo_mix_sliders() {
         screen.wait(cx, |session| {
             now(session).solo == Some(Solo { mixing: true, ..Solo::default() })
         });
-        settle(cx);
+        settle(screen, cx);
         let other = slider(SliderDrives::Function { function: Some(PALETTES), flash: None });
         let sliders = [(A, at(10, plays(None))), (B, at(100, other))];
         let sliders = sliders.map(|(id, slider)| Command::PutWidget(id, slider));
@@ -127,14 +127,14 @@ fn solo_ignore_monitored() {
             screen.click("exclude-monitored", cx);
             screen.click("take", cx);
             screen.wait(cx, move |session| now(session).solo.unwrap().elsewhere == after);
-            settle(cx);
+            settle(screen, cx);
         }
         // A file of QLC+ 4 cannot keep it.
         put(Elsewhere::GoesOn, cx);
         assert!(is_there(screen, "mixing", cx));
         assert!(!is_there(screen, "exclude-monitored", cx));
         screen.press(&["escape"], cx);
-        settle(cx);
+        settle(screen, cx);
 
         // In a project of QLC+ 5, a new one stops them.
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qlc/tests/show.qxw");
@@ -145,7 +145,7 @@ fn solo_ignore_monitored() {
         let chosen = path.clone();
         screen.session.update(cx, |session, cx| session.open(chosen, cx));
         screen.wait(cx, |session| session.now().is_qlc5);
-        settle(cx);
+        settle(screen, cx);
         let stopping = |session: &Session| {
             let solos = session.now().show.console.values().filter_map(|it| it.frame()?.solo);
             solos.filter(|solo| solo.elsewhere == Elsewhere::Stops).count()
@@ -158,7 +158,7 @@ fn solo_ignore_monitored() {
         screen.click("take", cx);
         screen.wait(cx, move |session| stopping(session) == before + 2);
         // And new audio triggers hear as there.
-        settle(cx);
+        settle(screen, cx);
         screen.click("new-triggers", cx);
         screen.wait(cx, |session| {
             session.now().show.console.values().any(|widget| match &widget.kind {

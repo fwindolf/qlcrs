@@ -51,7 +51,9 @@ impl Render for Page {
             .problem
             .clone()
             .map(|text| div().id("refused").test_support().child(problem(text, cx)));
-        v_flex().gap_2().child(self.form.clone()).children(problem)
+        // Takes no space, and lets a test wait for the answer.
+        let sending = self.sending.as_ref().map(|_| div().id("sending").test_support().absolute());
+        v_flex().gap_2().child(self.form.clone()).children(problem).children(sending)
     }
 }
 

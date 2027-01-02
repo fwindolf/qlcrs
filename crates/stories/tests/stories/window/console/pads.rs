@@ -204,7 +204,7 @@ fn pad_fixtures() {
             assert!(right.y.reverse && (right.y.high - 0.5).abs() < 0.02, "{right:?}");
         });
         // The window lets go of the heads when it closes.
-        settle(cx);
+        settle(screen, cx);
         screen.wait(cx, |session| !session.is_previewing());
         screen.wait(cx, move |session| dimmers(session) == Some([0, 0]));
         open(screen, cx);
@@ -256,7 +256,7 @@ fn second_console_stage() {
         try_out("128", cx);
         screen.wait(cx, |session| aims(session).is_some_and(|it| it[0][0] == 128));
         screen.click("take", cx);
-        settle(cx);
+        settle(screen, cx);
         operate(screen, cx);
         screen.settle(cx);
         let before = screen.session.read_with(cx, |session, _| aims(session).unwrap());
@@ -317,7 +317,7 @@ fn pad_by_controller() {
             (channel(&pad.pan), channel(&pad.height), channel(&pad.tilt))
                 == (Some(7), Some(8), None)
         });
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         let input = DeskAction::Input { universe: 1, channel: 7, value: 40 };
@@ -378,7 +378,7 @@ fn pad_position_preset() {
             assert_eq!(front.name, "Front");
             assert_eq!(other.name, format!("X:{} - Y:{}", at.x as u32, at.y as u32));
         });
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         press_preset(screen, 1, cx);
@@ -427,7 +427,7 @@ fn pad_effect_preset() {
         screen.wait(cx, |session| {
             now(session).presets == [preset("Way", PresetAction::Effect(Some(WAY)))]
         });
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         press_preset(screen, 0, cx);
@@ -470,7 +470,7 @@ fn pad_group_preset() {
         screen.wait(cx, |session| {
             now(session).presets == [preset("Right only", PresetAction::Heads(vec![(RIGHT, 0)]))]
         });
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         press_preset(screen, 0, cx);
@@ -487,7 +487,7 @@ fn pad_inverted() {
         screen.click("tilt-inverted", cx);
         screen.click("take", cx);
         screen.wait(cx, |session| now(session).inverted);
-        settle(cx);
+        settle(screen, cx);
         screen.click("mode", cx);
         screen.wait(cx, |session| session.now().live.operating);
         // Close to the top is far up.

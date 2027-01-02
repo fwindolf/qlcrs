@@ -292,6 +292,23 @@ impl Screen {
         }
     }
 
+    /// Waits until the engine has answered the window in front of the page. That closes, or says what is wrong.
+    pub fn wait_until_taken(&self, cx: &mut TestAppContext) {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            cx.run_until_parked();
+            let is_sending = cx.update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("sending").is_some()
+            });
+            if !is_sending.unwrap() {
+                return;
+            }
+            assert!(Instant::now() < until, "the engine does not answer");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     pub fn click(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);

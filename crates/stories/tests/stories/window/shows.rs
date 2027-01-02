@@ -298,6 +298,7 @@ fn show_rename_track() {
         type_into(screen, "asked-name", "Beams", cx);
         screen.press(&["enter"], cx);
         screen.wait(cx, |session| names(session) == ["Wash", "Beams"]);
+        screen.wait_until_taken(cx);
         // After a double click, the keys go to the window that opened.
         double_click(screen, "track-1", cx);
         screen.press(&["a", "space", "b", "enter"], cx);
@@ -659,10 +660,12 @@ fn show_text_track() {
         screen.click("add-text", cx);
         write("Verse", cx);
         screen.wait(cx, |session| texts(session) == [(0, "Verse".into())]);
+        screen.wait_until_taken(cx);
         // After a double click, the keys go to the window that opened.
         double_click(screen, "show-text-0", cx);
         screen.press(&["a", "space", "b", "enter"], cx);
         screen.wait(cx, |session| texts(session) == [(0, "a b".into())]);
+        screen.wait_until_taken(cx);
         assert!(!screen.session.read_with(cx, |session, _| session.is_active(EVENING)));
         // Somebody else changes it while the window is open.
         screen.press(&["f2"], cx);
@@ -678,6 +681,7 @@ fn show_text_track() {
         screen.wait(cx, |session| texts(session) == [(0, "Other".into())]);
         screen.press(&["enter"], cx);
         screen.wait(cx, |session| texts(session) == [(0, "Intro".into())]);
+        screen.wait_until_taken(cx);
         screen.press(&["delete"], cx);
         screen.wait(cx, |session| texts(session).is_empty());
         screen.press(&["main-z"], cx);
