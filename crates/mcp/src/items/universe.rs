@@ -72,12 +72,23 @@ pub fn read(show: &Show, id: u16) -> Option<Value> {
     })
 }
 
-/// What its controller can show, for the `lights` of buttons.
+/// What its controller has, and what the `lights` of buttons can show on it.
 pub fn info(show: &Show, id: u16) -> Option<Value> {
     let profile = show.profiles.get(show.universes.get(&id)?.profile.as_ref()?)?;
     let colours = profile.colours.iter().map(
         |(value, (name, rgb))| json!({ "value": value, "name": name, "colour": Rgb(Some(*rgb)) }),
     );
-    (!profile.colours.is_empty() || !profile.variants.is_empty())
-        .then(|| json!({ "colours": Vec::from_iter(colours), "variants": profile.variants }))
+    let controls = profile.controls.iter().map(|(number, control)| {
+        json!({
+            "channel": number.saturating_add(1),
+            "name": control.name,
+            "type": control.kind.name(),
+        })
+    });
+    Some(json!({
+        "controls": Vec::from_iter(controls),
+        "colours": Vec::from_iter(colours),
+        "variants": profile.variants,
+        "is_drawn": show.layouts.contains_key(&profile.name()),
+    }))
 }

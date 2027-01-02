@@ -107,6 +107,11 @@ pub fn split(fields: &mut Map<String, Value>, names: &[&str]) -> Map<String, Val
     names.iter().filter_map(|name| fields.remove_entry(*name)).collect()
 }
 
+/// Without the digits that a shorter number only gets by becoming a longer one.
+pub fn to_thousandth(number: f32) -> f64 {
+    (f64::from(number) * 1000.0).round() / 1000.0
+}
+
 /// Without the fields that are empty.
 pub fn write(value: impl Serialize) -> Value {
     fn clean(value: &mut Value) {

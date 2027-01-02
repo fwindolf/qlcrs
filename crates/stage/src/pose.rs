@@ -91,16 +91,23 @@ pub fn stage_size(plan: &StagePlan) -> Vector {
 
 /// The lowest corner at the back on the left of a fixture that is not turned, which is what QLC+ saves.
 ///
-/// QLC+ 4 knows no height, so a lamp from there hangs at the top of the stage until somebody says where it is.
+/// A lamp whose height nobody knows hangs at the top of the stage.
 pub fn corner(plan: &StagePlan, place: &Place, size: Vector) -> Vector {
     let [x, y, z] = place.position.map(|way| way / 1000.0);
     match plan.view {
-        StageView::Flat if z == 0.0 => Vector::new(x, (stage_size(plan).y - size.y).max(0.0), y),
+        StageView::Flat if is_height_unknown(plan, place) => {
+            Vector::new(x, (stage_size(plan).y - size.y).max(0.0), y)
+        }
         StageView::Flat => Vector::new(x, z, y),
         StageView::Top | StageView::Front | StageView::Right | StageView::Left => {
             Vector::new(x, y, z)
         }
     }
+}
+
+/// QLC+ 4 knows no height, and nobody has said one since.
+pub fn is_height_unknown(plan: &StagePlan, place: &Place) -> bool {
+    plan.view == StageView::Flat && place.position[2] == 0.0
 }
 
 /// Puts this corner of a fixture there. The plan from above shows the same.

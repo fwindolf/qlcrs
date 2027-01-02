@@ -14,13 +14,9 @@ use crate::shared::fixture_picker::pick_fixtures;
 /// A change of several places, which is one step for undo.
 pub type Places<'a> = &'a mut dyn FnMut(&StagePlan, FixtureId, &mut Place);
 
-/// The place of the fixture itself, and not of a copy or a single head. Only this one is drawn, as in QLC+ 4.
-fn own_place(place: &Place) -> bool {
-    place.head == 0 && place.copy == 0
-}
-
+/// Only the fixture itself is drawn, as in QLC+ 4.
 pub fn place_of(show: &Show, id: FixtureId) -> Option<&Place> {
-    show.places.get(&id)?.iter().find(|place| own_place(place))
+    show.places.get(&id)?.iter().find(|place| place.is_own())
 }
 
 /// "Spot 1", or how many there are.
@@ -44,7 +40,7 @@ pub fn change_places(
         let mut commands = Vec::new();
         for &id in ids {
             let Some(mut places) = show.places.get(&id).cloned() else { continue };
-            let Some(place) = places.iter_mut().find(|place| own_place(place)) else { continue };
+            let Some(place) = places.iter_mut().find(|place| place.is_own()) else { continue };
             change(&show.stage, id, place);
             commands.push(Command::PutPlaces(id, places));
         }

@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 qlcrs-api.workspace = true
 qlcrs-core.workspace = true
+qlcrs-stage.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -44,7 +44,7 @@ impl App {
         let session = self.session.read(cx);
         let now = session.now();
         let operating = now.live.operating;
-        let (waiting, made) = (waiting_count(&now.agents), session.agents.made_count());
+        let (waiting, made) = (waiting_count(now), session.agents.made_count());
         let colours = colours(cx);
         let text = match waiting {
             0 if session.mirror.clients.values().any(|client| client.is_agent) => {

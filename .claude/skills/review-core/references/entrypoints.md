@@ -16,7 +16,7 @@ or alters, then check each.
 |---|---|---|
 | E1 | Is input turned into types at the edge? | Text, XML or JSON is passed on, or validated again further inside |
 | E2 | Does bad input stay harmless? | A panic, an endless loop, or memory or time without a limit. Try empty, truncated, a valid message of another kind that is shorter than ours, wrong type, number out of range, duplicate ID, cycle, very long, nested very deep, by a file or by commands, not UTF-8 |
-| E3 | Is order and timing safe? | It relies on messages arriving in one order, once, or after start-up. Try twice, too early, after the end, two clients at once, a slow reader |
+| E3 | Is order and timing safe? | It relies on messages arriving in one order, once, or after start-up. Try twice, too early, after the end, two clients at once, a slow reader. What a user accepts is what was shown, also for what goes along with it |
 | E4 | Does the caller learn the result? | A request without an answer, an answer before its effect, success reported for something ignored, an error only on standard error |
 | E5 | Is the error text for the person who gets it? | It names an internal type, a code or no way on |
 | E6 | Does start and stop leave things clean? | It depends on the current folder; a second start breaks the first; a crash leaves a socket or process that blocks the next start; ending the window ends a running show without asking |

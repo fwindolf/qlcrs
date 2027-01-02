@@ -1,15 +1,17 @@
 //! What is different between two versions of a thing, in few words or as colours.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use qlcrs_core::{
-    Area, ButtonAction, Fixture, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind, Part,
-    Patch, RunOrder, Show, SliderDrives, Timing, Trigger, Universe, Values, Widget, WidgetId,
-    WidgetKind, duration,
+    Area, ButtonAction, ControllerLayout, Fixture, FixtureGroup, FixtureId, Function, FunctionId,
+    FunctionKind, InputProfile, Part, Patch, Place, PlacedControl, RunOrder, Show, SliderDrives,
+    StagePlan, Timing, Trigger, Universe, Values, Widget, WidgetId, WidgetKind, duration,
 };
 use qlcrs_language::{count, device_name, heard, tr};
+use qlcrs_stage::{Vector, corner, is_height_unknown};
 
-use super::item::Item;
+use super::item::{Coming, Item};
 use crate::console::kind_name;
 use crate::shared::function_tree::{kind_of, name_of};
 use crate::shared::look::{Hint, Light, Look, hint_of_values};
@@ -27,11 +29,21 @@ const MOST_NAMES: usize = 6;
 pub struct Side {
     pub hint: Hint,
     pub text: String,
+    pub drawing: Option<Drawing>,
+}
+
+/// To look at a controller.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawing {
+    pub layout: Arc<ControllerLayout>,
+    pub profile: Arc<InputProfile>,
+    /// The channels of the controls that are not the same on the other side.
+    pub changed: BTreeSet<u32>,
 }
 
 impl Side {
     fn text(text: impl Into<String>) -> Self {
-        Self { hint: Hint::Mixed, text: text.into() }
+        Self { text: text.into(), ..Self::default() }
     }
 
     pub fn has_colours(&self) -> bool {
@@ -43,14 +55,13 @@ impl Side {
 pub struct Lookup<'a> {
     pub show: &'a Show,
     pub looks: &'a BTreeMap<FixtureId, Look>,
-    /// The names of functions that the change brings.
-    pub coming: BTreeMap<FunctionId, String>,
+    pub coming: Coming,
 }
 
 impl Lookup<'_> {
     fn function(&self, id: Option<FunctionId>, is_after: bool) -> String {
         let Some(id) = id else { return tr!("None").into() };
-        let coming = self.coming.get(&id).filter(|_| is_after).cloned();
+        let coming = self.coming.functions.get(&id).filter(|_| is_after).cloned();
         let known = || self.show.functions.get(&id).map(|function| name_of(id, function));
         coming.or_else(known).unwrap_or_else(|| id.0.to_string())
     }
@@ -61,7 +72,12 @@ pub fn looks_of(show: &Show) -> BTreeMap<FixtureId, Look> {
 }
 
 /// How the part is called, from the first of these versions that is there.
-pub fn name_of_part(show: &Show, part: &Part, versions: [Option<&Item>; 2]) -> String {
+pub fn name_of_part(
+    show: &Show,
+    coming: &Coming,
+    part: &Part,
+    versions: [Option<&Item>; 2],
+) -> String {
     let item = versions.into_iter().flatten().next();
     match (part, item) {
         (Part::Function(id), Some(Item::Function(function))) => name_of(*id, function),
@@ -72,9 +88,10 @@ pub fn name_of_part(show: &Show, part: &Part, versions: [Option<&Item>; 2]) -> S
         }
         (_, Some(Item::Widget(widget))) => caption_of(widget),
         (Part::Universe(id), _) => universe_name(show, *id),
-        (Part::Places(id), _) if show.fixtures.contains_key(id) => {
-            tr!("Place of {name}", name = show.fixtures[id].name)
+        (Part::Places(id), _) if let Some(name) = coming.fixture(show, *id) => {
+            tr!("Place of {name}", name)
         }
+        (Part::Layout(name), _) => tr!("Drawing of {name}", name),
         (part, _) => capital(&heard(&part.to_string())),
     }
 }
@@ -189,13 +206,38 @@ impl Differences {
 
 /// Both sides, as short as it can be. `before` is nothing if nobody knows that version.
 pub fn compare(lookup: &Lookup, before: Option<Option<&Item>>, after: Option<&Item>) -> [Side; 2] {
-    match (before, after) {
+    let mut sides = match (before, after) {
         (Some(Some(before)), Some(after)) => differences(lookup, before, after),
         (Some(None), Some(after)) => [Side::text(tr!("Not there")), summary(lookup, after)],
         (Some(Some(before)), None) => [summary(lookup, before), Side::text(tr!("Deleted"))],
         (None, Some(after)) => [Side::text(tr!("Not known")), summary(lookup, after)],
         (_, None) => [Side::text(tr!("Not known")), Side::text(tr!("Deleted"))],
+    };
+    if let Some(Item::Places(_)) = after.or(before.flatten()) {
+        // A lamp that has no place is still in the show.
+        let missing = || Side::text(tr!("Not on the stage"));
+        if after.is_none() {
+            sides[1] = missing();
+        } else if before == Some(None) {
+            sides[0] = missing();
+        }
     }
+    let changed = match (before.flatten(), after) {
+        (Some(Item::Layout(before)), Some(Item::Layout(after))) => changed_controls(before, after),
+        _ => BTreeSet::new(),
+    };
+    for (side, item) in sides.iter_mut().zip([before.flatten(), after]) {
+        if let Some(Item::Layout(layout)) = item {
+            let known = [&lookup.coming.profiles, &lookup.show.profiles];
+            let profile = known.into_iter().find_map(|all| all.get(&layout.profile));
+            side.drawing = profile.map(|profile| Drawing {
+                layout: layout.clone(),
+                profile: profile.clone(),
+                changed: changed.clone(),
+            });
+        }
+    }
+    sides
 }
 
 fn differences(lookup: &Lookup, before: &Item, after: &Item) -> [Side; 2] {
@@ -216,6 +258,10 @@ fn differences(lookup: &Lookup, before: &Item, after: &Item) -> [Side; 2] {
         }
         (Item::Group(before), Item::Group(after)) => of_groups(before, after, &mut all),
         (Item::Universe(before), Item::Universe(after)) => of_universes(before, after, &mut all),
+        (Item::Places(before), Item::Places(after)) => {
+            of_places(&lookup.show.stage, before, after, &mut all);
+        }
+        (Item::Layout(before), Item::Layout(after)) => of_layouts(before, after, &mut all),
         _ => all.rest(true),
     }
     all.sides()
@@ -232,7 +278,7 @@ fn colours(lookup: &Lookup, before: &Function, after: &Function) -> Option<[Side
     }
     let is_all = same == *after;
     let sides = [&old.values, &new.values]
-        .map(|values| Side { hint: hint_of_values(lookup.looks, values), text: String::new() });
+        .map(|values| Side { hint: hint_of_values(lookup.looks, values), ..Side::default() });
     // Two colours that look the same would hide the change.
     (is_all && sides.iter().all(Side::has_colours) && sides[0] != sides[1]).then_some(sides)
 }
@@ -386,7 +432,7 @@ fn backgrounds(before: &Widget, after: &Widget) -> Option<[Side; 2]> {
     let is_all = same == *after;
     is_all.then(|| {
         [colours.0, colours.1]
-            .map(|colour| Side { hint: Hint::Colours(vec![light(colour)]), text: String::new() })
+            .map(|colour| Side { hint: Hint::Colours(vec![light(colour)]), ..Side::default() })
     })
 }
 
@@ -556,6 +602,102 @@ fn of_universes(before: &Universe, after: &Universe, all: &mut Differences) {
     all.rest(told != *after);
 }
 
+/// Where the fixture itself is, as the 3D view says it, and not a copy or a single head of it.
+fn place_texts(plan: &StagePlan, places: &[Place]) -> Option<[(&'static str, String); 5]> {
+    let place = places.iter().find(|place| place.is_own())?;
+    let at = corner(plan, place, Vector::default());
+    let unit = if plan.is_in_feet { 0.3048 } else { 1.0 };
+    // To add 0 makes 0 of the -0 that a little less than it is rounded to.
+    let length = |metres: f32| {
+        let length = ((metres / unit * 1000.0).round() / 1000.0 + 0.0).to_string();
+        match plan.is_in_feet {
+            true => format!("{length} ft"),
+            false => format!("{length} m"),
+        }
+    };
+    let angle = |degrees: f32| format!("{}°", degrees.round() + 0.0);
+    let is_unknown = is_height_unknown(plan, place);
+    let height = if is_unknown { tr!("Not known").into() } else { length(at.y) };
+    Some([
+        (tr!("From the left"), length(at.x)),
+        (tr!("From the back"), length(at.z)),
+        (tr!("Height"), height),
+        (tr!("Turned"), angle(place.rotation[1])),
+        (tr!("Tilted"), angle(place.rotation[0])),
+    ])
+}
+
+fn of_places(plan: &StagePlan, before: &[Place], after: &[Place], all: &mut Differences) {
+    let texts = [before, after].map(|places| place_texts(plan, places));
+    if let [Some(old), Some(new)] = texts {
+        let is_moved_both_ways = old[0] != new[0] && old[1] != new[1];
+        let mut told = old.into_iter().zip(new).collect::<Vec<_>>();
+        if is_moved_both_ways {
+            let rest = told.split_off(2);
+            let [old, new] = [0, 1].map(|side| {
+                let text = |it: &((_, String), (_, String))| {
+                    if side == 0 { it.0.1.clone() } else { it.1.1.clone() }
+                };
+                format!("{}, {}", text(&told[0]), text(&told[1]))
+            });
+            all.add(tr!("From left, back"), old, new);
+            told = rest;
+        }
+        for ((what, old), (_, new)) in told {
+            all.add(what, old, new);
+        }
+    }
+    // What is told above, or is too little to be seen, may be different.
+    let rest = |places: &[Place]| -> Vec<Place> {
+        let told = |place: &Place| {
+            let mut place = place.clone();
+            if place.is_own() {
+                place.position = Default::default();
+                (place.rotation[0], place.rotation[1]) = (0.0, 0.0);
+            }
+            place
+        };
+        places.iter().map(told).collect()
+    };
+    all.rest(rest(before) != rest(after) || all.0.is_empty());
+}
+
+fn size_of_layout(layout: &ControllerLayout) -> String {
+    let [width, height] = layout.size;
+    format!("{width} × {height} mm")
+}
+
+/// Those that look different or are somewhere else, no matter how the file groups them.
+fn changed_controls(before: &ControllerLayout, after: &ControllerLayout) -> BTreeSet<u32> {
+    fn of(layout: &ControllerLayout) -> BTreeMap<u32, impl PartialEq> {
+        let looks = layout.placed().map(|place| {
+            let PlacedControl { channel, entry, index, at, size, shape } = place;
+            let paint = (&entry.colour, &entry.line, &entry.rim, &entry.lights);
+            (channel, (at, size, shape, paint, entry.on.get(index), entry.below.get(index)))
+        });
+        looks.collect()
+    }
+    let (before, after) = (of(before), of(after));
+    let all = before.keys().chain(after.keys()).copied();
+    all.filter(|channel| before.get(channel) != after.get(channel)).collect()
+}
+
+fn of_layouts(before: &ControllerLayout, after: &ControllerLayout, all: &mut Differences) {
+    all.add(tr!("Size"), size_of_layout(before), size_of_layout(after));
+    if before.controls != after.controls {
+        let count = |layout: &ControllerLayout| layout.placed().count();
+        if !all.add(tr!("Controls"), count(before), count(after)) {
+            let count = changed_controls(before, after).len();
+            let what = count!(count, "{count} control", "{count} controls");
+            all.changed(if count == 0 { tr!("Controls") } else { &what }, true);
+        }
+    }
+    let rest = |layout: &ControllerLayout| {
+        (layout.case.clone(), layout.text.clone(), layout.parts.clone())
+    };
+    all.changed(tr!("Case and print"), rest(before) != rest(after));
+}
+
 fn patches<'a>(patches: impl IntoIterator<Item = &'a Patch>) -> String {
     let names = patches.into_iter().map(|patch| {
         let device = patch.device.name.as_deref().map(device_name).unwrap_or_default();
@@ -584,7 +726,7 @@ fn summary(lookup: &Lookup, item: &Item) -> Side {
                 FunctionKind::Scene(scene) => hint_of_values(lookup.looks, &scene.values),
                 _ => Hint::Mixed,
             };
-            return Side { hint, text: format!("{kind}, {count}") };
+            return Side { hint, ..Side::text(format!("{kind}, {count}")) };
         }
         Item::Fixture(fixture) => format!("{}, {}", type_of(fixture), address_of(fixture)),
         Item::Widget(widget) => {
@@ -600,6 +742,21 @@ fn summary(lookup: &Lookup, item: &Item) -> Side {
         }
         Item::Universe(universe) if universe.outputs.is_empty() => tr!("No output").into(),
         Item::Universe(universe) => patches(&universe.outputs),
+        Item::Places(places) => {
+            let Some([left, back, rest @ ..]) = place_texts(&lookup.show.stage, places) else {
+                return Side::text(tr!("In the show"));
+            };
+            let position = (tr!("From left, back"), format!("{}, {}", left.1, back.1));
+            // A lamp that is not turned is the usual one.
+            let rest = rest.into_iter().filter(|(_, value)| value != "0°");
+            let texts = std::iter::once(position).chain(rest);
+            let texts = texts.map(|(what, value)| tr!("{what}: {value}", what, value));
+            texts.collect::<Vec<_>>().join(", ")
+        }
+        Item::Layout(layout) => {
+            let controls = count!(layout.placed().count(), "{count} control", "{count} controls");
+            format!("{}, {controls}", size_of_layout(layout))
+        }
         Item::Other => tr!("In the show").into(),
     };
     Side::text(text)
@@ -619,12 +776,14 @@ mod tests {
     use std::sync::Arc;
 
     use qlcrs_core::{
-        Area, Button, ButtonAction, Chaser, ChaserStep, Command, Control, DefKey, Feedback,
-        Fixture, FixtureDef, FixtureId, Function, FunctionId, FunctionKind, GenericMode, Scene,
-        Show, Speed, Style, Trigger, Widget, WidgetKind,
+        Area, Button, ButtonAction, Chaser, ChaserStep, Command, Control, ControlGrid,
+        ControllerLayout, DefKey, Feedback, Fixture, FixtureDef, FixtureId, Function, FunctionId,
+        FunctionKind, GenericMode, InputProfile, Place, Scene, Show, Speed, Style, Trigger, Widget,
+        WidgetKind,
     };
+    use serde_json::json;
 
-    use super::{Item, Lookup, compare, looks_of};
+    use super::{Coming, Item, Lookup, compare, looks_of};
 
     const LAMP: FixtureId = FixtureId(1);
 
@@ -664,7 +823,7 @@ mod tests {
 
     fn texts(before: Option<&Function>, after: Option<&Function>) -> [(bool, String); 2] {
         let show = show();
-        let lookup = Lookup { show: &show, looks: &looks_of(&show), coming: BTreeMap::new() };
+        let lookup = Lookup { show: &show, looks: &looks_of(&show), coming: Coming::default() };
         let item = |it: &Function| Item::Function(Box::new(it.clone()));
         let (before, after) = (before.map(item), after.map(item));
         compare(&lookup, Some(before.as_ref()), after.as_ref())
@@ -686,6 +845,70 @@ mod tests {
         // It looks the same.
         let [_, after] = texts(Some(&scene([255, 0, 0])), Some(&scene([255, 0, 9])));
         assert!(after.0 || after.1 == "Blue 1: 9", "{after:?}");
+    }
+
+    #[test]
+    fn a_place_is_told_as_the_stage_shows_it() {
+        let show = show();
+        let lookup = Lookup { show: &show, looks: &looks_of(&show), coming: Coming::default() };
+        let place = |position, rotation| {
+            Item::Places(vec![Place { position, rotation, ..Place::default() }])
+        };
+        let sides = |after: &Item| {
+            let before = place([1500.0, 2000.0, 0.0], [0.0; 3]);
+            compare(&lookup, Some(Some(&before)), Some(after)).map(|side| side.text)
+        };
+        let moved = place([1500.0, 2000.0, 3250.0], [30.0, 0.0, 0.0]);
+        let expected = ["Height: Not known, Tilted: 0°", "Height: 3.25 m, Tilted: 30°"];
+        assert_eq!(sides(&moved), expected);
+        let elsewhere = sides(&place([3000.0, 1250.0, 0.0], [0.0; 3]));
+        assert_eq!(elsewhere, ["From left, back: 1.5 m, 2 m", "From left, back: 3 m, 1.25 m"]);
+        let gone = compare(&lookup, Some(Some(&moved)), None).map(|side| side.text);
+        let told = "From left, back: 1.5 m, 2 m, Height: 3.25 m, Tilted: 30°";
+        assert_eq!(gone, [told, "Not on the stage"]);
+        // Less than the text says is still a change.
+        let bit = place([1500.01, 2000.0, 0.0], [0.0; 3]);
+        assert_eq!(sides(&bit)[1], "Other settings: changed");
+    }
+
+    #[test]
+    fn the_controls_that_differ_are_marked() {
+        let mut show = show();
+        let profile = InputProfile { model: "Pads".into(), ..InputProfile::default() };
+        show.profiles.insert(profile.name(), profile.clone().into());
+        let lookup = Lookup { show: &show, looks: &looks_of(&show), coming: Coming::default() };
+        let pads = |first: u32, grid: [u32; 2], at: [f32; 2]| {
+            let pads = json!({
+                "first": first, "grid": grid, "at": at, "every": [20, 20],
+                "shape": "round", "size": [8, 8],
+            });
+            serde_json::from_value::<ControlGrid>(pads).unwrap()
+        };
+        let layout = |controls: Vec<ControlGrid>| ControllerLayout {
+            profile: profile.name(),
+            size: [100.0, 50.0],
+            case: Default::default(),
+            text: Vec::new(),
+            parts: Vec::new(),
+            controls,
+        };
+        let sides = |after: &ControllerLayout| {
+            let before = Item::Layout(layout(vec![pads(0, [2, 1], [10.0, 10.0])]).into());
+            let after = Item::Layout(after.clone().into());
+            compare(&lookup, Some(Some(&before)), Some(&after))
+                .map(|side| (side.text, Vec::from_iter(side.drawing.unwrap().changed)))
+        };
+        let first = pads(0, [1, 1], [10.0, 10.0]);
+        let moved = layout(vec![first.clone(), pads(1, [1, 1], [35.0, 10.0])]);
+        let marked = vec![1];
+        let told = "1 control: changed".to_owned();
+        assert_eq!(sides(&moved), [(String::new(), marked.clone()), (told, marked)]);
+        // The same pads, only written down one by one.
+        let apart = layout(vec![first, pads(1, [1, 1], [30.0, 10.0])]);
+        assert_eq!(sides(&apart)[1], ("Controls: changed".into(), Vec::new()));
+        let mut wider = layout(vec![pads(0, [2, 1], [10.0, 10.0])]);
+        wider.case.corner = 9.0;
+        assert_eq!(sides(&wider)[1], ("Case and print: changed".into(), Vec::new()));
     }
 
     #[test]
@@ -758,7 +981,11 @@ mod tests {
         let flash = |on_top| ButtonAction::Flash { function, level: None, force: false, on_top };
         let show = show();
         let coming = [(FunctionId(25), "Amber".into())].into();
-        let lookup = Lookup { show: &show, looks: &looks_of(&show), coming };
+        let lookup = Lookup {
+            show: &show,
+            looks: &looks_of(&show),
+            coming: Coming { functions: coming, ..Coming::default() },
+        };
         let after = |before: Widget, after: Widget| {
             let items = [before, after].map(|widget| Item::Widget(Box::new(widget)));
             compare(&lookup, Some(Some(&items[0])), Some(&items[1]))[1].text.clone()

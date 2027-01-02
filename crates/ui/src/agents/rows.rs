@@ -8,8 +8,8 @@ use qlcrs_api::{AgentMode, ChangeRef, Snapshot, WaitReason};
 use qlcrs_core::{Command, FixtureId, Part, Scope, Show};
 
 use super::compare::{Lookup, Side, capital, compare, name_in_frame, name_of_part};
-use super::item::{Item, after, coming_functions};
-use super::ledger::{Does, Ledger, own_parts};
+use super::item::{Coming, Item, after};
+use super::ledger::{Does, Ledger, decided_with, own_parts};
 use qlcrs_language::{count, tr};
 
 use crate::console::names;
@@ -70,7 +70,7 @@ fn icon_of(part: &Part, item: Option<&Item>) -> Option<QlcIcon> {
         (Part::Fixture(_) | Part::Places(_), _) => QlcIcon::Fixture,
         (Part::Widget(_) | Part::InSpare(_) | Part::Spare | Part::Consoles, _) => QlcIcon::Console,
         (Part::Group(_), _) => QlcIcon::Group,
-        (Part::Universe(_), _) => QlcIcon::InputOutput,
+        (Part::Universe(_) | Part::Profile(_) | Part::Layout(_), _) => QlcIcon::InputOutput,
         _ => return None,
     })
 }
@@ -92,7 +92,7 @@ fn item_row(
             Some(Item::Widget(widget)) if matches!(part, Part::Widget(_)) => {
                 name_in_frame(lookup.show, widget)
             }
-            _ => name_of_part(lookup.show, part, versions),
+            _ => name_of_part(lookup.show, &lookup.coming, part, versions),
         }
         .into(),
         icon: icon_of(part, versions.into_iter().flatten().next()),
@@ -124,7 +124,7 @@ fn sum_of(items: &[ItemRow]) -> String {
 
 /// What waits, by task, and then what is made, the latest task first.
 pub fn rows(now: &Snapshot, ledger: &Ledger, looks: &BTreeMap<FixtureId, Look>) -> Vec<Row> {
-    let mut lookup = Lookup { show: &now.show, looks, coming: BTreeMap::new() };
+    let mut lookup = Lookup { show: &now.show, looks, coming: Coming::default() };
     let mut rows = Vec::new();
     let title = |number: u64, waiting, made, items: &[ItemRow]| {
         let name = now.agents.tasks.get(&number).map(|info| info.name.clone());
@@ -140,8 +140,8 @@ pub fn rows(now: &Snapshot, ledger: &Ledger, looks: &BTreeMap<FixtureId, Look>) 
         let (mut keys, mut items) = (BTreeSet::new(), Vec::new());
         for change in now.agents.waiting.iter().filter(|change| change.task == task) {
             let after = after(&now.show, change);
-            lookup.coming = coming_functions(change);
-            let own = own_parts(change);
+            lookup.coming = Coming::of(change);
+            let own = own_parts(&now.show, change);
             // What goes along stands below what can be chosen.
             let along = change.parts.difference(&own);
             for part in own.iter().chain(along) {
@@ -162,7 +162,7 @@ pub fn rows(now: &Snapshot, ledger: &Ledger, looks: &BTreeMap<FixtureId, Look>) 
         rows.push(title(task, Some(keys), 0, &items));
         rows.extend(in_order(items));
     }
-    lookup.coming.clear();
+    lookup.coming = Coming::default();
     let mut made = Vec::new();
     for (&task, info) in now.agents.tasks.iter().rev() {
         if !info.can_undo() {
@@ -217,9 +217,12 @@ pub fn shows_of(now: &Snapshot, ledger: &Ledger, task: u64, waits: bool) -> [Arc
 /// What was chosen, by change, as the engine wants it.
 pub fn by_change(now: &Snapshot, chosen: &BTreeSet<Key>) -> Vec<(ChangeRef, BTreeSet<Part>)> {
     let changes = now.agents.waiting.iter().map(|change| {
-        let own = own_parts(change).into_iter();
-        let parts = own.filter(|part| chosen.contains(&(change.id.number, part.clone())));
-        (change.id, parts.collect::<BTreeSet<_>>())
+        let parts = change.commands.iter().filter_map(Command::part);
+        let is_chosen = |part: &Part| {
+            let decided = decided_with(&now.show, change, part.clone());
+            chosen.contains(&(change.id.number, decided))
+        };
+        (change.id, parts.filter(is_chosen).collect::<BTreeSet<_>>())
     });
     changes.filter(|(_, parts)| !parts.is_empty()).collect()
 }
@@ -262,7 +265,7 @@ pub fn name_of_scope(show: &Show, scope: &Scope) -> String {
         Scope::Item(part) => part,
     };
     let item = Item::of(show, part);
-    name_of_part(show, part, [item.as_ref(), None])
+    name_of_part(show, &Coming::default(), part, [item.as_ref(), None])
 }
 
 pub fn names_of_scopes<'a>(show: &Show, scopes: impl IntoIterator<Item = &'a Scope>) -> String {
@@ -303,6 +306,7 @@ impl Ticks {
         for change in &now.agents.waiting {
             for command in &change.commands {
                 if let Some(part) = command.part() {
+                    let part = decided_with(&now.show, change, part);
                     next.entry((change.id.number, part)).or_default().push(command.clone());
                 }
             }

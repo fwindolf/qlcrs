@@ -1,5 +1,6 @@
 //! Each kind of item with the fields that an agent reads and writes. What [`read`] gives can be sent back.
 
+mod controller;
 mod fixture;
 mod fixture_type;
 mod function;
@@ -46,6 +47,7 @@ pub fn add(draft: &mut Draft, mut fields: Fields) -> Result<Part, String> {
         "group" => group::put(draft, None, fields)?,
         "palette" => palette::put(draft, None, fields)?,
         "universe" => universe::put(draft, None, fields)?,
+        "controller" => controller::put(draft, None, fields)?,
         kind if function::ADDABLE.contains(&kind) => function::add(draft, kind, fields)?,
         kind if widget::ADDABLE.contains(&kind) => widget::add(draft, kind, fields)?,
         kind => {
@@ -70,6 +72,7 @@ pub fn change(draft: &mut Draft, part: &Part, mut fields: Fields) -> Result<(), 
         Part::Group(id) => group::put(draft, Some(*id), fields)?,
         Part::Palette(id) => palette::put(draft, Some(*id), fields)?,
         Part::Universe(id) => universe::put(draft, Some(*id), fields)?,
+        Part::Layout(name) => controller::put(draft, Some(name), fields)?,
         Part::Function(id) => return function::change(draft, *id, fields),
         Part::Widget(id) => return widget::change(draft, *id, fields),
         _ => return Err(format!("An agent cannot change {part}.")),
@@ -85,6 +88,7 @@ pub fn delete(draft: &mut Draft, part: &Part) -> Result<(), String> {
         Part::Palette(id) => Command::RemovePalette(*id),
         Part::Function(id) => Command::RemoveFunction(*id),
         Part::Widget(id) => Command::RemoveWidget(*id),
+        Part::Layout(name) => Command::RemoveLayout(name.clone()),
         Part::Universe(id) => return universe::delete(draft, *id),
         _ => return Err(format!("An agent cannot delete {part}.")),
     };
@@ -96,10 +100,11 @@ pub fn read(show: &Show, part: &Part) -> Option<Value> {
     let kind = kind_of(show, part)?;
     let mut fields = match part {
         Part::Definition(key) => fixture_type::read(show.definitions.get(key)?),
-        Part::Fixture(id) => fixture::read(show, show.fixtures.get(id)?),
+        Part::Fixture(id) => fixture::read(show, *id)?,
         Part::Group(id) => group::read(show, show.groups.get(id)?),
         Part::Palette(id) => palette::read(show.palettes.get(id)?),
         Part::Universe(id) => universe::read(show, *id)?,
+        Part::Layout(name) => controller::read(show, name)?,
         Part::Function(id) => function::read(show, show.functions.get(id)?),
         Part::Widget(id) => widget::read(show, show.console.get(id)?),
         _ => return None,
@@ -110,7 +115,7 @@ pub fn read(show: &Show, part: &Part) -> Option<Value> {
     Some(fields)
 }
 
-/// What else helps to work with it: the channels and heads of a fixture, the lights of a controller.
+/// What else helps to work with it: the channels and heads of a fixture, the controls and lights of a controller.
 pub fn info(show: &Show, part: &Part) -> Option<Value> {
     match part {
         Part::Fixture(id) => Some(fixture::info(show, *id)),

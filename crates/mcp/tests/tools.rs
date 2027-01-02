@@ -10,12 +10,13 @@ use qlcrs_qlc::{Library, read_layout, read_profile};
 use serde_json::{Value, json};
 
 /// Other kinds need those before them.
-const KINDS: [&str; 21] = [
+const KINDS: [&str; 22] = [
     "fixture_type",
     "fixture",
     "group",
     "palette",
     "universe",
+    "controller",
     "scene",
     "collection",
     "chaser",
@@ -34,9 +35,20 @@ const KINDS: [&str; 21] = [
     "show",
 ];
 
+/// The controller of the example.
+const PADS: &str = r#"<InputProfile><Manufacturer>Maker</Manufacturer><Model>Pads</Model>
+    <Channel Number="0"><Name>Pad 1</Name><Type>Button</Type></Channel>
+    <Channel Number="1"><Name>Pad 2</Name><Type>Button</Type></Channel>
+    <Channel Number="2"><Name>Pad 3</Name><Type>Button</Type></Channel>
+    <Channel Number="3"><Name>Pad 4</Name><Type>Button</Type></Channel>
+    <Channel Number="4"><Name>Fader</Name><Type>Slider</Type></Channel></InputProfile>"#;
+
 #[test]
 fn each_example_works_and_reads_as_it_is_described() {
-    let (_user, mut agent) = start("examples");
+    let (mut user, mut agent) = start("examples");
+    let profile = Command::PutProfile(read_profile(PADS).unwrap().into());
+    user.edit(vec![profile]);
+    agent.catch_up();
     let kinds = agent.call("describe", json!({}))["kinds"].clone();
     assert_eq!(kinds.as_array().unwrap().len(), KINDS.len() + 1, "{kinds}");
     for kind in KINDS {

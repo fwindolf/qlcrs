@@ -16,7 +16,7 @@ pub use camera::{Camera, Ray, Side};
 pub use measure::{Aim, ENOUGH, Found, measure};
 pub use model::{Model, Opening, Usual, sane};
 pub use picture::{Beam, Body, Scene, draw};
-pub use pose::{Pose, corner, put_corner, stage_size};
+pub use pose::{Pose, corner, is_height_unknown, put_corner, stage_size};
 pub use scan::{Fit, Scan, ScanPicture, crossing};
 pub use solid::{Part, Shape, Solid};
 pub use vector::Vector;

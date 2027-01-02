@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use qlcrs_api::{AgentState, Event, Snapshot};
-use qlcrs_core::{Command, Part};
+use qlcrs_api::{AgentState, Event, Snapshot, WaitingChange};
+use qlcrs_core::{Command, Part, Show};
 
 use super::item::{Item, removes};
 
@@ -173,11 +173,23 @@ impl Ledger {
 }
 
 /// How many things wait for the user.
-pub fn waiting_count(agents: &AgentState) -> usize {
-    agents.waiting.iter().map(|change| own_parts(change).len()).sum()
+pub fn waiting_count(now: &Snapshot) -> usize {
+    now.agents.waiting.iter().map(|change| own_parts(&now.show, change).len()).sum()
 }
 
 /// What can be decided by itself. The rest of a change goes along with it.
-pub fn own_parts(change: &qlcrs_api::WaitingChange) -> BTreeSet<Part> {
-    change.commands.iter().filter_map(|command| command.part()).collect()
+pub fn own_parts(show: &Show, change: &WaitingChange) -> BTreeSet<Part> {
+    let parts = change.commands.iter().filter_map(Command::part);
+    parts.map(|part| decided_with(show, change, part)).collect()
+}
+
+/// The part that is decided together with this one, which is mostly itself. A new fixture has to be there before
+/// its place.
+pub fn decided_with(show: &Show, change: &WaitingChange, part: Part) -> Part {
+    let Part::Places(id) = part else { return part };
+    let is_put = |command: &Command| matches!(command, Command::PutFixture(new, _) if *new == id);
+    match !show.fixtures.contains_key(&id) && change.commands.iter().any(is_put) {
+        true => Part::Fixture(id),
+        false => part,
+    }
 }

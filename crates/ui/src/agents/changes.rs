@@ -32,6 +32,7 @@ use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::monitor::GoBack;
 use crate::session::{Session, Status};
+use crate::shared::controller::{ControlLook, controller, shows_layouts};
 use crate::shared::function_rows::hint_sign;
 use crate::shared::look::Look;
 use crate::shared::parts::empty;
@@ -49,6 +50,9 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(main_key!("shift-z"), Redo, Some(CONTEXT)),
     ]
 }
+
+/// A controller that is shown under the mouse.
+const DRAWING: Size<Pixels> = size(px(400.0), px(300.0));
 
 /// Goes to a function or a widget in the main window.
 type Open = Rc<dyn Fn(Part, &mut App)>;
@@ -399,8 +403,12 @@ impl Changes {
             .border_b_1()
             .border_color(colours(cx).line)
             .child(first)
-            .child(side(("before", index), before, cx).w(COLUMN).text_color(colours(cx).ink_muted))
-            .child(side(("after", index), after, cx).w(COLUMN))
+            .child(
+                side(("before", index), &item.sides, 0, cx)
+                    .w(COLUMN)
+                    .text_color(colours(cx).ink_muted),
+            )
+            .child(side(("after", index), &item.sides, 1, cx).w(COLUMN))
             .child(div().w(sizes(cx).control_sm).flex_shrink_0().children(show))
     }
 
@@ -552,21 +560,63 @@ fn heading(text: &'static str) -> Div {
     div().text_lg().font_semibold().child(text)
 }
 
-/// A colour where there is one, and otherwise words.
-pub fn side(id: impl Into<ElementId>, side: &Side, cx: &App) -> Stateful<Div> {
-    let text = SharedString::from(side.text.clone());
+/// One of the two sides: a colour where there is one, and otherwise words. Under the mouse it shows both.
+pub fn side(id: impl Into<ElementId>, sides: &[Side; 2], index: usize, cx: &App) -> Stateful<Div> {
+    let side = &sides[index];
     let sign = hint_sign(&side.hint, cx).filter(|_| side.has_colours());
-    let has_text = !text.is_empty();
+    let has_drawing = shows_layouts(cx) && sides.iter().any(|side| side.drawing.is_some());
+    let has_picture = has_drawing && side.drawing.is_some();
+    let has_text = sides.iter().any(|side| !side.text.is_empty());
+    let both = Rc::new(sides.clone());
     h_flex()
         .id(id)
         .min_w_0()
         .gap_2()
         .text_sm()
         .children(sign)
-        .child(div().min_w_0().truncate().child(text.clone()))
-        .when(has_text, |line| {
-            line.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        .when(has_picture, |line| line.child(Icon::new(IconName::Eye).small().flex_shrink_0()))
+        .child(div().min_w_0().truncate().child(SharedString::from(side.text.clone())))
+        .when(has_text || has_drawing, |line| {
+            line.tooltip(move |window, cx| {
+                let both = both.clone();
+                let most = picture_size(window, &both);
+                Tooltip::element(move |_, cx| both_sides(&both, most, has_drawing, cx))
+                    .build(window, cx)
+            })
         })
+}
+
+/// So that the pictures of both sides fit into the window.
+fn picture_size(window: &Window, sides: &[Side; 2]) -> Size<Pixels> {
+    let count = sides.iter().filter(|side| side.drawing.is_some()).count().max(1);
+    let room = window.viewport_size();
+    let width = (room.width - px(64.0)) / count as f32;
+    size(width.min(DRAWING.width), (room.height - px(112.0)).min(DRAWING.height))
+}
+
+fn both_sides(sides: &[Side; 2], most: Size<Pixels>, has_drawing: bool, cx: &App) -> Div {
+    let titles = [tr!("Before"), tr!("After")];
+    let sides = sides.iter().zip(titles).enumerate().map(|(index, (side, title))| {
+        let drawing = side.drawing.as_ref().filter(|_| has_drawing).map(|drawing| {
+            let look = |channel| ControlLook {
+                is_used: drawing.changed.contains(&channel),
+                ..ControlLook::default()
+            };
+            let id = format!("drawing-{index}");
+            controller(&id, &drawing.layout, &drawing.profile, most, &look, cx)
+        });
+        let title = div().text_color(colours(cx).ink_muted).child(title);
+        // The picture takes what room it gets.
+        let width = side.drawing.as_ref().filter(|_| has_drawing).map(|drawing| {
+            let [width, height] = drawing.layout.size;
+            most.width.min(most.height * (width / height))
+        });
+        // Also without words, so that both pictures start at the same height.
+        let text = div().min_h(rems(1.25)).child(side.text.clone());
+        let column = v_flex().gap_1().max_w(DRAWING.width).child(title).child(text);
+        column.when_some(width, |column, width| column.w(width)).children(drawing)
+    });
+    h_flex().items_start().gap_4().children(sides)
 }
 
 impl Render for Changes {

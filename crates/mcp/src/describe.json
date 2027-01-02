@@ -90,7 +90,8 @@
       "type": "\"Manufacturer/Model\", from the show or the library.",
       "mode": "One of the type.",
       "universe": "From 1. Without it, a new fixture goes to the first free place.",
-      "address": "From 1. Without it, a new fixture goes to the first free place of the universe."
+      "address": "From 1. Without it, a new fixture goes to the first free place of the universe.",
+      "place": "Where it stands, in the 2D and 3D view: {from_left, from_back, height, turned, tilted}. The first three are metres from the corner of the stage at the back on the left, on the floor, to the same corner of the fixture. `turned` and `tilted` are degrees; with 0 it hangs with its light downwards. A height that is not there is unknown. Empty text: not on the stage."
     },
     "example": [
       {
@@ -98,7 +99,13 @@
           "kind": "fixture",
           "name": "PAR 1",
           "type": "Acme/PAR 4",
-          "mode": "5 channels"
+          "mode": "5 channels",
+          "place": {
+            "from_left": 1.5,
+            "from_back": 2,
+            "height": 3.5,
+            "tilted": 30
+          }
         }
       },
       {
@@ -180,6 +187,63 @@
       }
     ],
     "note": "A new universe comes after the last one, and only the last one can be deleted. Universes always wait for the user."
+  },
+  "controller": {
+    "fields": {
+      "profile": "Name of the input profile. A universe has to use it already. It cannot change later.",
+      "size": "[width, height] in millimetres, seen from above. All lengths are millimetres from the top left corner, always width before height.",
+      "controls": "List of {first, grid, next, at, every, shape, size, colour, line, rim, on, below, lights}. Each is one control, or a grid of equal ones. `first` is the channel at the top left of the grid, but counted from 0: one less than the `channel` that `get` on the universe lists. `grid` is [columns, rows]. `next` is how much the channel grows one column to the right and one row below, usually [1, 0]. `at` is the middle of the first one, `every` the distance to the next [right, below]. `shape` is rectangle, round, fader or knob. `size` is that of each. `colour`, `line` (mark on a handle) and `rim` are colours. `on` and `below` are lists of printed labels, row by row. `lights` is a list of {value, name, colour} if it can show less than the profile says, and [] if it has no light.",
+      "case": "{colour, sides, corner}: `sides` is the colour of strips at the left and right, `corner` how round it is in millimetres.",
+      "text": "What is printed on the case: list of {text, at, height, align, weight}. `align` is left, middle or right.",
+      "parts": "What does nothing, such as a display: list of {at, size, colour, round}. `at` is its middle."
+    },
+    "example": [
+      {
+        "add": {
+          "kind": "controller",
+          "profile": "Maker Pads",
+          "size": [
+            120,
+            60
+          ],
+          "controls": [
+            {
+              "first": 0,
+              "grid": [
+                4,
+                1
+              ],
+              "at": [
+                20,
+                30
+              ],
+              "every": [
+                20,
+                20
+              ],
+              "shape": "rectangle",
+              "size": [
+                16,
+                14
+              ]
+            },
+            {
+              "first": 4,
+              "at": [
+                105,
+                30
+              ],
+              "shape": "fader",
+              "size": [
+                10,
+                45
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "note": "A drawing for the windows. Every channel of the profile needs a place, and the answer names each mistake. Use measures from a manual or photo, and tell the user which ones you guessed. Controllers always wait for the user."
   },
   "scene": {
     "fields": {

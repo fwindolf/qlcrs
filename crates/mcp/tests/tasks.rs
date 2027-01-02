@@ -5,6 +5,7 @@ mod common;
 use common::*;
 use qlcrs_api::{AgentMode, Request, WaitingChange};
 use qlcrs_core::*;
+use qlcrs_qlc::{Library, read_look, read_profile};
 use serde_json::{Value, json};
 
 const WARM: FunctionId = FunctionId(3);
@@ -541,4 +542,176 @@ fn effects_for_lamps_come_as_one_change() {
     let mut wrong = wanted;
     wrong["groups"] = json!({ "First": ["Nowhere"] });
     assert!(agent.fail("build_effects", wrong).contains("Nowhere"));
+}
+
+/// A fixture type for the library.
+fn bar() -> FixtureDef {
+    FixtureDef {
+        manufacturer: "Maker".into(),
+        model: "Bar".into(),
+        kind: "Dimmer".into(),
+        channels: vec![ChannelDef { name: "Dimmer".into(), ..ChannelDef::default() }],
+        modes: vec![FixtureMode { name: "One".into(), channels: vec![0], ..Default::default() }],
+        ..FixtureDef::default()
+    }
+}
+
+#[test]
+fn a_lamp_is_put_on_the_stage_and_moved() {
+    let mut library = Library::default();
+    library.add(bar());
+    let (mut user, mut agent) = start_with("places", library);
+    let place = json!({ "from_left": 1.5, "from_back": 2.0, "height": 3.25, "tilted": 30 });
+    let lamp = json!({ "add": {
+        "kind": "fixture", "name": "Hanging", "type": "Maker/Bar", "mode": "One", "place": place,
+    }});
+    let answer = agent.call("edit", json!({ "new_task": "Hang it", "operations": [lamp] }));
+    assert_eq!(answer["waiting"], 0, "{answer}");
+    let read = |agent: &mut Agent| {
+        let got = agent.call("get", json!({ "items": ["Hanging"] }));
+        got["items"][0]["fields"]["place"].clone()
+    };
+    let got = read(&mut agent);
+    for field in ["from_left", "from_back", "height", "tilted"] {
+        assert_eq!(got[field].as_f64(), place[field].as_f64(), "{got}");
+    }
+    // What is not named stays.
+    let step = |place: Value| json!([{ "change": "Hanging", "to": { "place": place } }]);
+    let higher = json!({ "task": answer["task"], "operations": step(json!({ "height": 4 })) });
+    agent.call("edit", higher);
+    let got = read(&mut agent);
+    assert_eq!((got["height"].as_f64(), got["from_left"].as_f64()), (Some(4.0), Some(1.5)));
+
+    // To give a place to a lamp of the user does not change the lamp, but the user decides.
+    let old = json!({ "change": "Dimmers", "to": { "place": { "from_left": 1, "from_back": 1 } } });
+    let tried = json!({ "task": answer["task"], "dry_run": true, "operations": [old] });
+    let tried = agent.call("edit", tried);
+    assert_eq!(texts(&tried["would_change"]), ["the place of fixture 1"]);
+    assert_eq!(tried["would_wait"].as_array().map(Vec::len), Some(1), "{tried}");
+
+    // What the user has locked stays where it is.
+    user.until(|now| now.show.places.values().flatten().any(|it| it.position[2] == 4000.0));
+    let show = user.now().show.clone();
+    let (&id, _) = show.fixtures.iter().find(|(_, it)| it.name == "Hanging").unwrap();
+    let mut places = show.places[&id].clone();
+    places[0].is_locked = true;
+    user.edit(vec![Command::PutPlaces(id, places)]);
+    agent.catch_up();
+    let away = json!({ "new_task": "Take it down", "operations": step(json!("")) });
+    let error = agent.fail("edit", away);
+    assert!(error.contains("locked"), "{error}");
+}
+
+#[test]
+fn what_is_read_of_a_place_can_be_sent_back() {
+    let (mut user, mut agent) = start("places_back");
+    let show = user.now().show.clone();
+    let (&id, _) = show.fixtures.iter().find(|(_, it)| it.name == "Dimmers").unwrap();
+    let place = Place {
+        position: [1234.5678, 2000.0, 0.0],
+        rotation: [33.333_332, 0.0, 0.0],
+        ..Place::default()
+    };
+    let put = |is_locked| vec![Command::PutPlaces(id, vec![Place { is_locked, ..place.clone() }])];
+    user.edit(put(true));
+    agent.catch_up();
+    let got = agent.call("get", json!({ "items": ["Dimmers"] }));
+    let back = &got["items"][0]["fields"]["place"];
+    assert!(back.get("height").is_none(), "{back}");
+    let edit = |to: Value| json!({ "new_task": "Move it", "operations": [{ "change": "Dimmers", "to": to }] });
+    agent.call("edit", edit(json!({ "name": "Front", "place": back })));
+    let reject = |user: &mut User| {
+        let WaitingChange { id, parts, commands, .. } = user.waiting();
+        user.ask(Request::RejectChange { change: id, parts }).unwrap();
+        user.until(|now| now.agents.waiting.is_empty());
+        commands
+    };
+    assert!(matches!(&reject(&mut user)[..], [Command::PutFixture(..)]));
+    agent.catch_up();
+    let error = agent.fail("edit", edit(json!({ "place": { "height": 2 } })));
+    assert!(error.contains("locked"), "{error}");
+
+    // The stage shows a lamp of unknown height at its top, here 3 m. To say so is a change.
+    user.edit(put(false));
+    agent.catch_up();
+    for (fields, height) in [(json!({ "from_left": 2 }), 0.0), (json!({ "height": 3 }), 3000.0)] {
+        agent.call("edit", edit(json!({ "place": fields })));
+        let commands = reject(&mut user);
+        agent.catch_up();
+        let [Command::PutPlaces(_, places)] = &commands[..] else { panic!("{commands:?}") };
+        assert_eq!(places[0].position[2], height);
+    }
+}
+
+#[test]
+fn a_fixture_gets_another_type_and_a_place_at_once() {
+    let mut other = bar();
+    other.model = "Other".into();
+    let mut library = Library::default();
+    library.add(bar());
+    library.add(other);
+    let (mut user, mut agent) = start_with("types", library);
+    let add = json!({ "kind": "fixture", "name": "Bar 1", "type": "Maker/Bar", "mode": "One" });
+    agent.call("edit", json!({ "new_task": "A bar", "operations": [{ "add": add }] }));
+    let place = json!({ "from_left": 1, "from_back": 1 });
+    for (wanted, place) in [("Maker/Other", None), ("Maker/Bar", Some(place))] {
+        let mut to = json!({ "type": wanted });
+        if let Some(place) = place {
+            to["place"] = place;
+        }
+        let step = json!({ "change": "Bar 1", "to": to });
+        agent.call("edit", json!({ "new_task": wanted, "operations": [step] }));
+        user.until(|now| {
+            now.show.fixtures.values().any(|it| it.name == "Bar 1" && it.def.0 == wanted)
+        });
+    }
+}
+
+#[test]
+fn a_new_type_brings_its_look_along() {
+    let (mut library, lamp) = (Library::default(), bar());
+    let key = DefKey::of(&lamp);
+    library.add(lamp);
+    let look = r#"{ "maker": "Maker", "model": "Bar", "case": [{ "box": [400, 300, 90] }] }"#;
+    library.add_look(read_look(look).unwrap());
+    let (mut user, mut agent) = start_with("looks", library);
+    let add = json!({ "kind": "fixture", "name": "Bar 1", "type": "Maker/Bar", "mode": "One" });
+    agent.call("edit", json!({ "new_task": "A bar", "operations": [{ "add": add }] }));
+    user.until(|now| now.show.looks.contains_key(&key));
+}
+
+#[test]
+fn a_drawing_with_mistakes_is_refused_with_all_of_them() {
+    let (mut user, mut agent) = start("drawing");
+    let profile = r#"<InputProfile><Manufacturer>Maker</Manufacturer><Model>Two</Model>
+        <Channel Number="0"><Name>Pad</Name><Type>Button</Type></Channel>
+        <Channel Number="1"><Name>Fader</Name><Type>Slider</Type></Channel></InputProfile>"#;
+    user.edit(vec![Command::PutProfile(read_profile(profile).unwrap().into())]);
+    agent.catch_up();
+    let pad = json!({ "first": 0, "at": [10, 10], "shape": "round", "size": [8, 8] });
+    let fader = json!({ "first": 1, "at": [40, 20], "shape": "fader", "size": [8, 30] });
+    let wrong = json!({ "first": 7, "at": [30, 30], "shape": "round", "size": [8, 8] });
+    let add = |controls: Value| {
+        let drawing = json!({
+            "kind": "controller", "profile": "Maker Two", "size": [60, 40], "controls": controls,
+        });
+        json!({ "new_task": "Draw it", "operations": [{ "add": drawing }] })
+    };
+    let error = agent.fail("edit", add(json!([pad, wrong])));
+    for mistake in ["Channel 7 is not in", "Channel 1 has no place"] {
+        assert!(error.contains(mistake), "{error}");
+    }
+    // Controllers wait for the user.
+    let answer = agent.call("edit", add(json!([pad, fader])));
+    assert_eq!(answer["waiting"], 1, "{answer}");
+    let change = user.waiting();
+    let parts = change.parts;
+    user.ask(Request::AcceptChange { change: change.id, parts, always: false }).unwrap();
+    user.until(|now| now.show.layouts.contains_key("Maker Two"));
+    agent.catch_up();
+    let wider = json!([{ "change": "controller:Maker Two", "to": { "size": [70, 40] } }]);
+    agent.call("edit", json!({ "task": answer["task"], "operations": wider }));
+    let commands = user.waiting().commands;
+    let Some(Command::PutLayout(layout)) = commands.first() else { panic!("{commands:?}") };
+    assert_eq!((layout.size, layout.controls.len()), ([70.0, 40.0], 2));
 }

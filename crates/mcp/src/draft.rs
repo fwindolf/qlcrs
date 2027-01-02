@@ -199,6 +199,11 @@ impl<'a> Draft<'a> {
         }
     }
 
+    /// Something from the library of this computer. Fails if it is not there.
+    pub fn library_item(&mut self, key: LibraryKey) -> Result<LibraryItem, String> {
+        self.link.library_item(key)
+    }
+
     /// Puts what this name means from the library into the show, unless it is there.
     pub fn take_from_library(&mut self, key: LibraryKey) -> Result<(), String> {
         let is_there = match &key {

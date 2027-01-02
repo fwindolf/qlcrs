@@ -9,8 +9,8 @@ use qlcrs_api::{
     Request, Right, TaskRef,
 };
 use qlcrs_core::{
-    Command, FixtureId, Function, FunctionId, LiveAction, Part, Scope, SpareConsole, Universe,
-    Widget, WidgetId, WidgetKind,
+    Command, FixtureId, Function, FunctionId, LiveAction, Part, Place, Scope, SpareConsole,
+    Universe, Widget, WidgetId, WidgetKind,
 };
 
 use super::compare::looks_of;
@@ -219,6 +219,40 @@ fn only_what_is_ticked_is_accepted(cx: &mut TestAppContext) {
     changes.click("reject", cx);
     screen.wait(cx, |session| session.now().agents.waiting.is_empty());
     assert_eq!(name(&screen, LOOP, cx), "Loop");
+}
+
+#[gpui_kit::test]
+fn a_new_lamp_is_accepted_with_its_place(cx: &mut TestAppContext) {
+    let (screen, mut agent) = with_agent("lamp-and-place", cx);
+    screen.session.update(cx, |session, cx| {
+        session.ask(Request::SetAgentMode(AgentMode::AskAlways), cx);
+    });
+    screen.wait(cx, |session| session.now().agents.mode == AgentMode::AskAlways);
+    let new = FixtureId(900);
+    let mut lamp = agent.mirror.now.show.fixtures[&DIMMERS].clone();
+    (lamp.name, lamp.universe) = ("Blinder".into(), 3);
+    let places = vec![Place::default()];
+    let task = agent.start(vec![Command::PutFixture(new, lamp), Command::PutPlaces(new, places)]);
+    screen.wait(cx, |session| !session.now().agents.waiting.is_empty());
+    let window = review(&screen, cx);
+    let place = label_of(&window, row("waiting", task, Part::Places(new)), cx).unwrap();
+    assert!(place.starts_with("Place of Blinder"), "{place}");
+    // Nobody has seen yet where the agent puts it now.
+    let moved = Place { position: [9000.0, 0.0, 0.0], ..Place::default() };
+    agent.work(TaskRef::Known(task), vec![Command::PutPlaces(new, vec![moved])]).unwrap();
+    screen.settle(cx);
+    window.click("accept", cx);
+    screen.settle(cx);
+    assert!(!screen.session.read_with(cx, |it, _| it.now().agents.waiting.is_empty()));
+
+    // One tick for both.
+    window.click("tick-1-fixture 900", cx);
+    window.click("accept", cx);
+    screen.wait(cx, |session| session.now().agents.waiting.is_empty());
+    screen.wait(cx, |session| {
+        let show = &session.now().show;
+        show.fixtures.contains_key(&new) && show.places.contains_key(&new)
+    });
 }
 
 #[gpui_kit::test]

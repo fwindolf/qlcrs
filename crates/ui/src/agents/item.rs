@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use qlcrs_api::WaitingChange;
 use qlcrs_core::{
-    Command, Fixture, FixtureGroup, Function, FunctionId, Part, Show, Universe, Widget,
+    Command, ControllerLayout, Fixture, FixtureGroup, FixtureId, Function, FunctionId,
+    InputProfile, Part, Place, Show, Universe, Widget,
 };
 
 use crate::shared::function_tree::name_of;
@@ -17,6 +18,8 @@ pub enum Item {
     Widget(Box<Widget>),
     Group(Box<FixtureGroup>),
     Universe(Box<Universe>),
+    Places(Vec<Place>),
+    Layout(Arc<ControllerLayout>),
     /// Nothing that is told in detail.
     Other,
 }
@@ -42,6 +45,8 @@ impl Item {
             Part::Universe(id) => {
                 show.universes.get(id).map(|it| Self::Universe(Box::new(it.clone())))
             }
+            Part::Places(id) => show.places.get(id).cloned().map(Self::Places),
+            Part::Layout(name) => show.layouts.get(name).cloned().map(Self::Layout),
             other => show.has(other).then_some(Self::Other),
         }
     }
@@ -56,6 +61,8 @@ impl Item {
             Command::PutGroup(_, it) => Self::Group(Box::new(it.clone())),
             Command::PutUniverse(_, it) => Self::Universe(Box::new(it.clone())),
             command if removes(command) => return Some(None),
+            Command::PutPlaces(_, it) => Self::Places(it.clone()),
+            Command::PutLayout(it) => Self::Layout(it.clone()),
             Command::SetSceneChannel { .. } => return None,
             _ => Self::Other,
         }))
@@ -67,6 +74,9 @@ pub fn removes(command: &Command) -> bool {
         Command::InSpare(command) => command,
         command => command,
     };
+    if let Command::PutPlaces(_, places) = command {
+        return places.is_empty();
+    }
     matches!(
         command,
         Command::RemoveDefinition(_)
@@ -109,11 +119,38 @@ pub fn after(show: &Arc<Show>, change: &WaitingChange) -> BTreeMap<Part, Option<
     change.parts.iter().map(|part| (part.clone(), Item::of(&whole, part))).collect()
 }
 
-/// The names of the functions that a waiting change adds or renames.
-pub fn coming_functions(change: &WaitingChange) -> BTreeMap<FunctionId, String> {
-    let names = change.commands.iter().filter_map(|command| match command {
-        Command::PutFunction(id, function) => Some((*id, name_of(*id, function))),
-        _ => None,
-    });
-    names.collect()
+/// What a waiting change brings that other parts of it name.
+#[derive(Default)]
+pub struct Coming {
+    /// The names of the functions that it adds or renames.
+    pub functions: BTreeMap<FunctionId, String>,
+    pub fixtures: BTreeMap<FixtureId, String>,
+    /// Controllers by their names.
+    pub profiles: BTreeMap<String, Arc<InputProfile>>,
+}
+
+impl Coming {
+    pub fn of(change: &WaitingChange) -> Self {
+        let mut coming = Self::default();
+        for command in &change.commands {
+            match command {
+                Command::PutFunction(id, function) => {
+                    coming.functions.insert(*id, name_of(*id, function));
+                }
+                Command::PutFixture(id, fixture) => {
+                    coming.fixtures.insert(*id, fixture.name.clone());
+                }
+                Command::PutProfile(profile) => {
+                    coming.profiles.insert(profile.name(), profile.clone());
+                }
+                _ => {}
+            }
+        }
+        coming
+    }
+
+    pub fn fixture<'a>(&'a self, show: &'a Show, id: FixtureId) -> Option<&'a str> {
+        let known = || show.fixtures.get(&id).map(|fixture| &fixture.name);
+        self.fixtures.get(&id).or_else(known).map(String::as_str)
+    }
 }

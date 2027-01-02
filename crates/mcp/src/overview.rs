@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use qlcrs_api::{AdapterState, AgentMode, Connection, ConnectionState, Snapshot};
 use qlcrs_core::{Part, Scope, Show};
+use qlcrs_stage::stage_size;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -9,6 +10,7 @@ use crate::items::Fields;
 use crate::link::Link;
 use crate::names::{Kind, Label, kind_of};
 use crate::values::parse;
+use crate::values::to_thousandth;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +29,7 @@ pub fn show_overview(link: &mut Link, arguments: Fields) -> Result<Value, String
     let folders: BTreeSet<_> = show.functions.values().map(|it| &it.folder).collect();
     let folders: Vec<_> = folders.into_iter().filter(|folder| !folder.is_empty()).collect();
     let label = |id| Label(show, &Part::Function(id)).to_string();
+    let stage = stage_size(&show.stage);
     let project = now.project.as_ref().and_then(|path| path.file_name());
     Ok(json!({
         "project": project.map(|name| name.to_string_lossy()),
@@ -34,6 +37,11 @@ pub fn show_overview(link: &mut Link, arguments: Fields) -> Result<Value, String
         "counts": BTreeMap::from_iter(counts),
         "folders": folders,
         "universes": show.universe_range().map(|id| universe(now, id)).collect::<Vec<_>>(),
+        "stage_in_metres": {
+            "width": to_thousandth(stage.x),
+            "depth": to_thousandth(stage.z),
+            "height": to_thousandth(stage.y),
+        },
         "startup": show.startup.map(label),
         "second_console": show.spare.as_ref().map(|_| {
             "It is not in use. You see its widgets as users of other items, but cannot change them."
@@ -51,7 +59,7 @@ pub fn show_overview(link: &mut Link, arguments: Fields) -> Result<Value, String
                                           Your own items you can change at once.",
                 AgentMode::HandsOff => "Changes happen at once.",
             },
-            "always": "Changes of universes wait for the user, and so does everything while the \
+            "always": "Changes of universes and controllers wait for the user, and so does everything while the \
                        show is operated.",
             "released_by_the_user": scopes(show, &agents.released),
             "locked_by_the_user": scopes(show, &show.locks),

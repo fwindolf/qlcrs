@@ -89,6 +89,11 @@ pub struct Place {
 impl Eq for Place {}
 
 impl Place {
+    /// Of the fixture itself, and not of a copy or a single head.
+    pub fn is_own(&self) -> bool {
+        self.head == 0 && self.copy == 0
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
         self.position.iter().chain(&self.rotation).all(|number| number.is_finite())
             && self.gel.is_none_or(|colour| colour <= 0xff_ffff)

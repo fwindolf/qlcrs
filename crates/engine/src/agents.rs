@@ -259,8 +259,13 @@ impl Agents {
 
     /// Whether an agent has to ask before it changes the part.
     fn is_users(&self, show: &Show, part: &Part) -> bool {
-        show.has(part)
-            && !self.made.contains(part)
+        // A fixture without a place has one to get, which is for its owner to say.
+        let owner = match part {
+            Part::Places(id) if !show.has(part) => &Part::Fixture(*id),
+            _ => part,
+        };
+        show.has(owner)
+            && !self.made.contains(owner)
             && !self.state.released.iter().any(|scope| scope.contains(show, part))
     }
 

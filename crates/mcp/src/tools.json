@@ -18,7 +18,7 @@
   {
     "name": "find",
     "title": "Find items",
-    "description": "Lists items of the show, 100 at once: fixtures, fixture types, groups, palettes, functions, widgets and universes. Of widgets, it also tells the place, function and input. With `library`, it lists fixture types, patterns and input profiles of this computer instead.",
+    "description": "Lists items of the show, 100 at once: fixtures, fixture types, groups, palettes, functions, widgets, universes and drawn controllers. Of widgets, it also tells the place, function and input. With `library`, it lists fixture types, patterns and input profiles of this computer instead.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -64,7 +64,7 @@
   {
     "name": "get",
     "title": "Get items",
-    "description": "All fields of items, as `edit` takes them, and what uses them. Of a function or widget also what it does: for which lamps, what it sets (dimmer, colour, position, movement, beam), and its colours. Of a fixture also its channels and heads, of a universe the colours that its controller can show, and of a script what its numbers stand for and which lines do not work.",
+    "description": "All fields of items, as `edit` takes them, and what uses them. Of a function or widget also what it does: for which lamps, what it sets (dimmer, colour, position, movement, beam), and its colours. Of a fixture also its channels and heads, of a universe the controls of its controller and the colours that they can show, and of a script what its numbers stand for and which lines do not work.",
     "inputSchema": {
       "type": "object",
       "properties": {

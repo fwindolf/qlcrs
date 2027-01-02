@@ -14,7 +14,7 @@ use qlcrs_language::tr;
 
 use super::changes::side;
 use super::compare::{Lookup, Side, compare, looks_of};
-use super::item::{Item, after, coming_functions};
+use super::item::{Coming, Item, after};
 use super::ledger::{Does, Mark, own_parts};
 use super::mark_sign;
 use crate::session::{Session, Status};
@@ -40,7 +40,11 @@ impl Band {
         let now = session.now();
         let change = open.and_then(|id| {
             let mut waiting = now.agents.waiting.iter();
-            Some((id, waiting.find(|change| own_parts(change).contains(&Part::Function(id)))?))
+            Some((
+                id,
+                waiting
+                    .find(|change| own_parts(&now.show, change).contains(&Part::Function(id)))?,
+            ))
         });
         let of = change.map(|(id, change)| (id, session.version(), change.id));
         if of == self.of {
@@ -52,7 +56,7 @@ impl Band {
             let before = Item::of(&now.show, &part)?;
             let after = after(&now.show, change).remove(&part).flatten();
             let looks = looks_of(&now.show);
-            let coming = coming_functions(change);
+            let coming = Coming::of(change);
             let lookup = Lookup { show: &now.show, looks: &looks, coming };
             let function = now.show.functions.get(&id)?;
             Some(Wanted {
@@ -89,7 +93,7 @@ impl Band {
                 session.update(cx, |session, cx| session.ask(request, cx));
             }
         };
-        let [before, after] = &wanted.sides;
+        let sides = &wanted.sides;
         let button = |id, label| Button::new(id).small().label(label).disabled(!can);
         let mark = Mark { does: wanted.does, waits: true };
         Some(
@@ -116,9 +120,9 @@ impl Band {
                 .child(h_flex().flex_1().min_w(rems(18.0)).gap_2().when(
                     wanted.does == Does::Change,
                     |line| {
-                        line.child(side("band-before", before, cx))
+                        line.child(side("band-before", sides, 0, cx))
                             .child(Icon::new(IconName::ArrowRight).xsmall().flex_shrink_0())
-                            .child(side("band-after", after, cx))
+                            .child(side("band-after", sides, 1, cx))
                     },
                 ))
                 .child(button("reject-here", tr!("Reject")).on_click(decide(false)))

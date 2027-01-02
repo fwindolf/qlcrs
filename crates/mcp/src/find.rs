@@ -184,6 +184,11 @@ pub fn users(show: &Show, part: &Part) -> Vec<Part> {
             let fixtures = show.fixtures.iter().filter(|(_, it)| it.universe == *universe);
             fixtures.map(|(id, _)| Part::Fixture(*id)).collect()
         }
+        Part::Layout(profile) => {
+            let universes = show.universes.iter();
+            let universes = universes.filter(|(_, it)| it.profile.as_ref() == Some(profile));
+            universes.map(|(id, _)| Part::Universe(*id)).collect()
+        }
         _ => Vec::new(),
     }
 }
