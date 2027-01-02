@@ -19,24 +19,37 @@ those of QLC+ 4.14.3, which are included. Shows from QLC+ 5 can need fixtures an
 QLCrs finds your own fixtures, curves and profiles in your QLC+ folder. It never writes anything there.
 
 
-NEW SINCE THE LAST TEST VERSION (06500a7)
+NEW SINCE THE LAST TEST VERSION (544ecfe)
 
-Repaired:
-- A new widget in a frame is never larger than the frame.
-- Arrow up and down change the value in the DMX field.
-- "Remap fixtures" shows the right icon for each fixture, and both lists scroll together.
-- Shows: while a sequence is edited, its steps are at the top right and the values at the bottom, as in QLC+.
-- Ctrl+S also saves where the faders of the console are, as in QLC+.
-- A collapsed frame keeps its page list.
-- A slow script in a matrix no longer stops the light.
+Scenes:
+- Selection groups: keep selected fixtures under a name of their own, at most 4 in a show, and select them in any scene
+  with one click.
+- Ctrl+Shift while pulling, with the arrow keys and on a tick changes the same channel of all fixtures in the scene,
+  also of other types.
+- Unused channels can be hidden.
+- Search above the functions: #col finds functions that change colors, #pos those that set pan or tilt.
 
-New:
-- Second console: rebuild one while the other one runs, and choose which one is used. Add it with the controller symbol
-  at the bottom left of the virtual console. QLC+ gets the console in use, only QLCrs knows the other one.
-- "Remap fixtures": with "Connect by dragging", pull a line from lamp to lamp.
-- What QLC+ does not know, such as texts in Shows, is now inside the .qxw file, too. QLC+ opens it as before, but
-  leaves these parts out when it saves. So keep the file "....qxw.qlcrs" beside it. The last test version opens
-  such shows without these parts, and only saves them under another name.
+Central colors:
+- Choose a color once, and fixtures in scenes, sequences and RGB matrices follow it. Changing it changes all of them at
+  once, also during the show. Fixtures with a color wheel take the color that is most alike. The symbol "Central
+  colors" is in the bar of the functions.
+- QLC+ plays each scene with the color that it was saved with.
+
+Shows:
+- Texts with a color, a duration and an exact time from the clock, on several tracks. A track can move with the music.
+- Import labels from Audacity, from the project (.aup3) or from exported labels (.txt).
+- Steps of a sequence can have a color on the timeline.
+- Music can show its loudness, its low, middle and high tones or a spectrogram, and lines where the loudness changes a
+  lot. Switch it on with a right click on the music.
+
+Virtual console and 2D view:
+- Right click on several selected widgets in a frame: align them and make the gaps between them equal.
+- A widget also stays in its frame when it is made larger.
+- The 2D view shows the mixed color also for lamps whose color wheel is open.
+
+What QLC+ does not know of this is inside the .qxw file and in the file "....qxw.qlcrs" beside it. QLC+ leaves it out
+when it saves, so keep the second file. The last test version (544ecfe) opens shows saved with this one only without
+these extras, so without second console, texts and central colors, and only saves them under another name.
 
 
 PLEASE TRY WITH THE REAL DEVICES

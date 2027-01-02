@@ -19,25 +19,39 @@ die mitgelieferten von QLC+ 4.14.3. Shows aus QLC+ 5 können Geräte und Muster 
 Kurven und Profile findet QLCrs in deinem QLC+-Ordner. Dort schreibt es nie etwas hinein.
 
 
-NEU SEIT DER LETZTEN TESTVERSION (06500a7)
+NEU SEIT DER LETZTEN TESTVERSION (544ecfe)
 
-Repariert:
-- Ein neues Widget in einem Rahmen ist nie größer als der Rahmen.
-- Pfeil hoch und runter ändern den Wert im DMX-Feld.
-- "Geräte neu zuweisen" zeigt das richtige Symbol für jedes Gerät, und beide Listen scrollen zusammen.
-- Shows: Beim Bearbeiten einer Sequenz stehen die Schritte oben rechts und die Werte unten, wie in QLC+.
-- Strg+S speichert auch, wo die Fader der Konsole gerade stehen, wie in QLC+.
-- Ein eingeklappter Rahmen behält seine Seitenauswahl.
-- Ein langsames Skript in einer Matrix hält das Licht nicht mehr an.
+Szenen:
+- Auswahlgruppen: ausgewählte Geräte unter eigenem Namen merken, höchstens 4 je Show, und in jeder Szene mit einem
+  Klick auswählen.
+- Strg+Shift beim Ziehen, an den Pfeiltasten und am Haken ändert denselben Kanal bei allen Geräten der Szene, auch bei
+  anderen Typen.
+- Ungenutzte Kanäle lassen sich ausblenden.
+- Suche über der Funktionsliste: #col findet Funktionen, die Farben ändern, #pos die, die Pan oder Tilt setzen.
 
-Neu:
-- Zweite Konsole: eine umbauen, während die andere läuft, und wählen, welche benutzt wird. Hinzufügen mit dem
-  Pult-Symbol ganz unten links in der virtuellen Konsole. QLC+ bekommt die Konsole in Benutzung, die andere kennt nur
-  QLCrs.
-- "Geräte neu zuweisen": Mit "Durch Ziehen verbinden" eine Linie von Lampe zu Lampe ziehen.
-- Was QLC+ nicht kennt, zum Beispiel Texte in Shows, steht jetzt mit in der .qxw-Datei. QLC+ öffnet sie wie bisher,
-  lässt diese Teile aber weg, wenn es speichert. Darum die Datei "....qxw.qlcrs" daneben behalten. Die letzte
-  Testversion öffnet solche Shows ohne diese Teile und speichert sie nur unter einem anderen Namen.
+Zentrale Farben:
+- Eine Farbe einmal festlegen, und Geräte in Szenen, Sequenzen und RGB-Matrizen folgen ihr. Wer sie ändert, ändert alle
+  auf einmal, auch im Betrieb. Geräte mit Farbrad nehmen die ähnlichste Farbe. Das Symbol "Zentrale Farben" steht in der
+  Leiste der Funktionen.
+- QLC+ spielt jede Szene mit der Farbe, mit der sie gespeichert wurde.
+
+Shows:
+- Texte mit Farbe, mit Dauer und mit genauer Zeit über die Uhr, auf mehreren Spuren. Eine Spur kann sich mit der Musik
+  bewegen.
+- Labels aus Audacity importieren, aus dem Projekt (.aup3) oder aus exportierten Labels (.txt).
+- Schritte einer Sequenz können auf der Zeitachse eine Farbe haben.
+- Musik zeigt auf Wunsch Lautstärke, tiefe, mittlere und hohe Töne oder ein Spektrogramm, dazu Linien, wo sich die
+  Lautstärke stark ändert. Einzuschalten mit einem Rechtsklick auf die Musik.
+
+Virtuelle Konsole und 2D-Ansicht:
+- Rechtsklick auf mehrere ausgewählte Widgets in einem Rahmen: ausrichten und gleichmäßig verteilen.
+- Auch beim Vergrößern bleibt ein Widget in seinem Rahmen.
+- Die 2D-Ansicht zeigt die gemischte Farbe auch bei Lampen, deren Farbrad offen ist.
+
+Was QLC+ davon nicht kennt, steht in der .qxw-Datei und in der Datei "....qxw.qlcrs" daneben. QLC+ lässt es weg, wenn es
+speichert, darum die zweite Datei behalten. Die letzte Testversion (544ecfe) öffnet mit dieser Version gespeicherte
+Shows nur ohne diese Extras, also ohne zweite Konsole, Texte und zentrale Farben, und speichert sie nur unter einem
+anderen Namen.
 
 
 BITTE AN DER ECHTEN ANLAGE PROBIEREN
