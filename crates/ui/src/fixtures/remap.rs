@@ -30,7 +30,7 @@ use crate::shared::channel_mark::channel_mark;
 use crate::shared::dialog::{ask_and_keep, choose, tell};
 use crate::shared::file::pick_file;
 use crate::shared::parts::{number, tool};
-use crate::shared::tree::{folder_sign, tree_row};
+use crate::shared::tree::{folder_sign, scroll_by, tree_row};
 use crate::theme::{colours, sizes};
 
 const TITLE: &str = text!("Remap fixtures");
@@ -570,7 +570,9 @@ impl RemapForm {
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
         let line = match row {
             Some(Row::Fixture(id)) => {
-                let address = show.fixtures.get(&id).map(|it| address_range(show, it));
+                let fixture = show.fixtures.get(&id);
+                let address = fixture.map(|it| address_range(show, it));
+                let icon = fixture.map(|it| QlcIcon::of_fixture(show, it).image());
                 let id = item.id.clone();
                 // A click only selects it, and the sign opens it.
                 let body = h_flex()
@@ -579,11 +581,15 @@ impl RemapForm {
                     .min_w_0()
                     .gap_2()
                     .when(is_copy, |row| row.text_color(look.ink_muted))
-                    .child(QlcIcon::Fixture.image())
+                    .children(icon)
                     .child(text)
                     .children(mark)
                     .children(address.map(|address| {
-                        number(address).w(rems(ADDRESS)).text_sm().text_color(look.ink_muted)
+                        number(address)
+                            .flex_shrink_0()
+                            .w(rems(ADDRESS))
+                            .text_sm()
+                            .text_color(look.ink_muted)
                     }))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -647,8 +653,8 @@ impl RemapForm {
             ))
     }
 
-    /// The lines between the lists. They follow when one of these is scrolled.
-    fn connections(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    /// The lines between the lists. They follow when one of these is scrolled, and the wheel moves both here.
+    fn connections(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let look = colours(cx);
         let places = (self.source.places(cx), self.target.places(cx));
         let selected = (self.source.selected(cx), self.target.selected(cx));
@@ -691,6 +697,12 @@ impl RemapForm {
             .w(rems(BETWEEN))
             .flex_shrink_0()
             .h_full()
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                let step = event.delta.pixel_delta(window.line_height()).y;
+                scroll_by(&this.source.tree, step, cx);
+                scroll_by(&this.target.tree, step, cx);
+                cx.notify();
+            }))
             .child(div().h(sizes(cx).row_sm).flex_shrink_0())
             .child(
                 div()

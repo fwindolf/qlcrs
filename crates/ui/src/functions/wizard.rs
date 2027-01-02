@@ -272,15 +272,20 @@ impl Wizard {
                     div().child(names.join(", "))
                 }
             });
+            let icon = match id_of(&item.id) {
+                Some(id) => {
+                    let fixture = wizard.seen.fixtures.get(&FixtureId(id));
+                    let icon = fixture.map(|it| QlcIcon::of_fixture(&wizard.seen, it).image());
+                    icon.map(IntoElement::into_any_element)
+                }
+                None => Some(folder_sign(entry, cx).into_any_element()),
+            };
             let name = h_flex()
                 .flex_1()
                 .min_w_0()
                 .gap_2()
                 .pl(rems(entry.depth() as f32))
-                .child(match entry.is_folder() {
-                    true => folder_sign(entry, cx).into_any_element(),
-                    false => QlcIcon::Fixture.image().into_any_element(),
-                })
+                .children(icon)
                 .child(div().min_w_0().truncate().child(item.label.clone()));
             let line = h_flex().id(SharedString::from(format!("row {}", item.id))).test_support();
             let kinds = div().flex_1().min_w_0().truncate().children(kinds);

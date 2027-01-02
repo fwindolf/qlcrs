@@ -287,7 +287,31 @@ impl RenderOnce for Sign {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{DRAWN, INKS, modern_colours};
+    use super::{DRAWN, INKS, QlcIcon, modern_colours};
+
+    /// As `Fixture::iconResource` of QLC+ has them.
+    #[test]
+    fn each_type_of_fixture_has_the_icon_of_qlc() {
+        let icons = [
+            ("Color Changer", QlcIcon::Fixture),
+            ("Dimmer", QlcIcon::Dimmer),
+            ("Effect", QlcIcon::EffectFixture),
+            ("Fan", QlcIcon::Fan),
+            ("Flower", QlcIcon::Flower),
+            ("Hazer", QlcIcon::Hazer),
+            ("Laser", QlcIcon::Laser),
+            ("Moving Head", QlcIcon::MovingHead),
+            ("Scanner", QlcIcon::Scanner),
+            ("Smoke", QlcIcon::Smoke),
+            ("Strobe", QlcIcon::Strobe),
+            ("LED Bar (Beams)", QlcIcon::BeamBar),
+            ("LED Bar (Pixels)", QlcIcon::PixelBar),
+            ("Other", QlcIcon::Other),
+        ];
+        for (kind, icon) in icons {
+            assert_eq!(QlcIcon::of_type(kind), icon, "{kind}");
+        }
+    }
 
     /// In the icons with several colours, which are the same in both themes.
     const KEPT: [&str; 8] =

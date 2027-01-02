@@ -10,6 +10,7 @@ use super::Functions;
 use super::folders::path_of;
 use crate::shared::function_rows::function_of;
 use crate::shared::steady::steady;
+use crate::shared::tree::scroll_by;
 use crate::theme::colours;
 
 /// How long the pointer stays on a closed folder until it opens.
@@ -151,10 +152,7 @@ impl Functions {
             loop {
                 cx.background_executor().timer(SCROLLS_EVERY).await;
                 let goes_on = this.update(cx, |this, cx| {
-                    let list = this.tree.read(cx).scroll_handle().0.borrow().base_handle.clone();
-                    let offset = list.offset();
-                    let y = (offset.y + step).clamp(-list.max_offset().y, px(0.0));
-                    list.set_offset(point(offset.x, y));
+                    scroll_by(&this.tree, step, cx);
                     cx.notify();
                     cx.has_active_drag()
                 });
