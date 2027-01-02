@@ -19,18 +19,24 @@ those of QLC+ 4.14.3, which are included. Shows from QLC+ 5 can need fixtures an
 QLCrs finds your own fixtures, curves and profiles in your QLC+ folder. It never writes anything there.
 
 
-NEW SINCE THE FIRST TEST VERSION (a3a8839)
+NEW SINCE THE LAST TEST VERSION (06500a7)
 
-- Ctrl on a fader, with the arrow keys and on a tick changes all fixtures of exactly the same type in the scene. Shift
-  while pulling is fine.
-- Shift and Ctrl select several rows in the lists. A click that moves a little no longer drags anything.
-- The classic look is much closer to QLC+ 4: bars, symbols, function tree, console, Simple Desk.
-- "Remap fixtures" shows what is copied and changed, and what loses values.
-- Shows: a row for texts above the tracks, low tracks, snapping to other items.
-- EFX: Ctrl and a click into the field shows the position with light.
-- Folders, filters and pad colours stay as they were chosen last, also after a restart.
-- MIDI controllers are recognised by their whole USB port, and devices that hung when unplugged work again.
-- After a crash the show comes back more exactly.
+Repaired:
+- A new widget in a frame is never larger than the frame.
+- Arrow up and down change the value in the DMX field.
+- "Remap fixtures" shows the right icon for each fixture, and both lists scroll together.
+- Shows: while a sequence is edited, its steps are at the top right and the values at the bottom, as in QLC+.
+- Ctrl+S also saves where the faders of the console are, as in QLC+.
+- A collapsed frame keeps its page list.
+- A slow script in a matrix no longer stops the light.
+
+New:
+- Second console: rebuild one while the other one runs, and choose which one is used. Add it with the controller symbol
+  at the bottom left of the virtual console. QLC+ gets the console in use, only QLCrs knows the other one.
+- "Remap fixtures": with "Connect by dragging", pull a line from lamp to lamp.
+- What QLC+ does not know, such as texts in Shows, is now inside the .qxw file, too. QLC+ opens it as before, but
+  leaves these parts out when it saves. So keep the file "....qxw.qlcrs" beside it. The last test version opens
+  such shows without these parts, and only saves them under another name.
 
 
 PLEASE TRY WITH THE REAL DEVICES
