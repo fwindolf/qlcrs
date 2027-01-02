@@ -48,7 +48,7 @@ struct Head {
     light: HeadLight,
     /// Not the dimmer of a fog machine.
     shines: bool,
-    /// For each value of such a channel, the colour that it puts in front of the lamp.
+    /// For each value of such a channel, the colour that it gives the light.
     wheels: Vec<(u16, Vec<Option<Light>>)>,
     shutters: Vec<(u16, Vec<Gate>)>,
     pan: Option<Turn>,
@@ -106,8 +106,11 @@ impl Lamp {
             let light = HeadLight::new(&head);
             Some(Head {
                 shines: light.is_light() && !DARK_KINDS.contains(&def?.kind.as_str()),
+                wheels: own
+                    .clone()
+                    .filter_map(|(at, it)| Some((at, colours(it, &light)?)))
+                    .collect(),
                 light,
-                wheels: own.clone().filter_map(|(at, it)| Some((at, colours(it)?))).collect(),
                 shutters: own.filter_map(|(at, it)| Some((at, gates(it)?))).collect(),
                 pan: turn(head.pan, head.pan_fine, physical.map(|it| it.pan_degrees), PAN),
                 tilt: turn(head.tilt, head.tilt_fine, physical.map(|it| it.tilt_degrees), TILT),
@@ -220,11 +223,22 @@ impl Lamp {
 impl Head {
     fn seen(&self, value: impl Fn(u16) -> u8, gel: Option<Light>) -> Seen {
         let part = |channel: Option<u16>| Some(f32::from(value(channel?)) / 255.0);
-        let wheel = self.wheels.iter().find_map(|(at, colours)| colours[usize::from(value(*at))]);
-        let filter = wheel.or(gel.filter(|_| !self.light.has_colour()));
-        let light = match filter {
-            Some(colour) => colour.map(|it| it * self.light.level(part)),
-            None => self.light.light(part),
+        let times = |one: Light, other: Light| std::array::from_fn(|at| one[at] * other[at]);
+        let mut wheels =
+            self.wheels.iter().filter_map(|(at, colours)| colours[usize::from(value(*at))]);
+        let light = if mixes_itself(&self.light) {
+            // Mostly, such a wheel only names colours that the lamp mixes itself.
+            match wheels.next() {
+                Some(colour) => colour.map(|it| it * self.light.level(part)),
+                None => self.light.light(part),
+            }
+        } else if self.light.takes_away() {
+            wheels.fold(self.light.light(part), times)
+        } else {
+            match wheels.reduce(times).or(gel) {
+                Some(colour) => colour.map(|it| it * self.light.level(part)),
+                None => self.light.light(part),
+            }
         };
         let gates = self.shutters.iter().map(|(at, gates)| gates[usize::from(value(*at))]);
         let is_closed = gates.clone().any(|gate| gate == Gate::Closed);
@@ -243,20 +257,27 @@ impl Head {
     }
 }
 
+/// It has lights of several colours, and no white one with filters in front.
+fn mixes_itself(light: &HeadLight) -> bool {
+    light.has_colour() && !light.takes_away()
+}
+
 /// `None` if the channel never changes the colour of the lamp.
-fn colours(channel: &ChannelDef) -> Option<Vec<Option<Light>>> {
+fn colours(channel: &ChannelDef, light: &HeadLight) -> Option<Vec<Option<Light>>> {
     // Others, such as a dimmer for amber, only name the colour of their own light.
     if channel.group != ChannelGroup::Colour || channel.fine {
         return None;
     }
+    let can_mix = mixes_itself(light);
     let colour = |value: u8| {
         let mut ranges = channel.capabilities.iter();
         let range = ranges.find(|range| (range.min..=range.max).contains(&value))?;
-        match range.shows {
-            // Black stands for no filter.
-            Some(Shows::Colour(colour, _)) if colour != 0 => Some(parts(colour)),
-            _ => None,
-        }
+        let Some(Shows::Colour(colour, _)) = range.shows else { return None };
+        // White can also be one of the colours of such a lamp.
+        let says_open = range.min == 0 || range.name.to_lowercase().contains("open");
+        let is_open = value == 0 || (colour == 0xff_ffff && says_open);
+        // Black stands for no filter.
+        (colour != 0 && !(can_mix && is_open)).then(|| parts(colour))
     };
     let all: Vec<_> = (0..=u8::MAX).map(colour).collect();
     all.iter().any(Option::is_some).then_some(all)
@@ -382,6 +403,79 @@ mod tests {
         let mixes =
             lamp([Colour::Red, Colour::Green, Colour::Blue].map(light).into(), Physical::default());
         assert_eq!(seen(&mixes, &[0, 255, 0], Some(RED)).light, [0.0, 1.0, 0.0]);
+    }
+
+    /// Open, red, a white of its own, and open again.
+    fn wheel() -> ChannelDef {
+        let colour = |min, max, name: &str, colour| Capability {
+            name: name.into(),
+            ..range(min, max, "ColorMacro", Some(Shows::Colour(colour, None)))
+        };
+        let ranges = vec![
+            colour(0, 9, "No function", 0xff_ffff),
+            colour(10, 19, "Red", 0xff_0000),
+            colour(20, 29, "White", 0xff_ffff),
+            colour(30, 255, "Open", 0xff_ffff),
+        ];
+        channel(ChannelGroup::Colour, ranges)
+    }
+
+    fn mixing(colours: [Colour; 3]) -> Lamp {
+        let light = |colour| ChannelDef {
+            colour: Some(colour),
+            ..channel(ChannelGroup::Intensity, vec![])
+        };
+        let channels = [wheel()].into_iter().chain(colours.map(light)).collect();
+        lamp(channels, Physical::default())
+    }
+
+    #[test]
+    fn an_open_wheel_lets_the_mixed_colour_through() {
+        let lamp = mixing([Colour::Red, Colour::Green, Colour::Blue]);
+        for open in [0, 200] {
+            assert_eq!(seen(&lamp, &[open, 0, 0, 255], None).light, [0.0, 0.0, 1.0]);
+            assert_eq!(seen(&lamp, &[open, 0, 0, 0], None).light, [0.0; 3]);
+        }
+        // The lamp mixes these itself, whatever the other channels say.
+        assert_eq!(seen(&lamp, &[10, 0, 0, 255], None).light, RED);
+        assert_eq!(seen(&lamp, &[20, 0, 0, 0], None).light, [1.0; 3]);
+    }
+
+    #[test]
+    fn a_wheel_filters_what_other_filters_leave() {
+        let lamp = mixing([Colour::Cyan, Colour::Magenta, Colour::Yellow]);
+        // Cyan and yellow are in front of the lamp.
+        for open in [0, 20, 200] {
+            assert_eq!(seen(&lamp, &[open, 255, 0, 255], None).light, [0.0, 1.0, 0.0]);
+        }
+        assert_eq!(seen(&lamp, &[10, 0, 255, 255], None).light, RED);
+        assert_eq!(seen(&lamp, &[10, 255, 0, 0], None).light, [0.0; 3]);
+    }
+
+    #[test]
+    fn a_lamp_that_mixes_its_colour_does_so_at_0() {
+        let warm = range(0, 9, "ColorMacro", Some(Shows::Colour(0xff_b87b, None)));
+        let blue = ChannelDef {
+            colour: Some(Colour::Blue),
+            ..channel(ChannelGroup::Intensity, Vec::new())
+        };
+        let lamp = lamp(vec![channel(ChannelGroup::Colour, vec![warm]), blue], Physical::default());
+        assert_eq!(seen(&lamp, &[0, 255], None).light, [0.0, 0.0, 1.0]);
+        assert_eq!(seen(&lamp, &[5, 255], None).light, parts(0xff_b87b));
+    }
+
+    #[test]
+    fn the_light_goes_through_all_wheels() {
+        let dimmer = channel(ChannelGroup::Intensity, vec![]);
+        let wheel = |colour| {
+            let white = range(0, 9, "ColorMacro", Some(Shows::Colour(0xff_ffff, None)));
+            let colour = range(10, 255, "ColorMacro", Some(Shows::Colour(colour, None)));
+            channel(ChannelGroup::Colour, vec![white, colour])
+        };
+        let lamp = lamp(vec![dimmer, wheel(0xff_ff00), wheel(0x00_ffff)], Physical::default());
+        assert_eq!(seen(&lamp, &[255, 10, 10], None).light, [0.0, 1.0, 0.0]);
+        assert_eq!(seen(&lamp, &[255, 0, 10], None).light, [0.0, 1.0, 1.0]);
+        assert_eq!(seen(&lamp, &[255, 0, 0], None).light, [1.0; 3]);
     }
 
     #[test]

@@ -316,6 +316,11 @@ impl HeadLight {
         self.colour_channels().any(|channel| channel.is_some())
     }
 
+    /// It mixes with filters in front of a white lamp.
+    pub fn takes_away(&self) -> bool {
+        self.takes.iter().any(Option::is_some)
+    }
+
     fn colour_channels(&self) -> impl Iterator<Item = Option<u16>> {
         let mixed = [self.white, self.amber, self.uv];
         self.adds.into_iter().chain(self.takes).chain(mixed)
@@ -335,9 +340,7 @@ impl HeadLight {
         let level = self.level(&value);
         let mut light = match self {
             _ if !self.has_colour() => LAMP,
-            _ if self.takes.iter().any(Option::is_some) => {
-                self.takes.map(|channel| 1.0 - value(channel).unwrap_or(0.0))
-            }
+            _ if self.takes_away() => self.takes.map(|channel| 1.0 - value(channel).unwrap_or(0.0)),
             _ => self.adds.map(|channel| value(channel).unwrap_or(0.0)),
         };
         for (channel, colour) in [(self.white, [1.0; 3]), (self.amber, AMBER), (self.uv, UV)] {

@@ -515,3 +515,14 @@ compared automatically. It differs from QLC+ on purpose:
 - A fixture file that a browser loads only replaces another definition with its name after a question, or if it is sent
   to `/replaceFixture`. The page has no list of the loaded files.
 - `CUE_PROGRESS`, `CUE_SHOWPANEL` and the `QLC+SYS` commands for the network of a Raspberry Pi do not exist.
+
+## Monitor
+
+The pictures are not compared. The colour of a fixture is made differently on purpose, in the plan from above and in three
+dimensions:
+
+| QLC+ | QLCrs |
+| --- | --- |
+| In version 4, a lamp that mixes its colour looks white while its colour wheel is at "Open". | It shows the mixed colour, as on the stage and in version 5. |
+| In version 4, the colour of a wheel replaces what cyan, magenta and yellow leave, and only the first wheel counts. | The light goes through all of them, as in version 5. |
+| In version 5, a wheel also filters what red, green and blue mix, so that "Red" looks black while only blue is up. | The colour of the wheel replaces the mix, as in version 4, because most of these lamps make it with the same lights. |
