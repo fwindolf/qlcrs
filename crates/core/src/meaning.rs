@@ -43,18 +43,9 @@ fn at_full(rgb: [u32; 3]) -> Option<u32> {
 
 /// What a full channel of this colour adds to red, green and blue.
 fn light_of(colour: Colour) -> [u32; 3] {
-    match colour {
-        Colour::Red => [255, 0, 0],
-        Colour::Green => [0, 255, 0],
-        Colour::Blue => [0, 0, 255],
-        Colour::White => [255, 255, 255],
-        Colour::Amber => [255, 126, 0],
-        Colour::Uv => [148, 0, 211],
-        Colour::Lime => [191, 255, 0],
-        Colour::Indigo => [75, 0, 130],
-        // These take light away, see `mixed`.
-        Colour::Cyan | Colour::Magenta | Colour::Yellow => [0; 3],
-    }
+    let [_, rgb @ ..] = colour.rgb().to_be_bytes();
+    // Filters take light away, see `mixed`.
+    if colour.is_filter() { [0; 3] } else { rgb.map(u32::from) }
 }
 
 /// The colour that these channels mix. `None` if it is black, or if they mix none.
@@ -76,8 +67,7 @@ fn mixed(channels: &[(Colour, u8)]) -> Option<u32> {
 }
 
 fn wheel_colour(channel: &ChannelDef, value: u8) -> Option<u32> {
-    let range = channel.capabilities.iter().find(|it| (it.min..=it.max).contains(&value))?;
-    match range.shows {
+    match channel.range_at(value)?.shows {
         Some(Shows::Colour(rgb, None)) => at_full([rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255]),
         _ => None,
     }

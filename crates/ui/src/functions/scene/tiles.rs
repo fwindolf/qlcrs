@@ -131,7 +131,7 @@ impl SceneEditor {
         for &channel in &set {
             let Some(def) = show.channel(id, channel.1) else { continue };
             let now = value(channel);
-            let range = def.capabilities.iter().find(|it| (it.min..=it.max).contains(&now));
+            let range = def.range_at(now);
             if let Some(Shows::Colour(first, second)) = range.and_then(|it| it.shows.as_ref()) {
                 found.extend([Some(*first), *second].into_iter().flatten());
             }

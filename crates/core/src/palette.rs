@@ -239,15 +239,15 @@ fn fixture_values(show: &Show, id: FixtureId, look: &Look) -> Option<Vec<(u16, u
     let mut set = |channel: Option<u16>, value| values.extend(channel.map(|at| (at, value)));
     let physical = def.physical(&fixture.mode);
     let turn = |degrees: [Option<f32>; 2], set: &mut dyn FnMut(Option<u16>, u8)| {
+        let ranges = physical.turns();
         for head in &heads {
             let axes = [
-                (degrees[0], physical.pan_degrees, 360, head.pan, head.pan_fine),
-                (degrees[1], physical.tilt_degrees, 270, head.tilt, head.tilt_fine),
+                (degrees[0], ranges[0], head.pan, head.pan_fine),
+                (degrees[1], ranges[1], head.tilt, head.tilt_fine),
             ];
-            for (degrees, range, usual, coarse, fine) in axes {
+            for (degrees, range, coarse, fine) in axes {
                 let Some(degrees) = degrees else { continue };
-                let range = f64::from(if range == 0 { usual } else { range });
-                let value = (f64::from(degrees) * 65535.0 / range) as i32 as u16;
+                let value = (f64::from(degrees) * 65535.0 / f64::from(range)) as i32 as u16;
                 set(coarse, (value >> 8) as u8);
                 set(coarse.and(fine), value as u8);
             }

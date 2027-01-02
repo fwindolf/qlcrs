@@ -2,7 +2,7 @@
 
 use qlcrs_core::{ChannelDef, ChannelGroup, Fixture, Show, Shows};
 
-use qlcrs_stage::{Model, Moves, Points, body_size, model_of, ranges, told_size};
+use qlcrs_stage::{Model, Moves, Points, body_size, model_of, told_size};
 
 use crate::shared::look::{DARK_KINDS, HeadLight, Light};
 
@@ -79,8 +79,7 @@ impl Lamp {
             let others = of_heads.iter().enumerate().filter(|(it, _)| *it != usize::from(index));
             let others: Vec<u16> = others.flat_map(|(_, channels)| channels).copied().collect();
             let own = (0..).zip(&channels).filter(|(at, _)| !others.contains(at));
-            let [pan, tilt] =
-                ranges(physical.map(|it| it.pan_degrees), physical.map(|it| it.tilt_degrees));
+            let [pan, tilt] = physical?.turns().map(f32::from);
             let turn = |channel: Option<u16>, fine, degrees| {
                 channel.map(|channel| Turn { channel, fine, degrees })
             };
@@ -216,8 +215,7 @@ fn colours(channel: &ChannelDef, light: &HeadLight) -> Option<Vec<Option<Light>>
     }
     let can_mix = mixes_itself(light);
     let colour = |value: u8| {
-        let mut ranges = channel.capabilities.iter();
-        let range = ranges.find(|range| (range.min..=range.max).contains(&value))?;
+        let range = channel.range_at(value)?;
         let Some(Shows::Colour(colour, _)) = range.shows else { return None };
         // White can also be one of the colours of such a lamp.
         let says_open = range.min == 0 || range.name.to_lowercase().contains("open");
@@ -239,14 +237,10 @@ fn gates(channel: &ChannelDef) -> Option<Vec<Gate>> {
             (0..=u8::MAX).map(|it| if it == 0 { Gate::Open } else { Gate::Strobe }).collect(),
         );
     }
-    let gate = |value: u8| {
-        let mut ranges = channel.capabilities.iter();
-        let range = ranges.find(|range| (range.min..=range.max).contains(&value));
-        match range.map_or("", |range| range.preset.as_str()) {
-            "" | "Custom" | "ShutterOpen" => Gate::Open,
-            "ShutterClose" => Gate::Closed,
-            _ => Gate::Strobe,
-        }
+    let gate = |value: u8| match channel.range_at(value).map_or("", |range| range.preset.as_str()) {
+        "" | "Custom" | "ShutterOpen" => Gate::Open,
+        "ShutterClose" => Gate::Closed,
+        _ => Gate::Strobe,
     };
     let all: Vec<_> = (0..=u8::MAX).map(gate).collect();
     all.iter().any(|gate| *gate != Gate::Open).then_some(all)

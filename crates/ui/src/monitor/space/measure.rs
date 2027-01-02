@@ -10,7 +10,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use qlcrs_core::{FixtureId, Place, StagePlan, Staged, Values};
 use qlcrs_language::tr;
-use qlcrs_stage::{Aim, Found, Side, Vector, corner, measure, stage_size};
+use qlcrs_stage::{Found, Side, Vector, corner, measure_head, stage_size};
 
 use super::panel::{LABEL, problem_line, thousandths, unit};
 use super::{Space, rig};
@@ -280,24 +280,15 @@ impl Space {
         }
         let (lamp, place) = (self.lamps.get(id)?, place_of(&self.show, *id)?);
         let points = self.square?.points();
-        // Nobody knows which way a real head turns, and the wrong one does not fit.
-        let ways = [false, true].into_iter().filter_map(|is_pan_inverted| {
-            let plain = Place {
-                rotation: [0.0; 3],
-                is_pan_inverted,
-                is_tilt_inverted: place.is_tilt_inverted,
-                ..Place::default()
-            };
-            let aims = points.iter().zip(hits).map(|(target, hit)| {
-                let way = rig::way_of_light(&plain, lamp.moves, &lamp.turned(*hit)?);
-                Some(Aim { target: *target, way })
-            });
-            let found = measure(&aims.collect::<Option<Vec<_>>>()?)?;
-            let mut place = Place { is_pan_inverted, ..place.clone() };
-            rig::hang(&self.show.stage, &mut place, lamp, found.at, &found.pose);
-            Some((place, found))
+        let hits = points.iter().zip(hits).map(|(target, hit)| {
+            let seen = lamp.turned(*hit)?;
+            Some((*target, [seen.pan, seen.tilt]))
         });
-        ways.min_by(|(_, a), (_, b)| a.miss.total_cmp(&b.miss))
+        let hits = hits.collect::<Option<Vec<_>>>()?;
+        let (is_pan_inverted, found) = measure_head(lamp.moves, place.is_tilt_inverted, &hits)?;
+        let mut place = Place { is_pan_inverted, ..place.clone() };
+        rig::hang(&self.show.stage, &mut place, lamp, found.at, &found.pose);
+        Some((place, found))
     }
 
     fn take_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -41,17 +41,9 @@ fn ends(colour: Option<Colour>) -> (u32, u32) {
     const BLACK: u32 = 0;
     const WHITE: u32 = 0xff_ffff;
     match colour {
-        Some(Colour::Red) => (BLACK, 0xff_0000),
-        Some(Colour::Green) => (BLACK, 0x00_ff00),
-        Some(Colour::Blue) => (BLACK, 0x00_00ff),
-        Some(Colour::Cyan) => (WHITE, 0x00_ffff),
-        Some(Colour::Magenta) => (WHITE, 0xff_00ff),
-        Some(Colour::Yellow) => (WHITE, 0xff_ff00),
-        Some(Colour::Amber) => (BLACK, 0xff_7e00),
-        Some(Colour::Uv) => (BLACK, 0x94_00d3),
-        Some(Colour::Lime) => (BLACK, 0xad_ff2f),
-        Some(Colour::Indigo) => (BLACK, 0x4b_0082),
-        Some(Colour::White) | None => (BLACK, WHITE),
+        Some(colour) if colour.is_filter() => (WHITE, colour.rgb()),
+        Some(colour) => (BLACK, colour.rgb()),
+        None => (BLACK, WHITE),
     }
 }
 

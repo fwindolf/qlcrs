@@ -114,10 +114,7 @@ fn dark(channels: &[&ChannelDef], set: &BTreeMap<u16, u8>) -> Option<Dark> {
     };
     let is_dimmer =
         |channel: &ChannelDef| channel.group == ChannelGroup::Intensity && channel.colour.is_none();
-    let adds = |channel: &ChannelDef| {
-        let takes_away = [Colour::Cyan, Colour::Magenta, Colour::Yellow];
-        channel.colour.is_some_and(|colour| !takes_away.contains(&colour))
-    };
+    let adds = |channel: &ChannelDef| channel.colour.is_some_and(|colour| !colour.is_filter());
     // As soon as one of them is set, the light leaves all of them alone.
     let mut set_colours =
         rough().filter_map(|(at, channel)| set.get(&at).filter(|_| adds(channel)));

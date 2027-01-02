@@ -9,11 +9,12 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use qlcrs_core::{Area, Show, Widget, WidgetId, WidgetKind};
+use qlcrs_core::{Area, Frame, Show, Widget, WidgetId, WidgetKind};
 use qlcrs_language::tr;
 
 use super::widgets::{
-    Around, OFF, button_look, caption_within, face_above, is_page, place, rim, size_of, with_font,
+    Around, OFF, button_look, caption_within, face_above, header_look, is_page, place, rim,
+    size_of, with_font,
 };
 use crate::shared::dialog::show;
 use crate::shared::scaled::{scaled, unit};
@@ -173,18 +174,16 @@ impl Extent {
 }
 
 impl Picture<'_> {
+    /// The open page of a frame.
+    fn page_of(&self, id: WidgetId, frame: &Frame) -> u16 {
+        self.opened.frames.get(&id).copied().unwrap_or_else(|| frame.first_page())
+    }
+
     fn inside(&self, frame: Option<WidgetId>) -> Vec<(WidgetId, &Widget)> {
         let console = &self.show.console;
-        let has_pages = |id: WidgetId| {
-            let frame = console.get(&id).and_then(Widget::frame);
-            frame.is_some_and(|frame| frame.pages.is_some())
-        };
-        let is_open = |widget: &Widget| match frame {
-            Some(id) if has_pages(id) => {
-                self.opened.frames.get(&id).copied().unwrap_or_default() == widget.page
-            }
-            _ => true,
-        };
+        let paged = frame.and_then(|id| Some((id, console.get(&id)?.frame()?)));
+        let page = paged.filter(|(_, it)| it.pages.is_some()).map(|(id, it)| self.page_of(id, it));
+        let is_open = |widget: &Widget| page.is_none_or(|page| widget.page == page);
         let inside = console.iter().filter(|(_, it)| it.parent == frame && is_open(it));
         let mut inside: Vec<_> = inside.map(|(&id, widget)| (id, widget)).collect();
         inside.sort_by_key(|(id, widget)| (widget.layer, *id));
@@ -297,19 +296,12 @@ impl Picture<'_> {
             .text_color(ink);
         let element = with_font(element, own.font.as_deref());
         if let WidgetKind::Frame(frame) = &widget.kind {
-            let header = (frame.show_header || frame.collapsed).then(|| {
-                let [back, end] = match frame.solo {
-                    Some(_) => [colours(cx).solo_header, colours(cx).solo_header_end],
-                    None => [colours(cx).header, colours(cx).header_end],
-                };
-                let shade = linear_gradient(
-                    180.0,
-                    linear_color_stop(back, 0.0),
-                    linear_color_stop(end, 1.0),
-                );
-                let name = h_flex().size_full().px(unit(4.0)).overflow_hidden().bg(shade);
+            let header = frame.has_header().then(|| {
+                let (shade, foreground) = header_look(widget, frame, &own, cx);
+                let name = h_flex().size_full().px(unit(4.0)).overflow_hidden();
+                let name = name.when_some(shade, |name, shade| name.bg(shade));
                 let name = name.rounded(sizes(cx).radius_sm).font_weight(FontWeight::BOLD);
-                let name = name.text_color(colours(cx).on_header).whitespace_nowrap();
+                let name = name.text_color(foreground).whitespace_nowrap();
                 div()
                     .absolute()
                     .top_0()
@@ -322,8 +314,7 @@ impl Picture<'_> {
                         name.gap(unit(8.0))
                             .child(SharedString::from(widget.caption.clone()))
                             .children(frame.pages.as_ref().map(|_| {
-                                let page = self.opened.frames.get(&id).copied().unwrap_or_default();
-                                tr!("Page: {number}", number = page + 1)
+                                tr!("Page: {number}", number = self.page_of(id, frame) + 1)
                             })),
                     )
             });
@@ -555,11 +546,10 @@ mod tests {
 
     use std::sync::Arc;
 
-    use super::{Comparison, Mark, Marks, Opened};
+    use super::{Comparison, Mark, Marks, Opened, Picture};
 
-    #[test]
-    fn as_few_pages_as_possible_show_every_change() {
-        let widget = |parent: Option<u32>, page, kind| Widget {
+    fn widget(parent: Option<u32>, page: u16, kind: WidgetKind) -> Widget {
+        Widget {
             parent: parent.map(WidgetId),
             page,
             layer: 0,
@@ -567,7 +557,11 @@ mod tests {
             area: Area { x: 0, y: 0, width: 100, height: 100 },
             style: Style::default(),
             kind,
-        };
+        }
+    }
+
+    #[test]
+    fn as_few_pages_as_possible_show_every_change() {
         let paged =
             || WidgetKind::Frame(Frame { pages: Some(Pages::default()), ..Frame::default() });
         let console = [
@@ -596,5 +590,24 @@ mod tests {
         comparison.set([Arc::new(show), Arc::new(after)], [marks.clone(), marks]);
         let first: Vec<_> = comparison.views.iter().map(|it| it.frames[&WidgetId(1)]).collect();
         assert_eq!(first, [1, 0]);
+    }
+
+    #[test]
+    fn a_frame_shows_the_page_that_it_opens_with() {
+        let pages = Some(Pages { first: 1, ..Pages::default() });
+        let paged = WidgetKind::Frame(Frame { pages, ..Frame::default() });
+        let console = [
+            (WidgetId(1), widget(None, 0, paged)),
+            (WidgetId(2), widget(Some(1), 0, WidgetKind::Label)),
+            (WidgetId(3), widget(Some(1), 1, WidgetKind::Label)),
+        ];
+        let show = Show { console: console.into(), ..Show::default() };
+        let inside = |opened: &Opened| -> Vec<_> {
+            let picture = Picture { show: &show, opened, marks: &Marks::new(), zoom: 1.0 };
+            picture.inside(Some(WidgetId(1))).into_iter().map(|(id, _)| id).collect()
+        };
+        assert_eq!(inside(&Opened::default()), [WidgetId(3)]);
+        let turned = Opened { frames: [(WidgetId(1), 0)].into(), ..Opened::default() };
+        assert_eq!(inside(&turned), [WidgetId(2)]);
     }
 }

@@ -1,13 +1,15 @@
 //! Finds out where a moving head hangs, from where it points when its light hits places that are known.
 
-use crate::{Pose, Vector};
+use qlcrs_core::Place;
+
+use crate::{Moves, Points, Pose, Vector};
 
 /// The head was aimed at a known point.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Aim {
-    pub target: Vector,
+struct Aim {
+    target: Vector,
     /// Where the light then goes as the fixture sees it, with a length of 1. See [`Pose::head`].
-    pub way: Vector,
+    way: Vector,
 }
 
 /// Where a fixture hangs.
@@ -34,7 +36,7 @@ type Row = [f64; UNKNOWN];
 /// Of the places above all of the points, the one that fits best.
 ///
 /// The points must not be in one line.
-pub fn measure(aims: &[Aim]) -> Option<Found> {
+fn measure(aims: &[Aim]) -> Option<Found> {
     if aims.len() < ENOUGH || in_one_line(aims) {
         return None;
     }
@@ -54,6 +56,22 @@ pub fn measure(aims: &[Aim]) -> Option<Found> {
         (above > 0.0 && above < HIGHEST).then(|| Found { at, pose, miss: miss(aims, at, &pose) })
     });
     found.filter(|it| it.miss.is_finite()).min_by(|a, b| a.miss.total_cmp(&b.miss))
+}
+
+/// Where a head hangs whose light hits these places when pan and tilt are there, and whether its pan is inverted.
+///
+/// Nobody knows which way a real head turns, and the wrong one does not fit.
+pub fn measure_head(
+    moves: Moves,
+    is_tilt_inverted: bool,
+    hits: &[(Vector, [Option<Points>; 2])],
+) -> Option<(bool, Found)> {
+    let ways = [false, true].into_iter().filter_map(|is_pan_inverted| {
+        let plain = Place { is_pan_inverted, is_tilt_inverted, ..Place::default() };
+        let aim = |&(target, points)| Aim { target, way: moves.light(points, &plain) };
+        Some((is_pan_inverted, measure(&hits.iter().map(aim).collect::<Vec<_>>())?))
+    });
+    ways.min_by(|(_, a), (_, b)| a.miss.total_cmp(&b.miss))
 }
 
 fn in_one_line(aims: &[Aim]) -> bool {
@@ -248,6 +266,27 @@ mod tests {
         let mut aims = aimed(at, &hung([0.0, 40.0, 0.0]), 0.3);
         aims.iter_mut().for_each(|it| it.way.x = -it.way.x);
         assert!(measure(&aims).is_none_or(|found| found.miss > 0.5));
+    }
+
+    #[test]
+    fn a_head_is_found_with_the_way_that_its_pan_turns() {
+        let at = Vector::new(3.0, 5.0, 2.0);
+        let floor = [[1.0, 0.0, 1.0], [5.0, 0.0, 1.0], [5.0, 0.0, 4.0], [1.0, 0.0, 4.0]];
+        for (is_pan_inverted, is_tilt_inverted) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let rotation = [0.0, 40.0, 0.0];
+            let place = Place { rotation, is_pan_inverted, is_tilt_inverted, ..Place::default() };
+            let now = [Points::new(0.5, 540.0), Points::new(0.5, 270.0)].map(Some);
+            let hits = floor.map(|target| {
+                let target = Vector::from(target);
+                let points = Moves::Head.aim(now, &place, target - at).unwrap();
+                (target, points.map(Some))
+            });
+            let found = measure_head(Moves::Head, is_tilt_inverted, &hits).unwrap();
+            assert_eq!(found.0, is_pan_inverted);
+            assert!((found.1.at - at).length() < 0.05, "{found:?}");
+        }
     }
 
     #[test]

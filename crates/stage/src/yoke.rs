@@ -4,10 +4,6 @@ use qlcrs_core::{FixtureId, Place, Show};
 
 use crate::{Model, Pose, Vector, body_size, corner, model_of};
 
-/// What the picture assumes if the fixture type does not say how far it turns. The palettes of `qlcrs-core` have their
-/// own, because they send what QLC+ sends.
-const PAN: f32 = 360.0;
-const TILT: f32 = 270.0;
 /// Rounding must not take the end of a range for too far, in degrees.
 const SLACK: f32 = 0.01;
 /// So often the place of a head on a bar is corrected by how far the bar is turned.
@@ -39,12 +35,6 @@ impl Points {
     }
 }
 
-/// How far pan and tilt of a type turn in all.
-pub fn ranges(pan: Option<u16>, tilt: Option<u16>) -> [f32; 2] {
-    let or = |degrees: Option<u16>, usual| degrees.filter(|it| *it > 0).map_or(usual, f32::from);
-    [or(pan, PAN), or(tilt, TILT)]
-}
-
 impl Moves {
     /// `turns` is whether it has a channel for pan or tilt.
     pub fn of(kind: &str, turns: bool) -> Self {
@@ -67,6 +57,12 @@ impl Moves {
             // Without its mirror, the light would go out at the front.
             Self::Mirror => [pan_at + 180.0, 90.0 + tilt_at],
         }
+    }
+
+    /// Where the light of a head goes on the stage.
+    pub fn light(self, points: [Option<Points>; 2], place: &Place) -> Vector {
+        let [pan, tilt] = self.turned(points, place);
+        Pose::of(place).head(pan, tilt).light()
     }
 
     /// The other way round: pan and tilt that send the light in this direction of the stage. Of several ways it is
@@ -130,7 +126,7 @@ pub fn aim(
     let def = show.definitions.get(&fixture.def)?;
     let channels = def.head(&fixture.mode, head)?;
     let physical = def.physical(&fixture.mode);
-    let [pan, tilt] = ranges(Some(physical.pan_degrees), Some(physical.tilt_degrees));
+    let [pan, tilt] = physical.turns().map(f32::from);
     let heads = (0..u16::MAX).map_while(|index| def.head(&fixture.mode, index)).count();
     let (moves, model) = model_of(show, fixture, heads);
     let size = Vector::from(body_size(Some(def), &fixture.mode)) * 0.001;
@@ -179,8 +175,7 @@ mod tests {
                         assert!(up < -0.7, "{moves:?} {place:?} {way:?}");
                         continue;
                     };
-                    let [pan, tilt] = moves.turned(found.map(Some), &place);
-                    let light = Pose::of(&place).head(pan, tilt).light();
+                    let light = moves.light(found.map(Some), &place);
                     assert!((light - way).length() < 0.001, "{moves:?} {place:?} {way:?}");
                 }
             }

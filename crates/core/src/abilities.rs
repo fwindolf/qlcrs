@@ -63,10 +63,7 @@ impl Abilities {
             found.rgb.extend(all(head.red, head.green, head.blue));
             found.cmy.extend(all(head.cyan, head.magenta, head.yellow));
             if head.pan.and(head.tilt).is_some() {
-                // What QLC+ assumes if the definition does not say it.
-                let range = |degrees, usual| if degrees == 0 { usual } else { degrees };
-                found.moves =
-                    Some((range(physical.pan_degrees, 360), range(physical.tilt_degrees, 270)));
+                found.moves = Some(physical.turns().into());
             }
         }
         found.dimmers.sort_unstable();

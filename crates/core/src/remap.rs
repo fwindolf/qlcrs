@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::central::follow_one;
 use crate::{
     ChannelDef, ChannelGroup, Command, Drives, EfxFixture, Fixture, FixtureDef, FixtureId,
     FunctionKind, Merge, PresetAction, Show, Values, WidgetKind,
@@ -316,11 +317,7 @@ impl Remap {
                     // The new fixture may mix the same colour in another way.
                     let Some(new) = links.fixture_for(old) else { continue };
                     let Some(central) = show.central_colours.get(&colour) else { continue };
-                    let mixed = self.rig.coloured(new, central);
-                    if !mixed.is_empty() {
-                        values.entry(new).or_default().extend(mixed);
-                        followers.insert(new, colour);
-                    }
+                    follow_one(&self.rig, (&mut *values, &mut *followers), new, (colour, central));
                 }
             }
             match &mut new.kind {

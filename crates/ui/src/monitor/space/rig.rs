@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use qlcrs_core::{Place, StagePlan};
-use qlcrs_stage::{Beam, Body, Moves, Pose, Solid, Vector, corner, pivot, put_corner};
+use qlcrs_stage::{Beam, Body, Pose, Solid, Vector, corner, pivot, put_corner};
 
 use crate::monitor::lamp::{Lamp, Seen};
 
@@ -15,11 +15,6 @@ pub struct Rig {
 
 pub fn size(lamp: &Lamp) -> Vector {
     Vector::from(lamp.body_size) * 0.001
-}
-
-pub fn way_of_light(place: &Place, moves: Moves, head: &Seen) -> Vector {
-    let [pan, tilt] = moves.turned([head.pan, head.tilt], place);
-    Pose::of(place).head(pan, tilt).light()
 }
 
 /// Hangs a fixture so that its pan and tilt cross there.
@@ -84,7 +79,7 @@ pub fn rig(
             let (at, [x, y, z]) = fronts.get(number).unwrap_or(&fronts[0]);
             Beam {
                 from: *at + *x * opening.at.x + *y * opening.at.y + *z * opening.at.z,
-                way: way_of_light(place, lamp.moves, head),
+                way: lamp.moves.light([head.pan, head.tilt], place),
                 angle: place.zoom.map_or(beam, f32::from),
                 lens: opening.radius,
                 light: head.light,

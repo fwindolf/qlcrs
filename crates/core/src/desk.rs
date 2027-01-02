@@ -789,7 +789,7 @@ impl Desk {
                         _ => WidgetState::Frame {
                             enabled: frame.enabled
                                 && frames_above(new, id).all(|(_, frame)| frame.enabled),
-                            page: frame.pages.as_ref().map_or(0, |pages| pages.first),
+                            page: frame.first_page(),
                             open: false,
                         },
                     }

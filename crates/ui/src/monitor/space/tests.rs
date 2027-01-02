@@ -15,7 +15,7 @@ use qlcrs_stage::{Fit, Pose, Vector, aim, corner, pivot};
 
 use super::Space;
 use super::rig::rig;
-use crate::monitor::lamp::Lamp;
+use crate::monitor::lamp::{Lamp, Seen};
 use crate::monitor::stage::tests::{DIMMERS, FRONT, area, is_there, staged, stands, type_in};
 use crate::session::Session;
 use crate::settings::Skin;
@@ -99,6 +99,10 @@ fn aimed(place: &Place, target: [f32; 3]) -> Show {
     history.show().clone()
 }
 
+fn light(lamp: &Lamp, place: &Place, seen: &Seen) -> Vector {
+    lamp.moves.light([seen.pan, seen.tilt], place)
+}
+
 /// The values of pan, its fine channel, tilt and its fine channel.
 fn sent(show: &Show) -> Vec<u8> {
     let sent = show.sent_values(&show.functions[&FunctionId(1)]);
@@ -127,7 +131,7 @@ fn beams_go_where_palettes_of_qlc_aim() {
             frame.push(0);
             let lamp = Lamp::new(&show, &show.fixtures[&LAMP]);
             let seen = lamp.seen(&[frame], None);
-            let way = super::rig::way_of_light(&place, lamp.moves, &seen[0]);
+            let way = light(&lamp, &place, &seen[0]);
             let wanted = Vector::from(target) - Vector::from(place.position) * 0.001;
             // QLC+ 5 cannot tilt further than half of the range, and these are all nearer.
             let off = way.dot(wanted.unit()).min(1.0).acos().to_degrees();
@@ -135,7 +139,7 @@ fn beams_go_where_palettes_of_qlc_aim() {
             // Aiming finds a way there, too, from where the lamp hangs.
             let found = aim(&show, LAMP, 0, [0.5; 2], target.into());
             let found = found.expect("it turns there").map(|part| (part * 65535.0) as u16);
-            let light = super::rig::way_of_light(&place, lamp.moves, &lamp.turned(found).unwrap());
+            let light = light(&lamp, &place, &lamp.turned(found).unwrap());
             let size = super::rig::size(&lamp);
             let middle = corner(plan, &place, size) + size * 0.5;
             let from = middle + Pose::of(&place).turn(pivot(&lamp.model, size.y));

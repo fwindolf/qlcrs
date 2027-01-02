@@ -23,8 +23,7 @@ use crate::theme::{colours, offers_central_colours};
 fn wheel_colour(show: &Show, id: FixtureId, value: impl Fn(Channel) -> u8) -> Option<u32> {
     let channel = show.wheel(id)?.channel;
     let value = value((id, channel));
-    let mut ranges = show.channel(id, channel)?.capabilities.iter();
-    match ranges.find(|range| (range.min..=range.max).contains(&value))?.shows {
+    match show.channel(id, channel)?.range_at(value)?.shows {
         Some(Shows::Colour(rgb, None)) => Some(rgb),
         _ => None,
     }

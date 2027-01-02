@@ -37,6 +37,42 @@ impl StagePlan {
             StageView::Left => [0.0, y, x],
         }
     }
+
+    /// Width, height and depth in metres.
+    pub fn metres(&self) -> [f32; 3] {
+        let unit = if self.is_in_feet { 0.3048 } else { 1.0 };
+        self.size.map(|size| size as f32 * unit)
+    }
+
+    /// QLC+ 4 knows no height, and nobody has said one since.
+    pub fn is_height_unknown(&self, place: &Place) -> bool {
+        self.view == StageView::Flat && place.position[2] == 0.0
+    }
+
+    /// The lowest corner at the back on the left of a fixture that is not turned, which is what QLC+ saves. From the
+    /// left, the floor and the back of the stage, in metres, whatever the view.
+    ///
+    /// A lamp whose height nobody knows hangs at the top of the stage. `height` is its own.
+    pub fn corner(&self, place: &Place, height: f32) -> [f32; 3] {
+        let [x, y, z] = place.position.map(|way| way / 1000.0);
+        match self.view {
+            StageView::Flat if self.is_height_unknown(place) => {
+                [x, (self.metres()[1] - height).max(0.0), y]
+            }
+            StageView::Flat => [x, z, y],
+            StageView::Top | StageView::Front | StageView::Right | StageView::Left => [x, y, z],
+        }
+    }
+
+    /// Puts this corner of a fixture there. The plan from above shows the same.
+    pub fn put_corner(&self, place: &mut Place, corner: [f32; 3]) {
+        let [x, y, z] = corner.map(|way| way * 1000.0);
+        place.position = match self.view {
+            // 0 stands for a height that nobody knows.
+            StageView::Flat => [x, z, if y == 0.0 { 1.0 } else { y }],
+            StageView::Top | StageView::Front | StageView::Right | StageView::Left => [x, y, z],
+        };
+    }
 }
 
 /// What QLC+ starts with.

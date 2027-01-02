@@ -7,7 +7,6 @@ use qlcrs_core::{ChannelDef, ChannelGroup, Colour, Fixture, FixtureId, Show, Val
 use qlcrs_language::tr;
 
 use crate::session::CopiedChannels;
-use crate::shared::channel_mark::rgb_of;
 
 /// A channel of a fixture, as its position there.
 pub type Channel = (FixtureId, u16);
@@ -167,18 +166,18 @@ pub fn colour_of(show: &Show, id: FixtureId, value: impl Fn(Channel) -> u8) -> O
 
 /// The light of the lamps beside those that mix, such as white and amber, if they are on.
 pub fn more_light(show: &Show, set: &[Channel], value: impl Fn(Channel) -> u8) -> Vec<u32> {
-    use Colour::{Blue, Cyan, Green, Magenta, Red, Yellow};
+    use Colour::{Blue, Green, Red};
     let mut seen = Vec::new();
     let light = |&channel: &Channel| {
         let colour = show.channel(channel.0, channel.1)?.colour?;
-        let mixes = matches!(colour, Red | Green | Blue | Cyan | Magenta | Yellow);
+        let mixes = colour.is_filter() || matches!(colour, Red | Green | Blue);
         // Of several heads, the first one.
         if mixes || seen.contains(&colour) {
             return None;
         }
         seen.push(colour);
         let level = u32::from(value(channel));
-        let parts = rgb_of(colour).to_be_bytes().map(|part| (u32::from(part) * level / 255) as u8);
+        let parts = colour.rgb().to_be_bytes().map(|part| (u32::from(part) * level / 255) as u8);
         (level > 0).then(|| u32::from_be_bytes(parts))
     };
     set.iter().filter_map(light).collect()

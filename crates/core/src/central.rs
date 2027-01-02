@@ -236,16 +236,20 @@ impl Show {
     pub fn users_of_colour(&self, id: CentralColourId) -> Vec<FunctionId> {
         let uses = |function: &Function| {
             let sets = function.scene().is_some_and(|scene| scene.sets_colours.contains_key(&id));
-            let paints =
-                function.matrix().is_some_and(|it| it.followed.values().any(|it| *it == id));
-            sets || paints
-                || function.followers().into_iter().any(|(_, all)| all.values().any(|it| *it == id))
+            sets || function.follows(id)
         };
         self.functions.iter().filter(|(_, it)| uses(it)).map(|(id, _)| *id).collect()
     }
 }
 
 impl Function {
+    /// Whether something in it follows this colour. Scenes that only set it do not.
+    pub fn follows(&self, id: CentralColourId) -> bool {
+        let fixtures = self.followers().into_iter().flat_map(|(_, all)| all.values());
+        let painted = self.matrix().into_iter().flat_map(|it| it.followed.values());
+        fixtures.chain(painted).any(|own| *own == id)
+    }
+
     /// The values of a scene or of each step, and which fixtures follow a central colour in them.
     pub fn followers(&self) -> Vec<(&Values, &Followers)> {
         match &self.kind {
@@ -376,11 +380,21 @@ pub fn follow(
 ) {
     let Some(central) = show.central_colours.get(&colour) else { return };
     for id in fixtures {
-        let mixed = show.coloured(id, central);
-        if !mixed.is_empty() {
-            values.entry(id).or_default().extend(mixed);
-            followers.insert(id, colour);
-        }
+        follow_one(show, (&mut *values, &mut *followers), id, (colour, central));
+    }
+}
+
+/// The same for one fixture, with the colour given because `show` need not have it.
+pub(crate) fn follow_one(
+    show: &Show,
+    (values, followers): (&mut Values, &mut Followers),
+    fixture: FixtureId,
+    (id, central): (CentralColourId, &CentralColour),
+) {
+    let mixed = show.coloured(fixture, central);
+    if !mixed.is_empty() {
+        values.entry(fixture).or_default().extend(mixed);
+        followers.insert(fixture, id);
     }
 }
 
@@ -394,9 +408,7 @@ pub(crate) fn put(show: &mut Show, id: CentralColourId, colour: &CentralColour) 
     if is_other {
         let mut functions = std::mem::take(&mut show.functions);
         for (user, function) in &mut functions {
-            let mut followers = function.followers().into_iter().flat_map(|(_, all)| all.values());
-            let mut painted = function.matrix().into_iter().flat_map(|it| it.followed.values());
-            if !followers.any(|own| *own == id) && !painted.any(|own| *own == id) {
+            if !function.follows(id) {
                 continue;
             }
             undo.push(Command::PutFunction(*user, function.clone()));

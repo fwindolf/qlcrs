@@ -6,7 +6,7 @@ use std::sync::Arc;
 use qlcrs_core::{
     ChannelDef, ChannelGroup, Chaser, ChaserStep, Colour, Command, DefKey, FixtureGroup, FixtureId,
     Function, FunctionId, FunctionKind, GroupId, Head, PatternRef, Scene, Show, Shows, Speed,
-    SpeedSource, Timing, Values,
+    SpeedSource, Timing, Values, inks,
 };
 use qlcrs_language::{text, tr, translate};
 
@@ -397,16 +397,16 @@ fn mixed(mixer: &Mixer, name: &str, colour: u32) -> Vec<(u16, u8)> {
         _ => false,
     };
     let [_, rgb @ ..] = colour.to_be_bytes();
-    let value = |value: u8| match (has_own, mixer.is_cmy) {
-        (false, false) => value,
-        (false, true) => 255 - value,
-        (true, false) => 0,
+    let values = match (has_own, mixer.is_cmy) {
+        (false, false) => rgb,
+        (false, true) => inks(colour),
+        (true, false) => [0; 3],
         // All three filters take away the light that they share with the other ones.
-        (true, true) => 255,
+        (true, true) => [255; 3],
     };
     let own = |is_on| if is_on { 255 } else { 0 };
     let others = [(white, own(name == WHITE)), (amber, own(name == AMBER))];
-    let all = parts.iter().zip(rgb.map(value)).chain(others);
+    let all = parts.iter().zip(values).chain(others);
     all.flat_map(|(channels, value)| channels.iter().map(move |at| (*at, value))).collect()
 }
 

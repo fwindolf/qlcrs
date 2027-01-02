@@ -87,11 +87,12 @@ pub(crate) fn aim(
     let around = Quaternion::around;
     let axes = around(2, -z).after(around(1, -y)).after(around(0, -x)).axes();
     let lens = show.stage.lens.filter(|_| def.kind == "Moving Head").unwrap_or_default();
-    let unit_length = if show.stage.is_in_feet { 0.3048 } else { 1.0 };
+    let size = show.stage.metres();
     let light: Vector = std::array::from_fn(|at| {
         let lens = lens[0] * axes[0][at] + lens[1] * axes[1][at] + lens[2] * axes[2][at];
         // QLC+ counts from the middle in between.
-        let middle = if at == 1 { 0.0 } else { show.stage.size[at] as f32 * unit_length / 2.0 };
+        let middle = if at == 1 { 0.0 } else { size[at] / 2.0 };
+        // It takes the place as it is saved, so the second number is the height in every plan.
         place.position[at] / 1000.0 - middle + lens + middle
     });
     let way = unit(std::array::from_fn(|at| target[at] - light[at]));
@@ -108,10 +109,10 @@ pub(crate) fn aim(
         (false, true) => 270.0 + (90.0 - quarter),
     };
     if place.is_pan_inverted {
-        let range = if physical.pan_degrees == 0 { 360 } else { physical.pan_degrees };
-        pan = f64::from(range) - pan;
+        pan = f64::from(physical.turns()[0]) - pan;
     }
 
+    // As in QLC+, a head stays at one end if nobody says how far it tilts.
     let half = f64::from(physical.tilt_degrees / 2);
     let angle = dot(way, y.map(|part| -part)).acos() * (180.0 / PI) as f32;
     // Straight down, rounding can leave no number.

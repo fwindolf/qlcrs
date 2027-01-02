@@ -2,7 +2,7 @@ use qlcrs_api::{IdKind, LibraryItem, LibraryKey};
 use qlcrs_core::{
     Command, DefKey, Fixture, FixtureId, Part, Place, Show, StageView, change_fixture,
 };
-use qlcrs_stage::{Vector, corner, is_height_unknown, put_corner};
+use qlcrs_stage::{Vector, corner, put_corner};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -120,7 +120,7 @@ fn put_place(draft: &mut Draft, id: FixtureId, place: Value) -> Result<bool, Str
             }
             let show = &draft.show;
             let place = places.iter_mut().find(|place| place.is_own()).expect("it was just added");
-            let is_unknown = is_height_unknown(&show.stage, place);
+            let is_unknown = show.stage.is_height_unknown(place);
             let keeps_unknown = is_unknown && fields.height.is_none();
             let before = corner(&show.stage, place, Vector::default());
             // What `read_place` gives is rounded, and sent back it changes nothing.
@@ -161,7 +161,7 @@ fn read_place(show: &Show, id: FixtureId) -> Option<Value> {
     Some(write(PlaceFields {
         from_left: rounded(at.x),
         from_back: rounded(at.z),
-        height: rounded(at.y).filter(|_| !is_height_unknown(&show.stage, place)),
+        height: rounded(at.y).filter(|_| !show.stage.is_height_unknown(place)),
         turned: rounded(place.rotation[1]),
         tilted: rounded(place.rotation[0]),
         rolled: rounded(place.rotation[2]),

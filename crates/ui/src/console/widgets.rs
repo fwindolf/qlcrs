@@ -327,8 +327,8 @@ impl Console {
             true => Vec::new(),
             false => self.draw_inside(Some(id), page, &inside, cx),
         };
-        let header = (frame.show_header || frame.collapsed)
-            .then(|| self.header(id, widget, frame, (enabled, page), &own, cx));
+        let header =
+            frame.has_header().then(|| self.header(id, widget, frame, (enabled, page), &own, cx));
         self.base(id, widget, &own, cx)
             .test_support()
             .role(Role::Group)
@@ -352,22 +352,8 @@ impl Console {
     ) -> impl IntoElement + use<> {
         let colours = colours(cx);
         let key = |part: &'static str| (part, id.0 as usize);
-        let behind = match frame.solo {
-            Some(_) => [colours.solo_header, colours.solo_header_end],
-            None => [colours.header, colours.header_end],
-        };
-        // The user chose the colour for the frame, and the label has another background.
-        let chosen = widget.style.foreground.map(rgb);
-        let chosen = behind.into_iter().fold(chosen, legible);
-        let is_quiet = skin(cx) == Skin::Modern && frame.solo.is_none();
-        let foreground = match is_quiet {
-            true => legible(widget.style.foreground.map(rgb), own.background)
-                .unwrap_or_else(|| readable_on(own.background)),
-            false => chosen.unwrap_or(colours.on_header),
-        };
-        let [top, bottom] = behind;
-        let shade =
-            linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0));
+        let (shade, foreground) = header_look(widget, frame, own, cx);
+        let is_quiet = shade.is_none();
         let name = SharedString::from(widget.caption.clone());
         let runs_inside = frame.collapsed && self.runs_inside(id, &|_| true, cx);
         let label = h_flex()
@@ -379,7 +365,7 @@ impl Console {
             .px(unit(3.0))
             .gap_1()
             .rounded(sizes(cx).radius_sm)
-            .when(!is_quiet, |label| label.bg(shade))
+            .when_some(shade, |label, shade| label.bg(shade))
             .text_color(foreground)
             .font_weight(FontWeight::BOLD)
             .when(runs_inside, |label| label.child(play_sign(colours)))
@@ -1009,6 +995,29 @@ fn key_button(key: impl Into<ElementId>, behind: Rgba, cx: &App) -> Button {
         .active(colours(cx).edge.into());
     let button = Button::new(key).custom(look).px_0();
     button.bg(behind).border_1().border_color(colours(cx).control_line)
+}
+
+/// What is behind the name of a frame, and the colour of the name. `None` if the frame itself is behind it.
+pub(super) fn header_look(
+    widget: &Widget,
+    frame: &core::Frame,
+    own: &Around,
+    cx: &App,
+) -> (Option<Background>, Rgba) {
+    let colours = colours(cx);
+    let chosen = widget.style.foreground.map(rgb);
+    let [top, bottom] = match frame.solo {
+        Some(_) => [colours.solo_header, colours.solo_header_end],
+        None if skin(cx) == Skin::Modern => {
+            let chosen = legible(chosen, own.background);
+            return (None, chosen.unwrap_or_else(|| readable_on(own.background)));
+        }
+        None => [colours.header, colours.header_end],
+    };
+    // The user chose the colour for the frame, and the label has another background.
+    let chosen = [top, bottom].into_iter().fold(chosen, legible);
+    let shade = linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0));
+    (Some(shade), chosen.unwrap_or(colours.on_header))
 }
 
 /// Without a box of its own.

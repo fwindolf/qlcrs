@@ -79,6 +79,28 @@ pub enum Colour {
 }
 
 impl Colour {
+    /// As 0xRRGGBB, with the numbers of QLC+.
+    pub fn rgb(self) -> u32 {
+        match self {
+            Self::Red => 0xff_0000,
+            Self::Green => 0x00_ff00,
+            Self::Blue => 0x00_00ff,
+            Self::Cyan => 0x00_ffff,
+            Self::Magenta => 0xff_00ff,
+            Self::Yellow => 0xff_ff00,
+            Self::Amber => 0xff_7e00,
+            Self::White => 0xff_ffff,
+            Self::Uv => 0x94_00d3,
+            Self::Lime => 0xad_ff2f,
+            Self::Indigo => 0x4b_0082,
+        }
+    }
+
+    /// Whether it takes light away. The others add some.
+    pub fn is_filter(self) -> bool {
+        matches!(self, Self::Cyan | Self::Magenta | Self::Yellow)
+    }
+
     /// In the order of QLC+.
     pub const ALL: [Self; 11] = [
         Self::Red,
@@ -217,6 +239,11 @@ impl ChannelDef {
             _ => Merge::Ltp,
         }
     }
+
+    /// The range that the channel is in with this value.
+    pub fn range_at(&self, value: u8) -> Option<&Capability> {
+        self.capabilities.iter().find(|range| (range.min..=range.max).contains(&value))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,6 +311,14 @@ impl Default for Physical {
             watts: 0,
             connector: "5-pin".into(),
         }
+    }
+}
+
+impl Physical {
+    /// How far pan and tilt turn in all, in degrees, with what QLC+ assumes if the definition does not say it.
+    pub fn turns(&self) -> [u16; 2] {
+        let or = |degrees, usual| if degrees == 0 { usual } else { degrees };
+        [or(self.pan_degrees, 360), or(self.tilt_degrees, 270)]
     }
 }
 
@@ -403,7 +438,7 @@ impl FixtureDef {
                 continue;
             }
             let value = value(at);
-            let range = channel.capabilities.iter().find(|it| (it.min..=it.max).contains(&value));
+            let range = channel.range_at(value);
             let aliases = range.iter().flat_map(|range| &range.aliases);
             for alias in aliases.filter(|alias| alias.mode == name) {
                 let place = own.iter().position(|channel| channel.name == alias.channel);

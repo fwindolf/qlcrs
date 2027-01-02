@@ -259,35 +259,7 @@ pub fn read_project_with(
         content.attributes.insert(0, ("xmlns".into(), namespace.into()));
     }
     import.original = Original::new(content, file, import.show.clone());
-    // The original does not have it, so the next file gets it again.
-    let places = companion.complete(&mut import.show, &import.original.places_from_qlc4());
-    let tempos = companion.complete_tempos(&mut import.show);
-    let notes = companion.complete_notes(&mut import.show);
-    let step_colours = companion.complete_step_colours(&mut import.show);
-    let selections = companion.complete_selections(&mut import.show);
-    let colours = companion.complete_colours(&mut import.show);
-    let lost = places
-        .into_iter()
-        .chain(tempos)
-        .chain(notes)
-        .chain(step_colours)
-        .chain(selections)
-        .chain(colours);
-    let lost = lost.map(|what| Skipped::ChangedInQlc { what });
-    // What is new comes before what is missing each time.
-    import.skipped.splice(..0, lost);
-    let (skipped, spare) = companion.complete_spare(&mut import.show, library)?;
-    import.skipped.extend(skipped);
-    import.original.spare = spare;
-    companion.complete_locks(&mut import.show);
-    let misfits = companion.complete_layouts(&mut import.show);
-    import.skipped.extend(misfits.into_iter().map(|profile| Skipped::Layout { profile }));
-    companion.complete_looks(&mut import.show);
-    if !companion.complete_scan(&mut import.show) {
-        import.skipped.push(Skipped::Scan);
-    }
-    let damaged = companion.complete_surfaces(&mut import.show).into_iter();
-    import.skipped.extend(damaged.map(|name| Skipped::Surface { name }));
+    companion.complete(&mut import, library)?;
     Ok(import)
 }
 

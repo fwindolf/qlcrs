@@ -118,7 +118,7 @@ impl Console {
             return *page;
         }
         let frame = now.show.console.get(&id).and_then(Widget::frame);
-        frame.and_then(|frame| frame.pages.as_ref()).map_or(0, |pages| pages.first)
+        frame.map_or(0, Frame::first_page)
     }
 
     /// Whether a frame shows the widgets on this page.

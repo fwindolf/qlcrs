@@ -158,7 +158,7 @@ fn patched(show: &Show, universe: u16, channel: u16) -> Option<(FixtureId, u16, 
         let channels = show.channels(fixture).filter(|_| fixture.universe == universe)?;
         let channel = channels.get(usize::from(position))?;
         let kind = match channel.group {
-            ChannelGroup::Intensity => format!("0.#{:06X}", channel.colour.map_or(0, rgb)),
+            ChannelGroup::Intensity => format!("0.#{:06X}", channel.colour.map_or(0, Colour::rgb)),
             ChannelGroup::Colour => "1".into(),
             ChannelGroup::Gobo => "2".into(),
             ChannelGroup::Speed => "3".into(),
@@ -178,23 +178,6 @@ fn patched(show: &Show, universe: u16, channel: u16) -> Option<(FixtureId, u16, 
 /// 0xRRGGBB as pages write it.
 pub fn colour(colour: u32) -> String {
     format!("#{colour:06x}")
-}
-
-/// The numbers of QLC+ for these colours.
-fn rgb(colour: Colour) -> u32 {
-    match colour {
-        Colour::Red => 0xff_0000,
-        Colour::Green => 0x00_ff00,
-        Colour::Blue => 0x00_00ff,
-        Colour::Cyan => 0x00_ffff,
-        Colour::Magenta => 0xff_00ff,
-        Colour::Yellow => 0xff_ff00,
-        Colour::Amber => 0xff_7e00,
-        Colour::White => 0xff_ffff,
-        Colour::Uv => 0x94_00d3,
-        Colour::Lime => 0xad_ff2f,
-        Colour::Indigo => 0x4b_0082,
-    }
 }
 
 /// What a change of the running functions or the grand master means.

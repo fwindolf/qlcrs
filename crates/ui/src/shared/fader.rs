@@ -10,7 +10,6 @@ use gpui_kit::*;
 use qlcrs_core::Colour;
 use qlcrs_language::tr;
 
-use crate::shared::channel_mark::rgb_of;
 use crate::shared::parts::{focus_ring, number};
 use crate::theme::{colours, has_flat_faders, sizes};
 
@@ -225,7 +224,7 @@ pub fn channel_fader(
 ) -> Stateful<Div> {
     // White could not be told from the handle.
     let colour = colour.filter(|colour| has_flat_faders(cx) && *colour != Colour::White);
-    let tint = colour.map(|colour| rgb(rgb_of(colour)));
+    let tint = colour.map(|colour| rgb(colour.rgb()));
     draw(Sets::Level, id, title, values, tint, travel, false, cx)
 }
 

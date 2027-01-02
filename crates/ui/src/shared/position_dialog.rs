@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{FixtureId, Head, Show};
+use qlcrs_core::{FixtureId, Head, Physical, Show};
 use qlcrs_language::tr;
 
 use crate::shared::dialog::ask_and_keep;
@@ -22,18 +22,12 @@ const AROUND: f32 = 12.0;
 const DOT: f32 = 1.0;
 /// A step of a channel without its fine one.
 const STEP: f32 = 256.0;
-/// What QLC+ assumes for fixtures that do not say how far they turn.
-const DEGREES: (u16, u16) = (360, 270);
-
 /// How far a head turns, in degrees.
 pub fn degrees(show: &Show, fixture: FixtureId) -> (u16, u16) {
-    let own = show.fixtures.get(&fixture).and_then(|fixture| {
-        let physical = show.definitions.get(&fixture.def)?.physical(&fixture.mode);
-        Some((physical.pan_degrees, physical.tilt_degrees))
+    let turns = show.fixtures.get(&fixture).and_then(|fixture| {
+        Some(show.definitions.get(&fixture.def)?.physical(&fixture.mode).turns())
     });
-    let (pan, tilt) = own.unwrap_or_default();
-    let or = |own, else_| if own == 0 { else_ } else { own };
-    (or(pan, DEGREES.0), or(tilt, DEGREES.1))
+    turns.unwrap_or_else(|| Physical::default().turns()).into()
 }
 
 /// Pan and tilt with both channels of each.

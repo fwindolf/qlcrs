@@ -237,6 +237,18 @@ impl Default for Frame {
     }
 }
 
+impl Frame {
+    /// The page that it opens with. All widgets of a frame without pages are on page 0.
+    pub fn first_page(&self) -> u16 {
+        self.pages.as_ref().map_or(0, |pages| pages.first)
+    }
+
+    /// A collapsed frame is nothing but its header.
+    pub fn has_header(&self) -> bool {
+        self.show_header || self.collapsed
+    }
+}
+
 /// Only one function in the frame runs at a time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Solo {

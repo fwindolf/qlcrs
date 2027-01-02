@@ -9,7 +9,7 @@ use qlcrs_core::{
     StagePlan, Surface, Timing, Trigger, Universe, Values, Widget, WidgetId, WidgetKind, duration,
 };
 use qlcrs_language::{count, device_name, heard, tr};
-use qlcrs_stage::{Fit, Vector, corner, is_height_unknown};
+use qlcrs_stage::{Fit, Vector, corner};
 
 use super::item::{Coming, Item};
 use crate::console::kind_name;
@@ -719,7 +719,7 @@ fn place_texts(plan: &StagePlan, places: &[Place]) -> Option<[(&'static str, Str
     let at = corner(plan, place, Vector::default());
     let length = |metres| length_text(plan, metres, 1000.0);
     let angle = |degrees: f32| format!("{}°", degrees.round() + 0.0);
-    let is_unknown = is_height_unknown(plan, place);
+    let is_unknown = plan.is_height_unknown(place);
     let height = if is_unknown { tr!("Not known").into() } else { length(at.y) };
     Some([
         (tr!("From the left"), length(at.x)),

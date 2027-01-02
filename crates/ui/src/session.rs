@@ -1023,7 +1023,7 @@ impl SpareView {
         let Some(frame) = self.now.show.console.get(&id).and_then(Widget::frame) else { return };
         let (mut enabled, mut page) = match self.now.desk.get(&id) {
             Some(WidgetState::Frame { enabled, page, .. }) => (*enabled, *page),
-            _ => (true, frame.pages.as_ref().map_or(0, |pages| pages.first)),
+            _ => (true, frame.first_page()),
         };
         match *action {
             DeskAction::Turn(_, to) => page = to,

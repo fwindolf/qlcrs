@@ -1,7 +1,7 @@
 //! What tells channels apart at a glance, as in QLC+.
 
 use gpui_kit::*;
-use qlcrs_core::{ChannelDef, ChannelGroup, Colour};
+use qlcrs_core::{ChannelDef, ChannelGroup};
 use qlcrs_language::{text, translate};
 
 use crate::icons::QlcIcon;
@@ -18,7 +18,7 @@ pub fn channel_mark(channel: &ChannelDef, cx: &App) -> AnyElement {
                     .rounded(sizes(cx).radius_sm)
                     .border_1()
                     .border_color(colours(cx).edge)
-                    .bg(rgb(rgb_of(colour)))
+                    .bg(rgb(colour.rgb()))
                     .into_any_element();
             }
             None => QlcIcon::Intensity,
@@ -36,23 +36,6 @@ pub fn channel_mark(channel: &ChannelDef, cx: &App) -> AnyElement {
         ChannelGroup::Nothing => QlcIcon::Uncheck,
     };
     icon.image().into_any_element()
-}
-
-/// The colours of QLC+.
-pub fn rgb_of(colour: Colour) -> u32 {
-    match colour {
-        Colour::Red => 0xff0000,
-        Colour::Green => 0x00ff00,
-        Colour::Blue => 0x0000ff,
-        Colour::Cyan => 0x00ffff,
-        Colour::Magenta => 0xff00ff,
-        Colour::Yellow => 0xffff00,
-        Colour::Amber => 0xff7e00,
-        Colour::White => 0xffffff,
-        Colour::Uv => 0x9400d3,
-        Colour::Lime => 0xadff2f,
-        Colour::Indigo => 0x4b0082,
-    }
 }
 
 /// The names of groups and colours of channels, and the kinds of fixtures. Files have them in English.

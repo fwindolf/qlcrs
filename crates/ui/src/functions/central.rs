@@ -251,12 +251,7 @@ fn setters(show: &Show, id: CentralColourId) -> Vec<(FunctionId, u32)> {
 
 /// The names of the functions in which something follows this colour.
 fn followed_in(show: &Show, id: CentralColourId) -> Vec<String> {
-    let follows = |(_, function): &(&FunctionId, &Function)| {
-        let mut all = function.followers().into_iter();
-        let paints = function.matrix().is_some_and(|it| it.followed.values().any(|own| *own == id));
-        paints || all.any(|(_, followers)| followers.values().any(|own| *own == id))
-    };
-    let all = show.functions.iter().filter(follows);
+    let all = show.functions.iter().filter(|(_, function)| function.follows(id));
     all.map(|(id, function)| name_of(*id, function)).collect()
 }
 
