@@ -399,8 +399,8 @@ impl Desk {
                 .justify_center()
                 .rounded(sizes(cx).radius_sm)
                 .border_1()
-                .border_color(look.edge)
-                .bg(look.raised)
+                .border_color(look.control_line)
+                .bg(look.control)
                 .when(playback.is_flashing, |button| {
                     button.bg(look.live_soft).border_2().border_color(look.live_ink)
                 })

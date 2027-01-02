@@ -16,6 +16,7 @@ use super::{Found, MediaEditor, Medium, place_of};
 use crate::functions::form::label;
 use crate::functions::inspector::{has_inspector, inspector, segments};
 use crate::shared::duration;
+use crate::shared::panel::beside;
 use crate::shared::parts::{focus_ring, number, test_switch, toolbar};
 use crate::shared::wave::{
     Heard, MARKED, PICTURES, Place, SoundPicture, change_choices, heat_colour, marked_changes,
@@ -99,11 +100,7 @@ impl MediaEditor {
             None => self.sound_picture(function, cx),
         };
         let work = v_flex().flex_1().min_w_0().child(bar).children(problems).child(picture.p_3());
-        h_flex()
-            .size_full()
-            .items_stretch()
-            .child(work)
-            .child(self.beside(function, loops, video, cx))
+        beside(work, self.beside(function, loops, video, cx), cx)
     }
 
     fn sound_picture(&self, function: &Function, cx: &App) -> Div {
@@ -135,9 +132,12 @@ impl MediaEditor {
             if let Some(heard) = &wave {
                 let place = Place {
                     area,
+                    picture: area,
                     ms: &ms,
                     x: &x,
-                    ink: look.edit_ink,
+                    ink: look.ink,
+                    colour: look.edit_ink,
+                    has_blocks: true,
                     ground: look.surface,
                     is_off: false,
                     unit: window.rem_size() / 16.0,

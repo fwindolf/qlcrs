@@ -1,12 +1,13 @@
 //! The editor of a script in the modern look: all commands in sight beside the text.
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, v_flex};
 use gpui_kit::*;
 use qlcrs_language::tr;
 
 use super::{Add, ScriptEditor};
 use crate::functions::inspector::{has_inspector, inspector};
+use crate::shared::panel::beside;
 use crate::shared::parts::{divider, menu_row, tool, toolbar};
 
 impl Add {
@@ -55,7 +56,7 @@ impl ScriptEditor {
             .min_w_0()
             .child(bar)
             .child(div().flex().flex_1().min_h_0().child(text));
-        h_flex().size_full().items_stretch().child(work).child(self.beside(cx))
+        beside(work, self.beside(cx), cx)
     }
 
     fn beside(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

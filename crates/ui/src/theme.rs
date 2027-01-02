@@ -45,9 +45,20 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     surface = "surface",
     raised = "raised",
     well = "well",
+    pad = "pad",
+    pad_alone = "pad-alone",
+    pad_line = "pad-line",
+    cue_back = "cue-back",
+    cue_line = "cue-line",
+    cue_now = "cue-now",
+    on_cue_now = "on-cue-now",
+    cue_sign = "cue-sign",
     line = "line",
     edge = "edge",
     hover = "hover",
+    control = "control",
+    control_line = "control-line",
+    bar_control = "bar-control",
     ink = "ink",
     ink_muted = "ink-muted",
     live = "live",
@@ -79,6 +90,7 @@ tokens!(Colours: Rgba, |value| Rgba::try_from(value).expect("a colour"), {
     cap = "cap",
     cap_line = "cap-line",
     cap_mid = "cap-mid",
+    cap_low = "cap-low",
     cap_end = "cap-end",
     cap_edge = "cap-edge",
     master_cap = "master-cap",
@@ -116,6 +128,7 @@ tokens!(Sizes: Rems, |value| rems(pixels(value) / TEXT), {
     row = "row",
     row_lg = "row-lg",
     bar = "bar",
+    bar_tool = "bar-tool",
     tab_bar = "tab-bar",
     sign = "sign",
     sign_lg = "sign-lg",
@@ -124,9 +137,13 @@ tokens!(Sizes: Rems, |value| rems(pixels(value) / TEXT), {
     page_gap = "page-gap",
     page_pad = "page-pad",
     row_inset = "row-inset",
+    row_gap = "row-gap",
     fader_track = "fader-track",
     fader_cap = "fader-cap",
     cap_mark = "cap-mark",
+    cap_width = "cap-width",
+    cap_line = "cap-line",
+    knob = "knob",
     radius_sm = "radius-sm",
     radius_page = "radius-page",
     radius_row = "radius-row",
@@ -208,6 +225,16 @@ pub fn offers_central_colours(show: &Show, cx: &App) -> bool {
     CLASSIC_OFFERS_CENTRAL_COLOURS || skin(cx) == Skin::Modern || !show.central_colours.is_empty()
 }
 
+/// Whether a fader is flat with a scale beside it. In Classic it is shaded as in QLC+ 4.
+pub fn has_flat_faders(cx: &App) -> bool {
+    skin(cx) == Skin::Modern
+}
+
+/// Whether the console is as large as it has room for until the user chooses. QLC+ 4 never changes its size.
+pub fn fits_console(cx: &App) -> bool {
+    skin(cx) == Skin::Modern
+}
+
 pub fn skin(cx: &App) -> Skin {
     settings(cx).skin
 }
@@ -271,8 +298,8 @@ fn config(skin: Skin, mode: ThemeMode) -> ThemeConfig {
         ("muted.foreground", "ink-muted"),
         ("accent.background", "hover"),
         ("accent.foreground", "ink"),
-        ("button.background", "raised"),
-        ("button.hover.background", "hover"),
+        ("button.background", "control"),
+        ("button.hover.background", "control-hover"),
         ("button.active.background", "line"),
         ("button.foreground", "ink"),
         ("secondary.background", "raised"),
@@ -294,7 +321,7 @@ fn config(skin: Skin, mode: ThemeMode) -> ThemeConfig {
         ("warning.foreground", "ground"),
         ("info.background", "ink-muted"),
         ("info.foreground", "ground"),
-        ("input.border", "edge"),
+        ("input.border", "control-line"),
         ("ring", "edit-ink"),
         ("caret", "ink"),
         ("link", "edit-ink"),
@@ -321,7 +348,7 @@ fn config(skin: Skin, mode: ThemeMode) -> ThemeConfig {
         ("table.active.background", "edit-soft"),
         ("table.active.border", "edit-ink"),
         ("table.row.border", "line"),
-        ("tab_bar.segmented.background", "well"),
+        ("tab_bar.segmented.background", "choices"),
         ("tab.foreground", "ink-muted"),
         ("tab.active.background", "edit-soft"),
         ("tab.active.foreground", "edit-ink"),
@@ -375,10 +402,14 @@ pub fn apply(cx: &mut App) {
     };
     Theme::change(mode, None, cx);
     let selected = colours(cx).edit_soft.into();
+    let sets_rows_apart = sizes(cx).row_gap != rems(0.0);
     // The kit makes these so transparent that nobody sees what is selected.
     Theme::update(cx, |theme| {
         theme.list_active = selected;
         theme.table_active = selected;
+        if sets_rows_apart {
+            theme.table_row_border = transparent_black();
+        }
     });
 }
 
@@ -422,7 +453,16 @@ mod tests {
             ("device-ink", &["device", "device-control", "device-well"], 3.0),
             ("ink", &PLAIN, 7.0),
             ("ink", &["hover", "well", "live-soft", "edit-soft", "danger-soft"], 7.0),
+            ("on-cue-now", &["cue-now"], 4.5),
+            ("cue-sign", &["cue-now"], 3.0),
+            ("ink", &["pad", "pad-alone", "cue-back"], 7.0),
+            ("ink", &["control", "control-hover", "bar-control", "choices"], 7.0),
+            ("ink-muted", &["control", "choices"], 4.5),
+            ("edit-ink", &["control", "choices"], 4.5),
             ("ink", &["fixture-even", "fixture-odd"], 7.0),
+            // A free address has no fill.
+            ("fixture-even", &["surface"], 1.25),
+            ("fixture-odd", &["surface"], 1.25),
             ("ink", &["held"], 4.5),
             ("ink-muted", &PLAIN, 4.5),
             ("ink-muted", &["hover", "well", "live-soft", "edit-soft"], 4.5),
@@ -439,7 +479,7 @@ mod tests {
             ("edge", &PLAIN, 3.0),
             ("on-header", &["header", "header-end", "solo-header", "solo-header-end"], 4.5),
             ("on-console-key", &["console-key"], 4.5),
-            ("cap-line", &["cap-mid"], 3.0),
+            ("cap-line", &["cap-mid", "cap-low"], 3.0),
             ("cap-line", &["master-cap-mid"], 3.0),
             // Users give the buttons any colour, so the border only has the line beside it.
             ("console-off", &["console-outline"], 3.0),

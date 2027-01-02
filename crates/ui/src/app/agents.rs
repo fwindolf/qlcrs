@@ -13,6 +13,7 @@ use qlcrs_language::{count, tr};
 
 use super::{App, Page};
 use crate::agents::{self, ask_about_agents, name_of_mode, waiting_count};
+use crate::shared::panel::across;
 use crate::theme::{colours, sizes};
 
 /// Where the bar stands.
@@ -63,7 +64,7 @@ impl App {
         let calls = waiting > 0 && !operating;
         let has_changes = waiting > 0 || made.is_some();
         let is_bottom = self.agent_bar == AgentBar::Bottom;
-        h_flex()
+        across(h_flex(), is_bottom, cx)
             .id("agents")
             .test_support()
             .role(Role::Status)
@@ -73,8 +74,6 @@ impl App {
             .px_4()
             .gap_4()
             .text_sm()
-            .border_color(colours.line)
-            .map(|bar| if is_bottom { bar.border_t_1() } else { bar.border_b_1() })
             // During a show nothing can be decided, so it does not call for attention.
             .bg(if calls { colours.edit_soft } else { colours.surface })
             .child(

@@ -21,7 +21,7 @@ use crate::shared::function_picker::{Pick, pick_functions};
 use crate::shared::function_tree::{kind_of, name_of};
 use crate::shared::parts::menu_row;
 use crate::shared::swatches::swatches;
-use crate::theme::colours;
+use crate::theme::{colours, sizes};
 
 fn title_of(kind: &WidgetKind) -> &'static str {
     match kind {
@@ -77,17 +77,17 @@ impl Console {
 
     /// Below the console, where nothing covers a widget.
     pub(super) fn foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let add = self.is_designing().then(|| self.add_menu(cx));
+        let (radius, back) = (sizes(cx).radius_page, colours(cx).surface);
+        let height = sizes(cx).control_lg;
+        let chip = || h_flex().flex_shrink_0().h(height).p_1().gap_1().rounded(radius).bg(back);
         h_flex()
             .flex_shrink_0()
-            .p_2()
-            .gap_1()
-            .border_t_1()
-            .border_color(colours(cx).line)
-            .children(add)
-            .children(self.add_button(cx))
+            .children(
+                self.is_designing()
+                    .then(|| chip().child(self.add_menu(cx)).children(self.add_button(cx))),
+            )
             .child(div().flex_1())
-            .children(Self::zoom_parts(cx).map(|part| part.w(rems(2.5))))
+            .child(chip().children(Self::zoom_parts(cx).map(|part| part.w(rems(2.5)))))
     }
 
     fn add_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -46,15 +46,7 @@ pub fn inspector(parts: impl IntoIterator<Item = AnyElement>, cx: &App) -> State
     let parts = parts.into_iter().enumerate().map(|(index, part)| {
         v_flex().p_3().gap_3().when(index > 0, |it| it.border_t_1().border_color(line)).child(part)
     });
-    v_flex()
-        .id("inspector")
-        .w(sizes(cx).inspector)
-        .flex_shrink_0()
-        .overflow_y_scroll()
-        .border_l_1()
-        .border_color(line)
-        .bg(colours(cx).surface)
-        .children(parts)
+    v_flex().id("inspector").size_full().overflow_y_scroll().children(parts)
 }
 
 /// One of a few, all in sight. An option is its id and its name.

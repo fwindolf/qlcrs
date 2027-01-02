@@ -4,15 +4,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Audio, Command, FOREVER, Function, FunctionId, FunctionKind, RunOrder, Sequence, SequenceStep,
-    Show, Speed, SpeedSource, Tempo, Timeline, TimelineItem, Timing, Track, Video, VideoView,
+    Audio, Command, FOREVER, FixtureId, Function, FunctionId, FunctionKind, RunOrder, Sequence,
+    SequenceStep, Show, Speed, SpeedSource, Tempo, Timeline, TimelineItem, Timing, Track, Video,
+    VideoView,
 };
 use qlcrs_language::{text, tr};
 
 use crate::functions::edits::{New, changed, new};
 use crate::functions::steps::common_colour;
-use crate::functions::steps::rules::{Part, Steps};
+use crate::functions::steps::rules::{Part, Plays, Steps};
 use crate::shared::function_tree::name_of;
+use crate::shared::look::{Look as Lamp, lights_of};
 use crate::shared::order::{Towards, shift};
 use crate::shared::sent_dialog::Taken;
 
@@ -124,7 +126,7 @@ impl Board {
             look.repeats_every = Some(self.length(item.function)).filter(|length| *length > 0);
         }
         if let Some(steps) = Steps::of(function) {
-            let mut at = 0u32;
+            let (mut at, mut looks) = (0u32, BTreeMap::new());
             for (index, step) in steps.list.iter().enumerate() {
                 let time =
                     |part| self.to_ms(item.function, steps.time(Some(index), part).unwrap_or(0));
@@ -140,11 +142,25 @@ impl Board {
                     },
                     is_note: !step.note.is_empty(),
                     colour: step.colour,
+                    light: self.light(&step.plays, &mut looks),
                 });
                 at = end;
             }
         }
         look
+    }
+
+    /// The first colour that the values of a step make.
+    fn light(&self, plays: &Plays, looks: &mut BTreeMap<FixtureId, Lamp>) -> Option<u32> {
+        let Plays::Values(values, _) = plays else { return None };
+        for id in values.keys() {
+            if let Some(fixture) = self.show.fixtures.get(id) {
+                looks.entry(*id).or_insert_with(|| Lamp::new(&self.show, fixture));
+            }
+        }
+        let [red, green, blue] =
+            lights_of(looks, values).first()?.map(|part| (part * 255.0).round() as u8);
+        Some(u32::from_be_bytes([0, red, green, blue]))
     }
 
     /// A step of a sequence plays nothing that has a name.
@@ -732,6 +748,8 @@ pub struct StepLook {
     /// Somebody wrote it.
     pub is_note: bool,
     pub colour: Option<u32>,
+    /// What its values make, for who shows that instead.
+    pub light: Option<u32>,
 }
 
 impl Look {

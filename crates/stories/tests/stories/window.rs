@@ -34,7 +34,9 @@ use qlcrs_core::{
 };
 use qlcrs_ui::arguments::parse;
 use qlcrs_ui::session::{ControlUsed, ListLosses, Session, Status};
+use qlcrs_ui::settings::Skin;
 use qlcrs_ui::testing::{Screen, open_as, own_library, project, send};
+use qlcrs_ui::theme::skin;
 
 use console::{center, click_by_hand, pull};
 
@@ -285,6 +287,8 @@ pub fn until_there(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppCo
 
 /// Switches the scene editor to "General" (0) or "All fixtures" (1).
 fn view(screen: &Screen, tab: usize, cx: &mut TestAppContext) {
+    // The modern look has tiles before them.
+    let tab = tab + usize::from(cx.update(|cx| skin(cx)) == Skin::Modern);
     turn_to(screen, "scene-views", tab, cx);
 }
 

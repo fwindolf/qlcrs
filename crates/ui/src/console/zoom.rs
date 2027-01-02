@@ -9,10 +9,12 @@ use qlcrs_language::tr;
 use super::{Console, Held};
 use crate::settings::{change, settings};
 use crate::shared::parts::number;
-use crate::theme::colours;
+use crate::theme::{colours, fits_console};
 
 const SMALLEST: f32 = 0.2;
 const LARGEST: f32 = 2.0;
+/// A console that fits by itself stays at least as large while it is used.
+const READABLE: f32 = 0.8;
 /// For a click, and for a notch of the wheel.
 const STEP: f32 = 1.15;
 const WHEEL_STEP: f32 = 1.1;
@@ -26,6 +28,8 @@ pub(super) struct Room {
     window: Size<Pixels>,
     is_designing: bool,
     opened: u64,
+    /// The widgets come a moment after the project.
+    is_empty: bool,
 }
 
 /// Ctrl alone is for the small steps of sliders.
@@ -35,6 +39,9 @@ pub(super) fn is_zoom(event: &ScrollEvent, cx: &App) -> bool {
 
 impl Console {
     pub(super) fn zoom(cx: &App) -> f32 {
+        if settings(cx).console_fits_by_itself && !fits_console(cx) {
+            return 1.0;
+        }
         // The file of the settings may hold anything.
         let zoom = settings(cx).console_zoom.filter(|zoom| zoom.is_finite());
         zoom.unwrap_or(1.0).clamp(SMALLEST, LARGEST)
@@ -53,18 +60,69 @@ impl Console {
     }
 
     fn zoom_to(&mut self, zoom: f32, cx: &mut Context<Self>) {
-        change(cx, |settings| settings.console_fits = false);
+        self.stop_fitting(cx);
         self.set_zoom(zoom, self.scroll.bounds().center(), cx);
     }
 
+    fn stop_fitting(&mut self, cx: &mut Context<Self>) {
+        let zoom = Self::zoom(cx);
+        change(cx, |settings| {
+            settings.console_fits = false;
+            settings.console_fits_by_itself = false;
+            settings.console_zoom = Some(zoom);
+        });
+    }
+
     /// Shows the whole console, until the user zooms.
-    fn fit(&mut self, cx: &mut Context<Self>) {
+    fn fit(&mut self, by_itself: bool, cx: &mut Context<Self>) {
         let (width, height) = self.extent(cx);
         let room = self.scroll.bounds().size;
-        let zoom =
-            (f32::from(room.width) / width as f32).min(f32::from(room.height) / height as f32);
+        self.unused = if by_itself { self.before_widgets(cx) } else { (0, 0) };
+        let (width, height) =
+            (width as f32 - self.unused.0 as f32, height as f32 - self.unused.1 as f32);
+        let zoom = (f32::from(room.width) / width).min(f32::from(room.height) / height);
+        let zoom = match by_itself {
+            // During a show, a small console that can be read is better than all of it.
+            true if !self.is_designing() => zoom.clamp(READABLE, 1.0),
+            true => zoom.min(1.0),
+            false => zoom,
+        };
+        change(cx, |settings| {
+            settings.console_fits = true;
+            settings.console_fits_by_itself = by_itself;
+        });
         self.set_zoom(zoom, self.scroll.bounds().center(), cx);
-        change(cx, |settings| settings.console_fits = true);
+    }
+
+    /// Until the user has chosen a zoom.
+    pub(super) fn fits_by_itself(&self, cx: &App) -> bool {
+        let now = settings(cx);
+        let is_untouched =
+            now.console_fits_by_itself || !now.console_fits && now.console_zoom.is_none();
+        is_untouched && fits_console(cx)
+    }
+
+    /// Left of all widgets and above them.
+    fn before_widgets(&self, cx: &App) -> (i32, i32) {
+        // The place of this button was given from the corner of the console.
+        if self.close_button.is_some() {
+            return (0, 0);
+        }
+        let show = &self.session.read(cx).now().show;
+        let all =
+            self.outermost(show).map(|(_, widget)| (widget.area.x.max(0), widget.area.y.max(0)));
+        all.reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))).unwrap_or_default()
+    }
+
+    /// What is not shown of the room before the widgets, so that the console is in line with what is around it. It
+    /// stays so when the user zooms, or everything would jump. A widget that gets there brings it back, and so does
+    /// "Fit".
+    pub(super) fn unused(&self, cx: &App) -> (i32, i32) {
+        if !fits_console(cx) {
+            return (0, 0);
+        }
+        let now = self.before_widgets(cx);
+        (self.unused.0.min(now.0), self.unused.1.min(now.1))
     }
 
     /// Called with every frame, once the room for the console is known.
@@ -73,11 +131,18 @@ impl Console {
             window: window.viewport_size(),
             is_designing: self.is_designing(),
             opened: self.opened,
+            is_empty: self.outermost(&self.session.read(cx).now().show).next().is_none(),
         };
-        if settings(cx).console_fits && self.fitted.replace(room) != Some(room) {
+        let now = settings(cx);
+        let by_itself = match now.console_fits {
+            true => now.console_fits_by_itself,
+            false => now.console_zoom.is_none(),
+        };
+        let fits = if by_itself { fits_console(cx) } else { now.console_fits };
+        if fits && self.fitted.replace(room) != Some(room) {
             // This frame has its sizes already.
             let this = cx.weak_entity();
-            cx.defer(move |cx| _ = this.update(cx, |this, cx| this.fit(cx)));
+            cx.defer(move |cx| _ = this.update(cx, |this, cx| this.fit(by_itself, cx)));
         }
     }
 
@@ -92,7 +157,7 @@ impl Console {
             ScrollDelta::Pixels(way) => ScrollDelta::Pixels(point(px(0.0), way.x + way.y)),
         };
         let steps = super::notches(&ScrollEvent { delta: along, ..event.clone() });
-        change(cx, |settings| settings.console_fits = false);
+        self.stop_fitting(cx);
         self.set_zoom(Self::zoom(cx) * WHEEL_STEP.powf(steps), event.position, cx);
         // The same turn must not go on with a slider that got under the pointer.
         self.scrolled = Some(cx.background_executor().now());
@@ -135,7 +200,7 @@ impl Console {
 
     pub(super) fn zoom_parts(cx: &mut Context<Self>) -> [Div; 5] {
         let zoom = Self::zoom(cx);
-        let fits = settings(cx).console_fits;
+        let fits = settings(cx).console_fits && !settings(cx).console_fits_by_itself;
         let button = |id: &'static str, label: &'static str, name: &'static str| {
             Button::new(id).outline().small().w_full().px_0().label(label).tooltip(name)
         };
@@ -145,7 +210,7 @@ impl Console {
             .on_click(cx.listener(|this, _, _, cx| this.zoom_to(Self::zoom(cx) / STEP, cx)));
         let fit = button("zoom-fit", tr!("Fit"), tr!("Fit to window"))
             .selected(fits)
-            .on_click(cx.listener(|this, _, _, cx| this.fit(cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.fit(false, cx)));
         let original = button("zoom-original", "1:1", tr!("Original size"))
             .on_click(cx.listener(|this, _, _, cx| this.zoom_to(1.0, cx)));
         let percent = number(format!("{}%", (zoom * 100.0).round()))

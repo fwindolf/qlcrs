@@ -486,7 +486,8 @@ fn the_settings_do_not_repeat_what_was_undone(cx: &mut TestAppContext) {
 fn every_area_can_be_reached_in_a_small_window(cx: &mut TestAppContext) {
     let (screen, _) = open("small-areas", cx);
     screen.show_modern(cx);
-    let small = size(px(860.0), px(520.0));
+    // As little room as a long name of the project leaves in the smallest window.
+    let small = size(px(680.0), px(520.0));
     VisualTestContext::from_window(screen.window, cx).simulate_resize(small);
     for _ in 0..2 {
         cx.update_window(screen.window, |_, window, cx| window.render_frame(cx)).unwrap();

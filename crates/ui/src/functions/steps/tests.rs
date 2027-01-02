@@ -4,7 +4,7 @@ use gpui_kit::test::{ClickOptions, TestWindowExt as _};
 use gpui_kit::{AppContext as _, Modifiers, TestAppContext};
 use qlcrs_core::{
     Chaser, ChaserStep, Command, FixtureId, Function, FunctionId, FunctionKind, RunOrder, Sequence,
-    Speed, SpeedSource, Tempo, Timing,
+    SequenceStep, Speed, SpeedSource, Tempo, Timeline, TimelineItem, Timing, Track,
 };
 
 use crate::testing::{Screen, open};
@@ -340,5 +340,86 @@ fn the_modern_look_has_the_steps_in_time_and_everything_beside_them(cx: &mut Tes
     screen.press(&["enter"], cx);
     screen.wait(cx, |session| {
         chaser(session).is_some_and(|(chaser, _)| chaser.steps[1].note == "curtain")
+    });
+}
+
+#[gpui_kit::test]
+fn a_sequence_in_a_show_has_its_steps_as_cards(cx: &mut TestAppContext) {
+    let (screen, _) = open("step-cards", cx);
+    screen.show_modern(cx);
+    let (show, scene, id) = (FunctionId(901), FunctionId(902), FunctionId(903));
+    let function = |name: &str, kind| Function {
+        name: name.into(),
+        folder: String::new(),
+        hidden: name == "Hidden",
+        speed: Default::default(),
+        tempo: Default::default(),
+        blend: Default::default(),
+        kind,
+    };
+    let values = |level| [(DIMMERS, [(0, level)].into())].into();
+    let step = |level| SequenceStep {
+        values: values(level),
+        speed: Speed { fade_in: 1000, fade_out: 0, duration: 4000 },
+        ..SequenceStep::default()
+    };
+    let timing =
+        Timing { duration: SpeedSource::Step, fade_in: SpeedSource::Step, ..Timing::default() };
+    let sequence = Sequence { scene, steps: [10, 20, 30].map(step).into(), timing };
+    let item =
+        TimelineItem { function: id, start: 0, duration: None, colour: None, is_locked: false };
+    let track = Track { name: "Light".into(), items: vec![item], ..Track::default() };
+    let timeline = Timeline { tracks: vec![track], ..Timeline::default() };
+    let hidden = qlcrs_core::Scene { values: values(0), ..Default::default() };
+    let all = [
+        (scene, function("Hidden", FunctionKind::Scene(hidden))),
+        (id, function("Verse", FunctionKind::Sequence(sequence))),
+        (show, function("Evening", FunctionKind::Timeline(timeline))),
+    ];
+    screen.session.update(cx, |session, cx| {
+        let commands = all.map(|(id, it)| Command::PutFunction(id, it));
+        session.edit("Add".into(), commands.into(), cx);
+    });
+    screen.wait(cx, |session| session.now().show.functions.contains_key(&show));
+    screen.click("Shows", cx);
+    screen.settle(cx);
+    screen.click("show-item-0-0", cx);
+    screen.settle(cx);
+
+    let steps =
+        move |session: &crate::session::Session| match &session.now().show.functions[&id].kind {
+            FunctionKind::Sequence(it) => {
+                it.steps.iter().map(|step| (step.values[&DIMMERS][&0], step.note.clone())).collect()
+            }
+            _ => Vec::new(),
+        };
+    let are = |levels: &'static [(u8, &'static str)]| {
+        move |session: &crate::session::Session| {
+            steps(session)
+                .iter()
+                .map(|(level, note)| (*level, note.as_str()))
+                .eq(levels.iter().copied())
+        }
+    };
+    screen.click(("step-card", 1_usize), cx);
+    // Its name is typed on the card, and Tab goes on to the next one.
+    screen.press(&["enter"], cx);
+    screen.write("warm", cx);
+    screen.press(&["tab"], cx);
+    screen.write("cold", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, are(&[(10, ""), (20, "warm"), (30, "cold")]));
+    // The keys are for the cards again, and they are beside each other.
+    screen.press(&["left", "delete"], cx);
+    screen.wait(cx, are(&[(20, "warm"), (30, "cold")]));
+    // The times of the selected step are beside the page.
+    screen.click(("step-card", 1_usize), cx);
+    screen.click(("speed", 2_usize), cx);
+    screen.press(&["main-a"], cx);
+    screen.write("9s", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, move |session| match &session.now().show.functions[&id].kind {
+        FunctionKind::Sequence(it) => it.steps[1].speed.duration == 10_000,
+        _ => false,
     });
 }

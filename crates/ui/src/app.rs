@@ -652,12 +652,15 @@ impl App {
                     .border_r_1()
                     .border_color(colours.line)
                     .when(on, |tab| tab.bg(colours.raised)),
-                false => tab.relative().when(on, |tab| {
-                    let line = div().absolute().bottom_0().left_0().right_0().h(px(2.0));
-                    tab.font_medium().child(line.bg(theme.primary))
-                }),
+                false => tab
+                    .rounded(sizes(cx).radius_sm)
+                    .when(on, |tab| tab.font_medium().bg(colours.edit_soft)),
             })
-            .text_color(if on { colours.ink } else { colours.ink_muted })
+            .text_color(match on {
+                true if is_classic => colours.ink,
+                true => colours.edit_ink,
+                false => colours.ink_muted,
+            })
             .when(has_icon, |tab| tab.child(div().flex_shrink_0().child(icon.image())))
             .when(has_name, |tab| tab.child(div().truncate().child(label)))
             .when(on, |tab| tab.flex_shrink_0())
@@ -987,9 +990,9 @@ impl App {
         };
         Button::new("mode")
             .ghost()
-            .h(sizes(cx).control_lg)
+            .h(sizes(cx).bar_tool)
             // As wide as the longer word.
-            .w(rems(7.5))
+            .w(rems(if is_modern { 6.5 } else { 7.5 }))
             .tooltip_with_action(mode, &SwitchMode, Some(&self.context(cx)))
             .accessibility_label(mode)
             .child(match (operating, is_modern) {
@@ -1042,7 +1045,7 @@ impl App {
         (master < u8::MAX).then(|| {
             Button::new("dimmed")
                 .ghost()
-                .h(sizes(cx).control_lg)
+                .h(sizes(cx).bar_tool)
                 .label(format!("{name} {}", percent(master)))
                 .tooltip(tr!("Grand master, in the virtual console"))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1054,6 +1057,7 @@ impl App {
     /// What stops the light. An open dialog covers only the menu, which would open behind it.
     fn emergency(&self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 3] {
         let is_behind = window.has_active_dialog(cx);
+        let is_modern = theme::skin(cx) == Skin::Modern;
         let colours = colours(cx);
         let session = self.session.read(cx);
         let connected = session.status == Status::Connected;
@@ -1073,16 +1077,35 @@ impl App {
         )
         // Windows keeps this key for its Task Manager.
         .when(cfg!(windows), |stop| stop.tooltip(tr!("Stop all functions")))
-        .h(sizes(cx).control_lg)
-        // Room for two digits, so that nothing beside it moves.
-        .child(number(if idle { String::new() } else { running.to_string() }).w_6())
+        .h(sizes(cx).bar_tool)
+        // Nothing beside it moves when the number comes: in Classic there is room for two digits.
+        .map(|stop| match (is_modern, idle) {
+            (false, _) => {
+                stop.child(number(if idle { String::new() } else { running.to_string() }).w_6())
+            }
+            (true, true) => stop.compact().w(sizes(cx).bar_tool),
+            // On its corner, where it needs no room.
+            (true, false) => stop.compact().w(sizes(cx).bar_tool).child(
+                number(running.to_string())
+                    .absolute()
+                    .top(rems(-0.2))
+                    .right(rems(-0.2))
+                    .px(rems(0.2))
+                    .rounded_full()
+                    .text_xs()
+                    .line_height(rems(0.9))
+                    .bg(colours.live)
+                    .text_color(crate::theme::readable_on(colours.live)),
+            ),
+        })
         .on_click(cx.listener(|this, _, _, cx| {
             this.act(LiveAction::StopAll { fade_out: 0 }, cx);
         }));
         let fade = Button::new("stop-fading")
             .ghost()
             .compact()
-            .h(sizes(cx).control_lg)
+            .h(sizes(cx).bar_tool)
+            .when(is_modern, |fade| fade.w(sizes(cx).control_sm))
             .icon(IconName::ChevronDown)
             .tooltip(tr!("Fade and stop"))
             .disabled(idle || is_behind)
@@ -1095,14 +1118,17 @@ impl App {
                 })
             });
         let blackout_button = Button::new("blackout")
-            .h(sizes(cx).control_lg)
+            .h(sizes(cx).bar_tool)
             // A notice says in words that it is on.
-            .w(sizes(cx).control_lg)
+            .w(sizes(cx).bar_tool)
             .compact()
             .when(!blackout, |button| button.ghost())
             .tooltip(if blackout { tr!("Blackout is on") } else { tr!("Blackout") })
             .accessibility_label(tr!("Blackout"))
-            .child(QlcIcon::Blackout.of_tool(connected, cx))
+            .child(match blackout && connected {
+                true => QlcIcon::Blackout.image_in(colours.on_danger).size(sizes(cx).sign),
+                false => QlcIcon::Blackout.of_tool(connected, cx),
+            })
             .when(blackout, |button| {
                 // The kit's own danger look is a pale tint, too weak for this.
                 let look = ButtonCustomVariant::new(cx)
@@ -1381,7 +1407,7 @@ fn look_menu(cx: &mut Context<App>) -> impl IntoElement + use<> {
 fn framed(content: AnyElement, cx: &gpui_kit::App) -> Div {
     let (sizes, colours) = (sizes(cx), colours(cx));
     let page = v_flex().size_full().p(sizes.page_pad).rounded(sizes.radius_page).bg(colours.page);
-    v_flex().flex_1().min_h_0().px(sizes.page_gap).child(page.child(content))
+    v_flex().flex_1().min_h_0().px(sizes.page_gap).pb(sizes.page_gap).child(page.child(content))
 }
 
 /// The versions of a show often differ only in the end of their names, so these are whole.

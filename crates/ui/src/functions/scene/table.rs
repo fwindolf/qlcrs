@@ -52,10 +52,10 @@ impl Column {
 }
 
 /// Fixtures of the same type and mode, under its name.
-struct Type {
-    key: SharedString,
-    name: SharedString,
-    fixtures: Vec<FixtureId>,
+pub(super) struct Type {
+    pub key: SharedString,
+    pub name: SharedString,
+    pub fixtures: Vec<FixtureId>,
 }
 
 enum Row {
@@ -64,7 +64,7 @@ enum Row {
 }
 
 /// The types in the order of their first fixture.
-fn types(show: &Show, fixtures: Vec<FixtureId>) -> Vec<Type> {
+pub(super) fn types(show: &Show, fixtures: Vec<FixtureId>) -> Vec<Type> {
     let mut types: Vec<Type> = Vec::new();
     for id in fixtures {
         let Some(fixture) = show.fixtures.get(&id) else { continue };
@@ -96,22 +96,26 @@ fn of_any(show: &Show, aspects: &[Aspect], among: &[FixtureId]) -> Vec<Channel> 
 }
 
 impl SceneEditor {
-    /// Whether the table is what the editor shows.
-    pub(super) fn is_table(&self, cx: &App) -> bool {
-        self.view == View::General && has_table(cx)
+    /// Whether the editor shows all fixtures as tiles or in the table.
+    pub(super) fn is_overview(&self, cx: &App) -> bool {
+        matches!(self.view, View::Tiles | View::General) && has_table(cx)
     }
 
     /// The fixtures in the order in which the list or table has them.
     pub(super) fn listed(&self, cx: &App) -> Vec<FixtureId> {
         let fixtures = self.fixtures(cx);
-        if !self.is_table(cx) {
+        if !self.is_overview(cx) {
             return fixtures;
         }
         types(self.show(cx), fixtures).into_iter().flat_map(|it| it.fixtures).collect()
     }
 
-    pub(super) fn show_in_table(&self, id: FixtureId, cx: &App) {
-        if !self.is_table(cx) {
+    pub(super) fn show_in_overview(&self, id: FixtureId, cx: &App) {
+        if !self.is_overview(cx) {
+            return;
+        }
+        if self.view == View::Tiles {
+            self.tile_to_show.set(Some(id));
             return;
         }
         let rows = rows(types(self.show(cx), self.fixtures(cx)));
@@ -121,13 +125,41 @@ impl SceneEditor {
         }
     }
 
-    pub(super) fn table(
+    fn tiles_or_rows(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.view {
+            View::Tiles => self.tiles(cx),
+            _ => self.rows(cx),
+        }
+    }
+
+    pub(super) fn select_all_of(&mut self, all: &[FixtureId], cx: &mut Context<Self>) {
+        self.picked.clear();
+        self.selected = all.iter().copied().collect();
+        self.anchor = all.first().copied();
+        cx.notify();
+    }
+
+    /// Those of them that the scene sets, or somebody right now.
+    pub(super) fn set_of(&self, all: Vec<Channel>, cx: &App) -> Vec<Channel> {
+        let values = self.values(cx);
+        let is_set = |channel: &Channel| {
+            values.is_some_and(|all| channels::ticked(all, &[*channel]) == Ticked::All)
+                || self.held_value(Fader::Channel(*channel), cx).is_some()
+        };
+        all.into_iter().filter(is_set).collect()
+    }
+
+    /// All fixtures, and beside them what the selected ones do.
+    pub(super) fn overview(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        if self.has_inspector_elsewhere || self.is_wide {
+            return v_flex().size_full().child(self.tiles_or_rows(cx));
+        }
         let room = window.viewport_size().width / window.rem_size() - LIST;
-        let (list, inspector) = (self.rows(cx), self.inspector(window, cx));
+        let (list, inspector) = (self.tiles_or_rows(cx), self.inspector(window, cx));
         let edge = colours(cx).line;
         match room < NARROW {
             true => v_flex()
@@ -235,12 +267,7 @@ impl SceneEditor {
             .hover(|row| row.text_color(look.ink))
             .child(div().truncate().child(name.clone()))
             .child(number(all.len().to_string()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.picked.clear();
-                this.selected = all.iter().copied().collect();
-                this.anchor = all.first().copied();
-                cx.notify();
-            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.select_all_of(&all, cx)))
             .into_any_element()
     }
 
@@ -248,6 +275,7 @@ impl SceneEditor {
         let show = self.show(cx).clone();
         let Some(fixture) = show.fixtures.get(&id) else { return Empty.into_any_element() };
         let (look, on) = (colours(cx), self.selected.contains(&id));
+        let radius = sizes(cx).radius_sm;
         let name = h_flex()
             .w(rems(NAME))
             .flex_shrink_0()
@@ -263,13 +291,23 @@ impl SceneEditor {
             .test_support()
             .h(sizes(cx).row_sm)
             .w_full()
-            .px_2()
-            .gap_1()
-            .rounded(sizes(cx).radius_sm)
-            .when(on, |row| row.bg(look.edit_soft).text_color(look.edit_ink))
-            .when(!on, |row| row.hover(|style| style.bg(look.hover)))
-            .child(name)
-            .children(columns.iter().map(|column| self.cell(&show, id, *column, cx)))
+            .py(sizes(cx).row_gap * 0.5)
+            .child(
+                h_flex()
+                    .relative()
+                    .size_full()
+                    .px_2()
+                    .gap_1()
+                    .rounded(radius)
+                    .when(on, |row| row.bg(look.edit_soft).text_color(look.edit_ink))
+                    .when(!on, |row| row.hover(|style| style.bg(look.hover)))
+                    .children(on.then(|| {
+                        let mark = div().absolute().left_0().top_0().bottom_0();
+                        mark.w(sizes(cx).row_gap * 2.0).rounded_l(radius).bg(look.edit_ink)
+                    }))
+                    .child(name)
+                    .children(columns.iter().map(|column| self.cell(&show, id, *column, cx))),
+            )
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.select(id, event.modifiers(), cx);
             }))
@@ -287,14 +325,12 @@ impl SceneEditor {
         if all.is_empty() {
             return cell;
         }
-        let held = |channel: &Channel| self.held_value(Fader::Channel(*channel), cx).is_some();
-        let values = self.values(cx);
-        let is_set = |channel: &Channel| {
-            values.is_some_and(|all| channels::ticked(all, &[*channel]) == Ticked::All)
-                || held(channel)
+        let set = self.set_of(all, cx);
+        let Some(&first) = set.first() else {
+            // On a selected row, a line would be as good as none.
+            let is_selected = self.selected.contains(&id);
+            return cell.border_color(if is_selected { look.edge } else { look.line });
         };
-        let set: Vec<_> = all.into_iter().filter(is_set).collect();
-        let Some(&first) = set.first() else { return cell.border_color(look.line) };
         let cell = cell.bg(look.hover).text_color(look.ink);
         let value = |channel| self.value_of(Fader::Channel(channel), cx);
         let central = self.central_of(&[id], cx).and_then(|id| show.central_colours.get(&id));

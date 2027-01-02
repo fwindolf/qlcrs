@@ -14,6 +14,7 @@ use crate::shared::function_tree::{FunctionSearch, kind_of};
 use crate::shared::parts::address_of;
 use crate::shared::tree::fits;
 use crate::shared::trigger::names_of;
+use crate::theme::colours;
 
 const CONTEXT_OF_FINDER: &str = "Finder";
 const WIDTH: Rems = rems(46.0);
@@ -375,9 +376,9 @@ impl App {
         let width = WIDTH.to_pixels(window.rem_size());
         // Blackout and Stop all stay within reach.
         let top = (sizes(cx).bar + rems(0.5)).to_pixels(window.rem_size());
-        window.open_dialog(cx, move |dialog, window, _| {
+        window.open_dialog(cx, move |dialog, window, cx| {
             let top = top.max(window.viewport_size().height / 10.0);
-            dialog.w(width).margin_top(top).child(finder.clone())
+            dialog.bg(colours(cx).surface).w(width).margin_top(top).child(finder.clone())
         });
         search.update(cx, |search, cx| search.focus(window, cx));
     }

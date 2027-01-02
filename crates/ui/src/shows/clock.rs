@@ -78,7 +78,7 @@ impl Shows {
         self.note.filter(|_| !self.is_operating && self.position(cx).is_none())
     }
 
-    fn plays(&self, cx: &App) -> bool {
+    pub(super) fn plays(&self, cx: &App) -> bool {
         self.position(cx).is_some_and(|position| !position.is_paused)
     }
 

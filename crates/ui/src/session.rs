@@ -144,13 +144,22 @@ pub type CopiedChannels = Vec<((FixtureId, u16), Option<u8>)>;
 pub struct SceneTools {
     /// A tab for each fixture, and not all of them side by side.
     pub has_tabs: bool,
-    /// In the modern look, and not the table.
-    pub shows_faders: bool,
+    /// In the modern look.
+    pub shows: SceneShows,
     /// The fixture whose tab was opened last.
     pub open: Option<FixtureId>,
     pub copied: Option<CopiedChannels>,
     /// The chaser that got the last copy.
     pub chaser: Option<FunctionId>,
+}
+
+/// How the modern look shows the fixtures of a scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SceneShows {
+    #[default]
+    Tiles,
+    Table,
+    Faders,
 }
 
 /// What the command line says about operate mode.
@@ -200,7 +209,7 @@ impl Session {
         // The same numbers mean other fixtures and functions now.
         self.scene_tools = SceneTools {
             has_tabs: self.scene_tools.has_tabs,
-            shows_faders: self.scene_tools.shows_faders,
+            shows: self.scene_tools.shows,
             ..SceneTools::default()
         };
     }

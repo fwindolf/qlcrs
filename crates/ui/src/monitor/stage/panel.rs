@@ -15,6 +15,7 @@ use crate::monitor::places::{change_places, named_all, place_of};
 use crate::monitor::plan;
 use crate::shared::colour_dialog::pick_colour;
 use crate::shared::number_field::{Chosen, NumberField, Stepped};
+use crate::shared::panel::has_panels;
 use crate::shared::parts::tool;
 use crate::theme::{colours, sizes};
 
@@ -143,7 +144,14 @@ impl Stage {
             .border_l_1()
             .border_color(colours(cx).line)
             .bg(colours(cx).surface);
-        let Some(panel) = &self.panel else { return side.children(self.outside_button(cx)) };
+        let Some(panel) = &self.panel else {
+            let is_hinted = has_panels(cx) && !self.lamps.is_empty();
+            let hint = is_hinted.then(|| tr!("Select a fixture to place it"));
+            let text = div().text_color(colours(cx).ink_muted);
+            return side
+                .children(hint.map(|hint| text.child(hint)))
+                .children(self.outside_button(cx));
+        };
         let mut gels = panel.ids.iter().filter_map(|id| Some(place_of(&self.show, *id)?.gel));
         let first = gels.next().flatten();
         let has_gel = first.is_some() || gels.clone().any(|gel| gel.is_some());

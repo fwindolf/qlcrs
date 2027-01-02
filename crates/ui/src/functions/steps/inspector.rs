@@ -2,12 +2,13 @@
 //! what the selected steps and the whole chaser do.
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{StyledExt as _, v_flex};
 use gpui_kit::*;
 use qlcrs_language::{count, tr, translate};
 
 use super::{CHOICES, StepsEditor};
 use crate::functions::inspector::{has_inspector, inspector, is_wider, segments};
+use crate::shared::panel::beside;
 use crate::shared::parts::{divider, toolbar};
 use crate::theme::sizes;
 
@@ -19,13 +20,21 @@ const NAME: Rems = rems(14.0);
 impl StepsEditor {
     /// Takes the arrangement for the look and the room there is.
     pub(super) fn arrange(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let has_inspector = has_inspector(window, cx) && !self.is_small;
+        let has_room = has_inspector(window, cx);
+        let has_inspector = has_room && !self.is_small;
+        let has_cards = has_room && self.is_small;
         let has_picture = has_inspector && is_wider(WITH_PICTURE, window);
-        if (has_inspector, has_picture) == (self.has_inspector, self.has_picture) {
+        let before = (self.has_inspector, self.has_picture, self.has_cards);
+        if (has_inspector, has_picture, has_cards) == before {
             return;
         }
+        self.has_cards = has_cards;
+        self.name.update(cx, |name, cx| name.show_label(!has_cards, cx));
+        if let Some(values) = &self.values {
+            values.update(cx, |values, cx| values.leave_inspector(has_cards, cx));
+        }
         (self.has_inspector, self.has_picture) = (has_inspector, has_picture);
-        self.speeds.update(cx, |speeds, cx| speeds.stand_upright(has_inspector, cx));
+        self.speeds.update(cx, |speeds, cx| speeds.stand_upright(has_room, cx));
         self.list.update(cx, |list, cx| {
             list.delegate_mut().arrange(has_inspector, has_picture);
             list.refresh(cx);
@@ -60,10 +69,11 @@ impl StepsEditor {
             .children(has_steps.then(|| self.strip(cx)))
             .child(list.min_h_0())
             .child(div().flex_shrink_0().p_2().child(add));
-        h_flex().size_full().items_stretch().child(work).child(self.beside(cx))
+        beside(work, self.beside(cx), cx)
     }
 
-    fn beside(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The times of the selected steps.
+    pub(super) fn times(&self, cx: &mut Context<Self>) -> Div {
         let selected = self.selected(cx);
         let title = match (selected.len(), selected.first()) {
             (1, Some(step)) => tr!("Step {number}", number = step + 1),
@@ -72,8 +82,11 @@ impl StepsEditor {
                 tr!("{steps} selected", steps = count!(count, "{count} step", "{count} steps"))
             }
         };
-        let times =
-            v_flex().gap_3().child(div().font_semibold().child(title)).child(self.speeds.clone());
+        v_flex().gap_3().child(div().font_semibold().child(title)).child(self.speeds.clone())
+    }
+
+    fn beside(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let times = self.times(cx);
         let choices = CHOICES.iter().map(|choice| {
             let id = |name| SharedString::from(format!("{}-{name}", choice.id));
             let options = choice.options.iter().map(|&(name, _)| (id(name), name));

@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 
 use futures::channel::oneshot;
 
+use crate::theme::colours;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogButtonProps, DialogClose, DialogFooter};
 use gpui_kit::component::{
@@ -85,6 +86,7 @@ pub fn ask_in_steps(
                 ),
             ));
         dialog
+            .bg(colours(cx).surface)
             .w(width)
             // A slip beside the dialog must not lose what was entered.
             .overlay_closable(false)
@@ -108,9 +110,10 @@ pub fn show(
     cx: &mut App,
 ) {
     let (title, content) = (title.into(), content.into());
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let close = DialogAction::new().child(Button::new("take").primary().label(tr!("OK")));
         dialog
+            .bg(colours(cx).surface)
             .w(width)
             .title(title.clone())
             .child(content.clone())
@@ -122,10 +125,11 @@ pub fn show(
 pub fn tell(title: impl Into<SharedString>, text: Vec<String>, window: &mut Window, cx: &mut App) {
     let title = title.into();
     let text: Vec<_> = text.into_iter().map(SharedString::from).collect();
-    window.open_dialog(cx, move |dialog, window, _| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let lines = v_flex().id("lines").gap_3().max_h_96();
         let close = DialogAction::new().child(Button::new("take").primary().label(tr!("OK")));
         dialog
+            .bg(colours(cx).surface)
             .w(rems(28.0).to_pixels(window.rem_size()))
             .title(title.clone())
             .child(div().id("told").test_support().child(lines.overflow_y_scrollbar().children(
@@ -169,7 +173,7 @@ pub fn choose(
     waiting.push((question.clone(), Rc::downgrade(&reply)));
     let focus = cx.focus_handle();
     let on_safe = focus.clone();
-    window.open_dialog(cx, move |dialog, window, _| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let others = answers.iter().enumerate().rev().filter(|(number, _)| *number != safe);
         let buttons = others.chain([(safe, &answers[safe])]).map(|(number, answer)| {
             let reply = reply.clone();
@@ -189,6 +193,7 @@ pub fn choose(
         // It stays for a moment while it fades out.
         let dismissed = reply.clone();
         dialog
+            .bg(colours(cx).surface)
             .w(rems(28.0).to_pixels(window.rem_size()))
             .overlay_closable(false)
             .on_close(move |_, _, _| _ = dismissed.take())

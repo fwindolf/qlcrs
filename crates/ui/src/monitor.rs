@@ -16,6 +16,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     Icon, IconName, Sizable as _, StyledExt as _, Theme, VirtualListScrollHandle, h_flex, v_flex,
@@ -37,6 +38,7 @@ use crate::shared::choice::{Choice, Choices, choices, show as show_choice};
 use crate::shared::fader;
 use crate::shared::font::{QtFont, in_font};
 use crate::shared::font_dialog::pick_font;
+use crate::shared::panel::{has_panels, in_window};
 use crate::shared::parts::{address_of, divider, empty, number, tool, toolbar, universe_name};
 use crate::theme::{colours, sizes, skin};
 use space::Space;
@@ -248,9 +250,23 @@ fn view_switches(
         (View::Plan, "monitor-plan", tr!("2D View")),
         (View::Space, "monitor-space", tr!("3D View")),
     ];
-    let others = all
-        .into_iter()
-        .filter(move |(view, ..)| *view != shown && (*view != View::Space || offers_space));
+    let all = all.into_iter().filter(move |(view, ..)| *view != View::Space || offers_space);
+    if has_panels(cx) {
+        let all: Vec<_> = all.collect();
+        let tabs = all.iter().map(|(_, id, name)| {
+            Tab::new().aria_label(*name).child(div().id(*id).test_support().child(*name))
+        });
+        let index = all.iter().position(|(view, ..)| *view == shown).unwrap_or_default();
+        let bar = TabBar::new("monitor-views").segmented().selected_index(index).children(tabs);
+        // The next view has tabs of its own, so a tab that took the focus would lose it.
+        let keeps_focus = div().capture_any_mouse_down(|_, window, _| window.prevent_default());
+        return keeps_focus.flex_shrink_0().child(bar.on_click(move |at, window, cx| {
+            if let Some((view, ..)) = all.get(*at).filter(|(view, ..)| *view != shown) {
+                go(view, window, cx);
+            }
+        }));
+    }
+    let others = all.filter(move |(view, ..)| *view != shown);
     h_flex().gap_1().children(others.map(|(view, id, name)| {
         let go = go.clone();
         Button::new(id).label(name).small().on_click(move |_, window, cx| go(&view, window, cx))
@@ -468,7 +484,8 @@ impl Monitor {
         let font = self.font(cx);
         let measures = Measures::new(font.size, rem);
         // The scroll bar needs some of it, too.
-        let room = f32::from(window.viewport_size().width) - 4.0 * measures.gap;
+        let around = f32::from(crate::theme::sizes(cx).page_gap.to_pixels(rem)) * 2.0;
+        let room = f32::from(window.viewport_size().width) - 4.0 * measures.gap - around;
         let sizes: Vec<_> =
             self.strips.iter().map(|it| measures.fixture(it.channels.len(), room)).collect();
         let rows = in_rows(sizes.iter().map(|(_, [width, _])| *width), measures.gap, room);
@@ -590,14 +607,16 @@ impl Render for Monitor {
             .size_full()
             .bg(colours.ground)
             .text_color(colours.ink)
-            .children((view == View::Dmx).then(|| self.tools(cx)))
             .child(
                 v_flex()
                     .flex_1()
                     .min_h_0()
                     .when(!is_connected, |channels| channels.opacity(OLD))
                     .child(match view {
-                        View::Dmx => self.channels(window, cx),
+                        View::Dmx => {
+                            let (tools, channels) = (self.tools(cx), self.channels(window, cx));
+                            in_window(tools, channels, None, cx).into_any_element()
+                        }
                         View::Plan => self.stage.clone().into_any_element(),
                         View::Space => self.space.clone().into_any_element(),
                     }),

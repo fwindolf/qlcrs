@@ -13,11 +13,12 @@ use super::{Board, NoteSpot, Shows};
 use crate::icons::QlcIcon;
 use crate::shared::colour_menu::colour_menu;
 use crate::shared::duration;
+use crate::shared::panel::has_panels;
 use crate::shared::parts::tool;
 use crate::shared::scaled::unit;
 use crate::shows::edits::{Edit, Look};
 use crate::shows::scale::clock;
-use crate::shows::timeline::{Held, LOW_TRACK};
+use crate::shows::timeline::{GAP, Held, LOW_TRACK};
 use crate::shows::tools::{Change, Do, PAGE};
 use crate::theme::{colours, sizes};
 
@@ -334,8 +335,10 @@ impl Shows {
         let is_selected = self.note == Some(spot);
         let colour = note.colour.map_or(colours(cx).ink_muted, rgb);
         // Its edge keeps a colour visible that is like the ground.
+        let is_modern = has_panels(cx);
         let start_line =
             div().absolute().top_0().left_0().h_full().bg(colour).map(|it| match note.colour {
+                _ if is_modern => it.w(unit(4.0)).rounded_l(sizes(cx).radius_sm),
                 Some(_) => it.w(unit(5.0)).border_1().border_color(colours(cx).edge),
                 None => it.w(unit(2.0)),
             });
@@ -364,7 +367,10 @@ impl Shows {
         });
         let range = (length > 0).then(|| {
             let range = div().absolute().top_0().left_0().h_full().w(unit(bar));
-            range.bg(colour.opacity(TINT)).border_1().border_color(colours(cx).edge)
+            match is_modern {
+                true => range.bg(colours(cx).pad).rounded(sizes(cx).radius_sm),
+                false => range.bg(colour.opacity(TINT)).border_1().border_color(colours(cx).edge),
+            }
         });
         Some(
             div()
@@ -374,8 +380,10 @@ impl Shows {
                 .aria_label(note.text.clone())
                 .aria_selected(is_selected)
                 .absolute()
-                .top_0()
-                .h_full()
+                .map(|it| match is_modern {
+                    true => it.top(GAP).bottom(GAP),
+                    false => it.top_0().h_full(),
+                })
                 .left(unit(self.scale.x(start)))
                 .min_w(unit(bar))
                 .when_some(room, |it, room| it.max_w(unit(room.max(bar))))
@@ -398,6 +406,7 @@ impl Shows {
                 )
                 .when(is_selected, |it| {
                     let frame = div().absolute().top_0().left_0().size_full().border_2();
+                    let frame = frame.when(is_modern, |it| it.rounded(sizes(cx).radius_sm));
                     it.child(frame.border_color(colours(cx).edit_ink))
                 })
                 .children(handle)

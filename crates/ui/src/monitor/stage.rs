@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use gpui_kit::component::select::Select;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Backdrop, Command, FixtureId, FunctionId, Show, StagePlan};
@@ -27,6 +27,7 @@ use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show as show_choice};
 use crate::shared::follow::follow_mouse;
 use crate::shared::number_field::{Chosen, NumberField};
+use crate::shared::panel::in_window;
 use crate::shared::parts::{divider, switch, tool, toolbar};
 use crate::theme::{on_dark, sizes};
 pub use hold::bindings;
@@ -598,13 +599,7 @@ impl Render for Stage {
                     div().absolute().inset_0().flex().items_center().justify_center().child(text),
                 )
             });
-        v_flex().size_full().child(self.tools(cx)).child(
-            h_flex()
-                .items_stretch()
-                .flex_1()
-                .min_h_0()
-                .child(room)
-                .children((!self.is_operating).then(|| self.side(cx))),
-        )
+        let side = (!self.is_operating).then(|| self.side(cx));
+        in_window(self.tools(cx), room, side, cx)
     }
 }

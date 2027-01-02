@@ -14,6 +14,7 @@ use crate::icons::QlcIcon;
 use crate::session::OpenFunction;
 use crate::shared::function_tree::kind_of;
 use crate::shared::look::{Hint, Light};
+use crate::shared::panel::beside;
 use crate::shared::parts::{number, toolbar};
 use crate::theme::{colours, sizes};
 
@@ -67,7 +68,7 @@ impl CollectionEditor {
         // An empty list has its own button.
         let foot = (!self.members.is_empty()).then_some(foot);
         let work = v_flex().flex_1().min_w_0().child(bar).child(list).children(foot);
-        h_flex().size_full().items_stretch().child(work).child(self.beside(cx))
+        beside(work, self.beside(cx), cx)
     }
 
     /// About the selected functions, or about all if none is selected.

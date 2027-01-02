@@ -259,7 +259,7 @@ impl Wizard {
 
     fn fixtures_tab(&self, cx: &mut Context<Self>) -> Div {
         let this = cx.entity();
-        let list = tree(&self.fixtures, move |row, entry, _, _, cx| {
+        let list = tree(&self.fixtures, move |row, entry, is_selected, _, cx| {
             let item = entry.item();
             let wizard = this.read(cx);
             let of = wizard.types.iter().find(|of| of.def.0 == *item.id);
@@ -289,7 +289,7 @@ impl Wizard {
                 .child(div().min_w_0().truncate().child(item.label.clone()));
             let line = h_flex().id(SharedString::from(format!("row {}", item.id))).test_support();
             let kinds = div().flex_1().min_w_0().truncate().children(kinds);
-            tree_row(row, cx).child(line.w_full().gap_3().child(name).child(kinds))
+            tree_row(row, is_selected, cx).child(line.w_full().gap_3().child(name).child(kinds))
         });
         let list = match self.types.is_empty() {
             true => empty(tr!("Add the fixtures that need functions"), None, cx).into_any_element(),

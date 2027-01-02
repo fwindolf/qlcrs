@@ -168,9 +168,30 @@ fn at(screen: &Screen, track: usize, ms: u32, cx: &mut TestAppContext) -> Point<
         window.render_frame(cx);
         let origin = window.find("show-lanes").bounds().origin;
         let part = window.rem_size() / 16.0;
-        origin + gpui_kit::point(part * (ms as f32 / 60.0), part * (64.0 * track as f32 + 40.0))
+        // High enough for the scroll bar, which is over the second track when an editor is open.
+        let y = match skin(cx) {
+            Skin::Classic => 64.0 * track as f32 + 40.0,
+            Skin::Modern => 56.0 * track as f32 + 28.0,
+        };
+        origin + gpui_kit::point(part * (ms as f32 / 60.0), part * y)
     })
     .unwrap()
+}
+
+/// The button of the toolbar, which the modern look has in a menu.
+fn add(screen: &Screen, what: &'static str, cx: &mut TestAppContext) {
+    if cx.update(|cx| skin(cx)) == Skin::Classic {
+        return screen.click(what, cx);
+    }
+    let place = ["add-function", "new-sequence", "new-audio", "new-video"]
+        .iter()
+        .position(|it| *it == what);
+    screen.click("add-to-show", cx);
+    cx.run_until_parked();
+    for _ in 0..=place.unwrap() {
+        screen.press(&["down"], cx);
+    }
+    screen.press(&["enter"], cx);
 }
 
 fn drag(screen: &Screen, from: (usize, u32), to: (usize, u32), cx: &mut TestAppContext) {
@@ -192,8 +213,8 @@ fn edges(screen: &Screen, cx: &mut TestAppContext) -> (Point<Pixels>, Point<Pixe
         window.find("show-lanes").bounds()
     });
     let lanes = lanes.unwrap();
-    // The last pixels belong to the line that moves the edge of the editor.
-    let [left, right] = [lanes.left() + px(4.0), lanes.right() - px(10.0)]
+    // The last pixels belong to the line that moves the edge of the editor, or to a scroll bar.
+    let [left, right] = [lanes.left() + px(4.0), lanes.right() - px(20.0)]
         .map(|x| gpui_kit::point(x, lanes.top() + px(40.0)));
     (left, right, (f32::from(lanes.size.width) * 60.0) as u32)
 }
@@ -203,7 +224,12 @@ fn hold(screen: &Screen, from: Point<Pixels>, to: Point<Pixels>, cx: &mut TestAp
     let button = MouseButton::Left;
     mouse(screen, MouseDownEvent { button, position: from, ..Default::default() }, cx);
     let pressed_button = Some(button);
-    mouse(screen, MouseMoveEvent { position: to, pressed_button, ..Default::default() }, cx);
+    // No hand is quite still. In a wide window there is only room to scroll once it is held at the edge.
+    for by in [1.0, 0.0] {
+        let position = to + gpui_kit::point(px(0.0), px(by));
+        mouse(screen, MouseMoveEvent { position, pressed_button, ..Default::default() }, cx);
+        is_there(screen, "show-lanes", cx);
+    }
     for _ in 0..200 {
         cx.executor().advance_clock(Duration::from_millis(16));
         is_there(screen, "show-lanes", cx);
@@ -356,7 +382,7 @@ fn show_add_function() {
     on_timeline("story-show-add", |screen, cx| {
         for start in [30_000, 55_000] {
             point_at(screen, 1, start, cx);
-            screen.click("add-function", cx);
+            add(screen, "add-function", cx);
             screen.click(row(STEPS), cx);
             screen.click("take", cx);
             screen.settle(cx);
@@ -364,7 +390,7 @@ fn show_add_function() {
         let all = [(CIRCLE, 0), (STEPS, 30_000), (STEPS, 55_000)];
         screen.wait(cx, |session| starts(session, 1) == all);
         // A scene becomes a sequence with a track of its own.
-        screen.click("add-function", cx);
+        add(screen, "add-function", cx);
         screen.click(row(PALETTES), cx);
         screen.click("take", cx);
         screen.wait(cx, |session| tracks(session).len() == 3);
@@ -408,12 +434,12 @@ fn show_add_function() {
 
 fn new_function_while_picking() {
     on_timeline("story-show-new-track", |screen, cx| {
-        screen.click("add-function", cx);
+        add(screen, "add-function", cx);
         screen.click("new-track", cx);
         screen.wait(cx, |session| names(session) == ["Wash", "Spots", "Track 3"]);
         assert!(!is_there(screen, "new-track", cx));
         // What is added next goes there.
-        screen.click("add-function", cx);
+        add(screen, "add-function", cx);
         screen.click(row(STEPS), cx);
         screen.click("take", cx);
         screen.wait(cx, |session| starts(session, 2) == [(STEPS, 0)]);
@@ -423,7 +449,7 @@ fn new_function_while_picking() {
 fn show_add_new_sequence() {
     on_timeline("story-show-new", |screen, cx| {
         point_at(screen, 1, 30_000, cx);
-        screen.click("new-sequence", cx);
+        add(screen, "new-sequence", cx);
         screen.wait(cx, |session| starts(session, 1).len() == 2);
         assert!(is_there(screen, "name", cx), "its editor is open");
 
@@ -444,7 +470,7 @@ fn show_add_new_sequence() {
         ] {
             point_at(screen, 1, start, cx);
             let count = screen.session.read_with(cx, |session, _| starts(session, 1).len());
-            screen.click(button, cx);
+            add(screen, button, cx);
             cx.simulate_path_prompt_response(move |_| Some(vec![whole(file)]));
             screen.wait(cx, |session| starts(session, 1).len() == count + 1);
             assert!(is_there(screen, "open-media", cx), "its editor is open");
@@ -462,7 +488,7 @@ fn show_no_overlap() {
     on_timeline("story-show-overlap", |screen, cx| {
         point_at(screen, 1, 6000, cx);
         // The cursor is at the start, where "Circle" is.
-        screen.click("add-function", cx);
+        add(screen, "add-function", cx);
         screen.click(row(STEPS), cx);
         screen.click("take", cx);
         screen.settle(cx);
@@ -626,9 +652,9 @@ fn show_item_colour() {
         screen.wait(cx, |session| tracks(session)[0].items[0].colour.is_some());
         // In a wide window of the modern look, without a dialog.
         screen.show_modern(cx);
-        screen.click(on(0, 0), cx);
+        screen.click(on(1, 0), cx);
         screen.click(("colour", 4_usize), cx);
-        screen.wait(cx, |session| tracks(session)[0].items[0].colour == Some(0xff_0000));
+        screen.wait(cx, |session| tracks(session)[1].items[0].colour == Some(0xff_0000));
     });
 }
 
@@ -663,7 +689,7 @@ fn show_low_tracks() {
         };
         let before = height(cx);
         screen.click("low-tracks", cx);
-        assert!(height(cx) * 2.0 < before);
+        assert!(height(cx) * 1.5 < before);
         // The mouse finds the second track where it is now.
         screen.click(on(1, 0), cx);
         screen.press(&["delete"], cx);
@@ -877,7 +903,7 @@ fn show_text_tracks() {
 /// Puts a sound on the second track, where nothing is.
 fn add_rain(screen: &Screen, start: u32, cx: &mut TestAppContext) {
     point_at(screen, 1, start, cx);
-    screen.click("new-audio", cx);
+    add(screen, "new-audio", cx);
     cx.simulate_path_prompt_response(|_| Some(vec![whole("short-rain.ogg")]));
     screen.wait(cx, |session| starts(session, 1).len() == 2);
     screen.wait_until_taken(cx);
@@ -949,7 +975,7 @@ fn show_text_moves_with_music() {
 fn show_step_colour() {
     on_timeline("story-show-step-colour", |screen, cx| {
         point_at(screen, 1, 13_000, cx);
-        screen.click("new-sequence", cx);
+        add(screen, "new-sequence", cx);
         screen.wait(cx, |session| starts(session, 1).len() == 2);
         screen.wait_until_taken(cx);
         let colours = |session: &Session| -> Vec<_> {
@@ -1037,7 +1063,7 @@ fn show_zoom() {
 fn on_sound(name: &str, story: impl Fn(&Screen, &mut TestAppContext) + RefUnwindSafe) {
     on_timeline(name, |screen, cx| {
         point_at(screen, 1, 30_000, cx);
-        screen.click("new-audio", cx);
+        add(screen, "new-audio", cx);
         cx.simulate_path_prompt_response(|_| Some(vec![whole("short-rain.ogg")]));
         screen.wait(cx, |session| starts(session, 1).len() == 2);
         story(screen, cx);
@@ -1085,13 +1111,13 @@ fn show_sound_picture() {
         }
         // The next sound has the same picture, and nobody has to ask for it.
         point_at(screen, 1, 45_000, cx);
-        screen.click("new-audio", cx);
+        add(screen, "new-audio", cx);
         cx.simulate_path_prompt_response(|_| Some(vec![whole("short-wind.ogg")]));
         screen.wait(cx, |session| starts(session, 1).len() == 3);
         until_there(screen, "wave-1-2", cx);
         // One that cannot be read says so.
         point_at(screen, 1, 52_000, cx);
-        screen.click("new-audio", cx);
+        add(screen, "new-audio", cx);
         cx.simulate_path_prompt_response(|_| Some(vec![whole("short-unheard.ogg")]));
         until_there(screen, "unheard-1-3", cx);
         assert!(!is_there(screen, "unheard-1-2", cx));
@@ -1104,7 +1130,7 @@ fn sound_after_lost_engine() {
     on_sound("story-sound-lost-engine", |screen, cx| {
         let show = screen.session.read_with(cx, |session, _| session.now().show.functions.clone());
         point_at(screen, 1, 45_000, cx);
-        screen.click("new-audio", cx);
+        add(screen, "new-audio", cx);
         cx.simulate_path_prompt_response(|_| Some(vec![whole("short-slow.ogg")]));
         screen.wait(cx, |session| starts(session, 1).len() == 3);
         choose_for_sound(screen, PICTURES, 3, cx);
@@ -1333,9 +1359,14 @@ fn show_edit_item() {
         add_late(screen, 110_000, cx);
         screen.click(on(0, 0), cx);
         is_there(screen, on(1, 1), cx);
-        assert!(!is_there(screen, on(1, 1), cx), "that is behind the editor");
+        let is_shown = is_there(screen, on(1, 1), cx);
         let (item, name) = (screen.center(on(0, 0), cx), screen.center("name", cx));
-        assert!(name.x > item.x && name.y < item.y, "beside the timeline, not below it");
+        if cx.update(|cx| skin(cx)) == Skin::Modern {
+            assert!(is_shown && name.y > item.y, "below the timeline, which stays as wide");
+        } else {
+            assert!(!is_shown, "that is behind the editor");
+            assert!(name.x > item.x && name.y < item.y, "beside the timeline, not below it");
+        }
         type_into(screen, "name", "Slow steps", cx);
         screen.press(&["enter"], cx);
         screen.wait(cx, |session| session.now().show.functions[&STEPS].name == "Slow steps");

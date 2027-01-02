@@ -27,6 +27,7 @@ pub mod name_dialog;
 pub mod name_field;
 pub mod number_field;
 pub mod order;
+pub mod panel;
 pub mod parts;
 pub mod patterns;
 pub mod position_dialog;

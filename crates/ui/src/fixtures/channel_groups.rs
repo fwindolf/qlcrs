@@ -251,7 +251,7 @@ impl ChannelGroups {
         let page = this.read(cx);
         let look = colours(cx);
         let rows = this.clone();
-        let list = tree(&page.tree, move |row, entry, _, _, cx| {
+        let list = tree(&page.tree, move |row, entry, is_selected, _, cx| {
             let page = rows.read(cx);
             let item = entry.item();
             let group = id_of(&item.id).and_then(|id| page.group(ChannelsGroupId(id)));
@@ -262,7 +262,7 @@ impl ChannelGroups {
             let mark = first.map(|def| channel_mark(def, cx));
             let channels = group.map_or(0, |group| group.channels.len());
             let (opens, whole) = (rows.clone(), item.label.clone());
-            tree_row(row, cx).child(
+            tree_row(row, is_selected, cx).child(
                 h_flex()
                     .id(SharedString::from(format!("channel-group {}", item.id)))
                     .test_support()

@@ -725,6 +725,26 @@ fn a_console_that_fits_goes_on_fitting(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_first_zoom_moves_nothing_else(cx: &mut TestAppContext) {
+    let widgets =
+        vec![(A, widget((700, 500), 9, flash("7"))), (B, widget((1900, 1400), 9, flash("8")))];
+    let screen = design("console-first-zoom", widgets, cx);
+    screen.show_modern(cx);
+    let left = |cx: &mut TestAppContext| {
+        // The first frame finds out how much room there is.
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(screen.window, |_, window, cx| window.render_frame(cx)).unwrap();
+        }
+        cx.update_window(screen.window, |_, window, _| window.find(on(A)).bounds().left()).unwrap()
+    };
+    let before = left(cx);
+    zoom_at(&screen, screen.center(on(A), cx), 1.0, cx);
+    let after = left(cx);
+    assert!((after - before).abs() < px(12.0), "{before:?} {after:?}");
+}
+
+#[gpui_kit::test]
 fn a_hidden_grand_master_is_there_while_it_dims(cx: &mut TestAppContext) {
     let screen = on_console("master-hidden", vec![], cx);
     screen.session.update(cx, |session, cx| {

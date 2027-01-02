@@ -9,6 +9,7 @@ use gpui_kit::component::tree::{TreeEntry, TreeItem, TreeState};
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::*;
 
+use crate::shared::panel::round_off;
 use crate::theme::{colours, sizes};
 
 /// How long something that is dragged stays on a closed row until it opens.
@@ -27,9 +28,37 @@ pub fn id_of(item: &str) -> Option<u32> {
     item.strip_prefix('#')?.parse().ok()
 }
 
-pub fn tree_row(row: usize, cx: &App) -> ListItem {
+pub fn tree_row(row: usize, is_selected: bool, cx: &App) -> ListItem {
     let sizes = sizes(cx);
-    ListItem::new(row).h(sizes.row_sm).mx(sizes.row_inset).px_2().py_0().rounded(sizes.radius_row)
+    let item = ListItem::new(row)
+        .h(sizes.row_sm)
+        .mx(sizes.row_inset)
+        .px_2()
+        .py_0()
+        .rounded(sizes.radius_row);
+    if sizes.row_gap == rems(0.0) {
+        return item;
+    }
+    // The kit joins selected rows that are next to each other into one block.
+    // Not the row itself cuts off what sticks out: then it would lose the clicks of a hand that is not still.
+    item.suffix(move |_, cx| {
+        let (look, sizes) = (colours(cx), self::sizes(cx));
+        let mark = div()
+            .absolute()
+            .top(sizes.row_gap)
+            .bottom(sizes.row_gap)
+            .left_0()
+            .w(sizes.row_gap * 2.0)
+            .bg(look.edit_ink);
+        div()
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0()
+            .overflow_hidden()
+            .children(is_selected.then_some(mark))
+            .child(round_off(sizes.radius_row, sizes.row_gap * 0.5, look.surface))
+    })
 }
 
 /// Whether a folder is open.

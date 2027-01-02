@@ -12,6 +12,7 @@ use super::preview::{Place, STEPS};
 use super::{EfxEditor, SHAPES, SPREADS};
 use crate::functions::form::{label, order_segments};
 use crate::functions::inspector::{has_inspector, inspector, segments, tile};
+use crate::shared::panel::beside;
 use crate::shared::parts::{test_switch, toolbar};
 use crate::theme::colours;
 
@@ -66,7 +67,7 @@ impl EfxEditor {
                     .child(self.aiming(cx)),
             )
             .child(heads.border_t_1().border_color(colours(cx).line));
-        h_flex().size_full().items_stretch().child(work).child(self.beside(cx))
+        beside(work, self.beside(cx), cx)
     }
 
     fn shapes(&self, cx: &mut Context<Self>) -> Div {

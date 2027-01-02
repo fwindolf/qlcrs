@@ -11,6 +11,8 @@ use super::*;
 use crate::functions::form::label;
 use crate::functions::inspector::inspector;
 use crate::shared::channel_mark::channel_mark;
+use crate::shared::panel::beside as side_by_side;
+use crate::shared::panel::{after, before, panel, split};
 
 /// The list at first, and at least.
 const LIST_WIDTH: [Rems; 2] = [rems(24.0), rems(19.0)];
@@ -120,14 +122,17 @@ impl Fixtures {
             }
         };
         let list = v_flex().size_full().child(div().flex_1().min_h_0().child(list)).child(foot);
-        let middle = h_flex()
-            .size_full()
-            .items_stretch()
-            .child(div().flex_1().min_w_0().child(middle))
-            .children(right);
-        h_resizable("fixtures-modern")
-            .child(resizable_panel().size(width).size_range(least..Pixels::MAX).child(list))
-            .child(resizable_panel().child(middle))
+        let middle = match right {
+            Some(right) => side_by_side(middle, right, cx),
+            None => panel(middle, cx),
+        };
+        split("fixtures-modern", Axis::Horizontal)
+            .child(resizable_panel().size(width).size_range(least..Pixels::MAX).child(before(
+                panel(list, cx),
+                Axis::Horizontal,
+                cx,
+            )))
+            .child(resizable_panel().child(after(middle, Axis::Horizontal, cx)))
     }
 
     /// The universe of what is selected.
@@ -195,7 +200,7 @@ impl Fixtures {
                 .max_h(sizes(cx).row_lg)
                 .gap_2()
                 .child(first)
-                .child(cells.bg(look.surface).children(parts))
+                .child(cells.border_1().border_color(look.line).children(parts))
         });
         v_flex().size_full().child(header).child(
             v_flex()

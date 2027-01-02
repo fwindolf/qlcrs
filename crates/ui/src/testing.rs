@@ -25,7 +25,7 @@ use qlcrs_qlc::{Library, read_layout, read_look};
 use crate::app::App;
 use crate::arguments::{self, Options};
 use crate::launch::Launch;
-use crate::session::Session;
+use crate::session::{SceneShows, Session};
 use crate::settings::Skin;
 use crate::theme::change_skin;
 
@@ -230,7 +230,7 @@ pub fn open_as(
         session.set_operate(options.operate);
         session.notice = options.notice.clone();
         // What the stories do with faders is the same in both looks. The table has tests of its own.
-        session.scene_tools.shows_faders = true;
+        session.scene_tools.shows = SceneShows::Faders;
         session
     });
     let mut app = None;

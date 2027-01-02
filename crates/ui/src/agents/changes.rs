@@ -35,6 +35,7 @@ use crate::session::{Session, Status};
 use crate::shared::controller::{ControlLook, controller, shows_layouts};
 use crate::shared::function_rows::hint_sign;
 use crate::shared::look::Look;
+use crate::shared::panel::{has_panels, whole};
 use crate::shared::parts::empty;
 use crate::theme::{colours, sizes};
 
@@ -312,7 +313,7 @@ impl Changes {
         });
         line.id(id)
             .test_support()
-            .bg(colours(cx).ground)
+            .bg(if has_panels(cx) { colours(cx).hover } else { colours(cx).ground })
             .children(tick)
             .child(
                 // Not on the row, which would hide the tooltips of its buttons.
@@ -400,8 +401,7 @@ impl Changes {
             .test_support()
             .role(Role::ListItem)
             .aria_label(words)
-            .border_b_1()
-            .border_color(colours(cx).line)
+            .when(!has_panels(cx), |line| line.border_b_1().border_color(colours(cx).line))
             .child(first)
             .child(
                 side(("before", index), &item.sides, 0, cx)
@@ -434,8 +434,10 @@ impl Changes {
             .flex_shrink_0()
             .px_4()
             .gap_2()
-            .border_t_1()
-            .border_color(colours(cx).line)
+            .map(|footer| match has_panels(cx) {
+                true => footer.rounded(sizes(cx).radius_page),
+                false => footer.border_t_1().border_color(colours(cx).line),
+            })
             .bg(colours(cx).surface)
             .child(
                 button(
@@ -485,8 +487,10 @@ impl Changes {
         Some(
             h_flex()
                 .flex_shrink_0()
-                .border_t_1()
-                .border_color(colours.line)
+                .map(|told| match has_panels(cx) {
+                    true => told.rounded(sizes(cx).radius_page),
+                    false => told.border_t_1().border_color(colours.line),
+                })
                 .px_4()
                 .py_2()
                 .gap_3()
@@ -621,17 +625,22 @@ fn both_sides(sides: &[Side; 2], most: Size<Pixels>, has_drawing: bool, cx: &App
 
 impl Render for Changes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colours = colours(cx);
+        let (look, sizes) = (*colours(cx), *sizes(cx));
+        let has_panels = has_panels(cx);
+        let has_rows = !self.rows.is_empty();
+        let titles = has_rows.then(|| self.titles(cx));
+        let list = v_flex().size_full().children(titles).child(self.list(window, cx));
         v_flex()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(Request::Undo, cx)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.undo(Request::Redo, cx)))
             .size_full()
-            .bg(colours.surface)
-            .text_color(colours.ink)
-            .when(!self.rows.is_empty(), |view| view.child(self.titles(cx)))
-            .child(self.list(window, cx))
+            .bg(if has_panels { look.page } else { look.surface })
+            .text_color(look.ink)
+            .p(sizes.page_gap)
+            .gap(sizes.page_gap)
+            .child(div().flex_1().min_h_0().child(whole(list, cx)))
             .children(self.told(cx))
             // Without anything to decide it stays, too, or the list would move below the pointer.
             .when(!self.rows.is_empty(), |view| view.child(self.footer(cx)))

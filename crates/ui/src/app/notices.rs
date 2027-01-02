@@ -12,6 +12,7 @@ use qlcrs_language::{count, heard, tr};
 
 use super::App;
 use crate::session::{ListLosses, Losses, Status};
+use crate::shared::panel::across;
 use crate::theme::colours;
 
 /// So many parts are told without opening a list.
@@ -74,9 +75,7 @@ fn line(is_failure: bool, text: impl IntoElement, cx: &gpui_kit::App) -> Div {
         true => (colours.danger_soft, colours.danger_ink),
         false => (colours.raised, colours.ink),
     };
-    h_flex()
-        .border_t_1()
-        .border_color(colours.line)
+    across(h_flex(), true, cx)
         .px_4()
         .py_2()
         .gap_3()

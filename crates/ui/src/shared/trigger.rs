@@ -486,7 +486,7 @@ fn ask_for_key(window: &mut Window, cx: &mut App, then: impl Fn(String, &mut App
             div().text_sm().text_color(colours(cx).ink_muted).child(text).into_any_element()
         })
     });
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog.w(px(360.0)).title(tr!("Set key")).child(form.clone())
+    window.open_dialog(cx, move |dialog, _, cx| {
+        dialog.bg(colours(cx).surface).w(px(360.0)).title(tr!("Set key")).child(form.clone())
     });
 }

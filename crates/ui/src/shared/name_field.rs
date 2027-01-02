@@ -148,6 +148,11 @@ impl NameField {
         });
     }
 
+    pub fn show_label(&mut self, shows_label: bool, cx: &mut Context<Self>) {
+        self.shows_label = shows_label;
+        cx.notify();
+    }
+
     /// Everything is selected, so that typing replaces it.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {

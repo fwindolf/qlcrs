@@ -73,6 +73,20 @@ impl Look {
 
     /// The colours that these values make at full brightness, one for each head that they colour.
     pub fn colours(&self, values: &BTreeMap<u16, u8>) -> Vec<Light> {
+        self.coloured(values, |_| true)
+    }
+
+    /// Without the heads that they turn off.
+    fn lit_colours(&self, values: &BTreeMap<u16, u8>) -> Vec<Light> {
+        let is_off = |dimmer: &Option<u16>| dimmer.is_some_and(|it| values.get(&it) == Some(&0));
+        self.coloured(values, |head| !head.dimmers.iter().any(is_off))
+    }
+
+    fn coloured(
+        &self,
+        values: &BTreeMap<u16, u8>,
+        counts: impl Fn(&HeadLight) -> bool,
+    ) -> Vec<Light> {
         let value =
             |channel: Option<u16>| values.get(&channel?).map(|&value| f32::from(value) / 255.0);
         let coloured = |head: &&HeadLight| {
@@ -83,7 +97,7 @@ impl Look {
             any || white
         };
         let full = |head: &HeadLight| HeadLight { dimmers: [None; 2], ..*head }.light(value);
-        self.heads.iter().filter(coloured).map(full).collect()
+        self.heads.iter().filter(|head| counts(head)).filter(coloured).map(full).collect()
     }
 
     fn can_mix(&self) -> bool {
@@ -102,6 +116,23 @@ impl Look {
 }
 
 const SHOWN: usize = 2;
+/// The most that a picture of a step has beside each other.
+const SHOWN_IN_STEP: usize = 4;
+
+/// The different colours that light up with these values, whatever else they set.
+pub fn lights_of(looks: &BTreeMap<FixtureId, Look>, values: &Values) -> Vec<Light> {
+    let mut all: Vec<Light> = Vec::new();
+    for (id, values) in values {
+        let Some(look) = looks.get(id) else { continue };
+        for light in look.lit_colours(values) {
+            let is_dark = light.iter().all(|&part| part < 0.05);
+            if !is_dark && all.len() < SHOWN_IN_STEP && !all.iter().any(|it| is_same(it, &light)) {
+                all.push(light);
+            }
+        }
+    }
+    all
+}
 
 /// What stands beside a function in a list.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -393,6 +424,33 @@ mod tests {
         let light = HeadLight { dimmers: [Some(0), None], ..Default::default() };
         assert_eq!(head(light, &[255]), LAMP);
         assert_eq!(head(light, &[]), [0.0; 3]);
+    }
+
+    #[test]
+    fn a_step_shows_the_different_colours_that_light_up() {
+        let light = HeadLight {
+            dimmers: [Some(0), None],
+            adds: [Some(1), Some(2), Some(3)],
+            ..Default::default()
+        };
+        let look = Look { heads: vec![light], ..Default::default() };
+        let values = [
+            [255, 255, 0, 0],
+            // Turned off, too dark to see, and there already.
+            [0, 0, 255, 0],
+            [255, 0, 0, 5],
+            [255, 255, 0, 0],
+            [255, 0, 255, 0],
+            [255, 0, 0, 255],
+            [255, 255, 255, 0],
+            // There is no room for more.
+            [255, 0, 255, 255],
+        ];
+        let ids = (1..).map(FixtureId);
+        let looks = ids.clone().zip(values).map(|(id, _)| (id, look.clone())).collect();
+        let values: Values = ids.zip(values.map(|all| (0..).zip(all).collect())).collect();
+        let [red, green, blue] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        assert_eq!(lights_of(&looks, &values), [red, green, blue, [1.0, 1.0, 0.0]]);
     }
 
     #[test]

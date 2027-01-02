@@ -13,7 +13,9 @@ mod timeline;
 mod times;
 mod tools;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -44,6 +46,7 @@ use crate::settings::on_change;
 use crate::shared::choice::{Choice, Choices, choices, named, show as show_choice};
 use crate::shared::function_tree::name_of;
 use crate::shared::number_field::{Chosen, NumberField};
+use crate::shared::panel::whole;
 use crate::shared::parts::empty;
 use crate::shared::wave::{Heard, MarkedChanges, SoundPicture, marked_changes, shown_picture};
 use crate::theme::sizes;
@@ -84,6 +87,8 @@ pub struct Shows {
     bpm: Entity<NumberField>,
     scale: Scale,
     scroll: ScrollHandle,
+    /// The last single click was on the bar below the timeline.
+    foot_has_click: Rc<Cell<bool>>,
     /// Up and down through the rows with texts.
     note_scroll: ScrollHandle,
     /// Where the next function goes and where it plays from, in milliseconds.
@@ -172,6 +177,7 @@ impl Shows {
             bpm,
             scale: Scale::default(),
             scroll: ScrollHandle::new(),
+            foot_has_click: Rc::default(),
             note_scroll: ScrollHandle::new(),
             cursor: 0,
             is_moved: false,
@@ -747,21 +753,24 @@ impl Render for Shows {
         // timeline moved into them, and because the sizes that the user chose stay.
         let beside = beside.map(|editor| Self::guard(editor, cx));
         let below = below.map(|editor| Self::guard(editor, cx));
+        let actions = self.hear(cx);
+        if has_inspector(window, cx) {
+            let parts = [
+                beside.map(IntoElement::into_any_element),
+                below.map(IntoElement::into_any_element),
+            ];
+            return actions.child(self.modern(content, parts, height * 0.5, window, cx));
+        }
         let content = h_resizable("show-beside")
             .child(resizable_panel().size_range(least..Pixels::MAX).child(content))
             .child(resizable_panel().size(width * 0.5).visible(beside.is_some()).children(beside));
         let content = v_resizable("show-below")
             .child(resizable_panel().child(content))
             .child(resizable_panel().size(height * 0.4).visible(below.is_some()).children(below));
-        let actions = self.hear(cx);
-        if has_inspector(window, cx) {
-            return actions.child(self.modern(content.into_any_element(), cx));
-        }
-        actions.child(
-            v_flex()
-                .size_full()
-                .child(self.draw_tools(cx))
-                .child(div().flex_1().min_h_0().overflow_hidden().child(content)),
-        )
+        let page = v_flex()
+            .size_full()
+            .child(self.draw_tools(cx))
+            .child(div().flex_1().min_h_0().overflow_hidden().child(content));
+        actions.child(whole(page, cx))
     }
 }

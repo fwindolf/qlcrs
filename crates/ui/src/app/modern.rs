@@ -8,6 +8,7 @@ use gpui_kit::component::popover::Popover;
 
 use crate::functions::inspector::has_inspector;
 use crate::shared::parts::{menu_line, menu_row};
+use crate::theme::Colours;
 
 /// Below this width, only the page that is open has a name.
 const NAMED: Pixels = px(1240.0);
@@ -15,6 +16,9 @@ const NAMED: Pixels = px(1240.0);
 const WIDEST: [Rems; 2] = [rems(13.0), rems(8.0)];
 /// A window with room for a long name.
 const WIDE: Pixels = px(1600.0);
+
+/// Of the open area, in the group of all.
+const AROUND_AREAS: Rems = rems(0.1875);
 
 /// How much of the areas the bar has room for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,15 +40,39 @@ impl App {
         let title = if operating { colours(cx).operate_bar.into() } else { cx.theme().title_bar };
         let (this, width) = (cx.weak_entity(), self.areas_width);
         let shown = self.shown_areas(window, cx);
+        let [stop, fade, blackout] = self.emergency(window, cx);
+        let Colours { bar_control, line, .. } = *colours(cx);
+        let (height, radius) = (sizes(cx).bar_tool, cx.theme().radius);
+        let group = move || h_flex().h(height).flex_shrink_0().rounded(radius).bg(bar_control);
+        let between = || div().w(px(1.0)).h_4().flex_shrink_0().bg(line);
+        let [undo, redo] = self.history_tools(cx);
+        let file = group()
+            .child(self.save_tool(cx))
+            .child(between())
+            .child(undo)
+            .child(between())
+            .child(redo);
+        // As wide as what is beside the work, and above it.
+        let is_above = has_inspector(window, cx);
+        let show = group()
+            .when(is_above, |it| it.flex_1().min_w_0())
+            .child(
+                self.search_tool(roomy, !is_above, cx)
+                    .when(is_above, |it| it.flex_1().min_w_0().px_2()),
+            )
+            .child(between())
+            .child(stop)
+            .child(fade)
+            .child(between())
+            .child(blackout);
         h_flex()
             .h(sizes(cx).bar)
             .flex_shrink_0()
-            .px_2()
-            .gap_1()
+            .px(sizes(cx).page_gap)
+            .gap(sizes(cx).page_gap)
             .bg(title)
-            .child(self.project_menu(window, cx))
-            .child(self.save_tool(cx))
-            .children(self.history_tools(cx))
+            .child(group().child(self.project_menu(window, cx)))
+            .child(file)
             .child(
                 h_flex()
                     .id("areas")
@@ -52,7 +80,6 @@ impl App {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .px_2()
                     .overflow_hidden()
                     .on_prepaint(move |bounds, _, cx| {
                         if width != Some(bounds.size.width) {
@@ -68,13 +95,20 @@ impl App {
                     })
                     .map(|areas| match shown {
                         Shown::Menu => areas.child(self.areas_menu(cx)),
-                        _ => areas.children(self.tabs(shown == Shown::Names, cx)),
+                        _ => areas.child(
+                            group().p(AROUND_AREAS).children(self.tabs(shown == Shown::Names, cx)),
+                        ),
                     }),
             )
-            .child(self.search_tool(roomy, cx))
             .children(self.master(window, cx))
-            .children(self.emergency(window, cx))
-            .child(self.mode_switch(cx).ml_1().when(!operating, |button| button.primary()))
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(sizes(cx).page_gap)
+                    .when(is_above, |it| it.w(sizes(cx).inspector))
+                    .child(show)
+                    .child(self.mode_switch(cx).when(!operating, |button| button.primary())),
+            )
     }
 
     fn shown_areas(&self, window: &Window, cx: &gpui_kit::App) -> Shown {
@@ -106,7 +140,7 @@ impl App {
             (names, widest) = (names + width, widest.max(width));
         }
         let held = |text: String| if count_held > 0 { measure(&text) + rem * 0.5 } else { px(0.0) };
-        let around = rem + signs;
+        let around = AROUND_AREAS.to_pixels(rem) * 2.0 + signs;
         let all = names + held(tr!("{held} held", held = count_held)) + rem * 1.5 * count;
         // Each has its icon, and the open one both.
         let small = widest + held(count_held.to_string()) + rem * 2.25 * count;
@@ -172,7 +206,7 @@ impl App {
         let colours = colours(cx);
         let button = Button::new("project")
             .ghost()
-            .h(sizes(cx).control_lg)
+            .h(sizes(cx).bar_tool)
             .max_w(WIDEST[usize::from(window.viewport_size().width < WIDE)])
             .tooltip(name.clone())
             .child(div().min_w_0().truncate().font_semibold().child(name))
@@ -259,18 +293,22 @@ impl App {
         ))
     }
 
-    fn search_tool(&self, roomy: bool, cx: &mut Context<Self>) -> Button {
+    fn search_tool(&self, roomy: bool, shows_key: bool, cx: &mut Context<Self>) -> Button {
         let tool = Button::new("find")
             .icon(IconName::Search)
             .tooltip(tr!("Search"))
             .accessibility_label(tr!("Search"))
+            .h(sizes(cx).bar_tool)
+            .ghost()
             .on_click(cx.listener(|this, _, window, cx| this.find(window, cx)));
         match roomy {
             true => {
-                let key = Keystroke::parse(main_key!("k")).ok().filter(|_| self.finds_by_key(cx));
+                let key = Keystroke::parse(main_key!("k"))
+                    .ok()
+                    .filter(|_| shows_key && self.finds_by_key(cx));
                 tool.label(tr!("Search")).children(key.map(Kbd::new))
             }
-            false => tool.ghost(),
+            false => tool,
         }
     }
 }

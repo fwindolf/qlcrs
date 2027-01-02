@@ -13,10 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::component::h_flex;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use image::{Frame, RgbaImage};
@@ -34,8 +34,9 @@ use super::{View, change, dimmed_sign, view_switches};
 use crate::app::Undo;
 use crate::icons::QlcIcon;
 use crate::session::Session;
+use crate::shared::panel::{has_panels, in_window};
 use crate::shared::parts::{divider, switch, tool, toolbar};
-use crate::theme::{on_dark, sizes};
+use crate::theme::{colours, on_dark, sizes};
 use hold::Held;
 use measure::{Measure, Square};
 use panel::Panel;
@@ -506,8 +507,7 @@ impl Space {
     }
 
     fn tools(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        // Whoever aims needs the room for the points.
-        let is_folded = self.is_busy() && window.viewport_size().height < LOW;
+        let light = (!has_panels(cx)).then(|| self.light(window)).flatten();
         let has_names = self.show.monitor.shows_names;
         let edits = !self.is_operating;
         let [add, remove] = match edits {
@@ -574,12 +574,27 @@ impl Space {
                     ),
             )
             .child(group().child(sides))
-            .when(!is_folded, |tools| {
-                let sliders = group().child(slider(tr!("Room light"), &self.room_light));
-                tools.child(sliders.child(slider(tr!("Haze"), &self.haze)))
-            })
+            .children(light.map(|light| group().child(light)))
             .child(div().flex_1())
             .children(dimmed_sign(&self.session, cx))
+    }
+
+    /// The light of the room and the haze in it.
+    fn light(&self, window: &Window) -> Option<Div> {
+        // Whoever aims needs the room for the points.
+        let is_folded = self.is_busy() && window.viewport_size().height < LOW;
+        (!is_folded).then(|| {
+            let room_light = slider(tr!("Room light"), &self.room_light);
+            h_flex().gap_x_2().child(room_light).child(slider(tr!("Haze"), &self.haze))
+        })
+    }
+
+    /// The same above the picture.
+    fn light_in_picture(&self, window: &Window, cx: &App) -> Option<Div> {
+        let light = self.light(window).filter(|_| has_panels(cx))?;
+        let (look, sizes) = (colours(cx), sizes(cx));
+        let light = light.absolute().left(sizes.page_gap).bottom(sizes.page_gap).h(sizes.row);
+        Some(light.px_3().rounded(sizes.radius_page).bg(look.surface).occlude())
     }
 
     /// Keeps the size of the room, and follows the mouse everywhere in the window.
@@ -678,6 +693,7 @@ impl Render for Space {
             .children(self.marks(cx))
             .children(self.fit_marks(cx))
             .children(self.missing_scan())
+            .children(self.light_in_picture(window, cx))
             .when(is_focused, |room| {
                 let ring = div().absolute().inset_0().border_2();
                 room.child(ring.border_color(on_dark(cx).edit_ink))
@@ -696,14 +712,8 @@ impl Render for Space {
                 (None, None) => cx.propagate(),
             }
         });
-        v_flex().size_full().on_action(back).child(self.tools(window, cx)).child(
-            h_flex()
-                .items_stretch()
-                .flex_1()
-                .min_h_0()
-                .child(room)
-                .children((!self.is_operating).then(|| self.side(cx))),
-        )
+        let side = (!self.is_operating).then(|| self.side(cx));
+        in_window(self.tools(window, cx), room, side, cx).on_action(back)
     }
 }
 

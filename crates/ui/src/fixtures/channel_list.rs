@@ -269,8 +269,8 @@ impl Render for ChannelList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colours = colours(cx);
         let this = cx.entity();
-        let list = tree(&self.tree, move |row, entry, _, _, cx| {
-            tree_row(row, cx).child(this.read(cx).row(row, entry, cx))
+        let list = tree(&self.tree, move |row, entry, is_selected, _, cx| {
+            tree_row(row, is_selected, cx).child(this.read(cx).row(row, entry, cx))
         });
         let is_empty = self.tree.read(cx).entry(0).is_none();
         // The channels that fit are always in sight then.

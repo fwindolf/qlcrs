@@ -154,8 +154,8 @@ impl Render for Ticks {
         let keys = cx.listener(Self::key_down);
         div().size_full().text_sm().on_key_down(keys).child(tree(
             &self.tree,
-            move |row, entry, _, _, cx| {
-                tree_row(row, cx).child(this.read(cx).row(entry, &this, cx))
+            move |row, entry, is_selected, _, cx| {
+                tree_row(row, is_selected, cx).child(this.read(cx).row(entry, &this, cx))
             },
         ))
     }

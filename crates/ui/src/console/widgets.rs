@@ -574,7 +574,7 @@ impl Console {
             .map(|element| match has_led {
                 false => {
                     let has_room = widget.area.width >= 96 && widget.area.height >= 56;
-                    element.child(border_of(button, state, has_room && !is_flash, cx))
+                    element.child(border_of(button, state, has_room && !is_flash, is_bare, cx))
                 }
                 true => element.child(led(id, widget, button, state, cx)),
             })
@@ -779,8 +779,11 @@ impl Console {
                     Sets::Submaster if !own.is_coloured => colours(cx).submaster_fill,
                     _ => usual,
                 };
-                let line = |colour| div().w(unit(4.0)).rounded_full().bg(colour);
-                (line(track).border_1().border_color(edge), line(colour))
+                let line = |colour| div().w(unit(6.0)).rounded_full().bg(colour);
+                match own.is_coloured {
+                    true => (line(track).border_1().border_color(edge), line(colour)),
+                    false => (line(colours(cx).fader_back), line(colour)),
+                }
             }
         };
         let up = if inverted { 1.0 - part } else { part };
@@ -895,18 +898,30 @@ impl Console {
         self.page.filter(|_| self.session.read(cx).now().is_qlc5)
     }
 
+    /// The widgets that no frame contains. A page is none of them, but what is on the open one.
+    pub(super) fn outermost<'a>(
+        &'a self,
+        show: &'a Show,
+    ) -> impl Iterator<Item = (WidgetId, &'a Widget)> {
+        let get = |id: &WidgetId| Some((*id, show.console.get(id)?));
+        let top = self.layers.inside(None).iter().filter_map(get);
+        top.flat_map(move |(id, widget)| match is_page(widget) {
+            true if self.page != Some(id) => vec![],
+            true => self.layers.inside(Some(id)).iter().filter_map(get).collect(),
+            false => vec![(id, widget)],
+        })
+    }
+
     /// Everything on the screen, in pixels from the corner of the console.
     pub(super) fn extent(&self, cx: &App) -> (u32, u32) {
         let show = &self.session.read(cx).now().show;
         let ConsoleSize { width, height } = size_now(show, self.sized_page(cx));
-        let get = |id: &WidgetId| Some((*id, show.console.get(id)?));
-        let top = self.layers.inside(None).iter().filter_map(get);
-        let widgets = top.flat_map(|(id, widget)| match is_page(widget) {
-            true if self.page != Some(id) => vec![],
-            true => self.layers.inside(Some(id)).iter().filter_map(get).collect(),
-            false => vec![(id, widget)],
-        });
-        widgets.fold((width, height), |(right, bottom), (id, widget)| {
+        let least = match self.fits_by_itself(cx) && self.outermost(show).next().is_some() {
+            // Empty room after the widgets would only make them smaller.
+            true => (1, 1),
+            false => (width, height),
+        };
+        self.outermost(show).fold(least, |(right, bottom), (id, widget)| {
             let (width, height) = size_of(&self.as_collapsed(id, widget));
             let end = |start: i32, length: u32| start.max(0).unsigned_abs().saturating_add(length);
             (right.max(end(widget.area.x, width)), bottom.max(end(widget.area.y, height)))
@@ -940,7 +955,10 @@ pub(super) fn button_look<'a>(
     cx: &App,
 ) -> (Cow<'a, Widget>, Around, Option<(Rgba, f32)>) {
     // It does not take over the colour of its frame.
-    let plain = Around { background: colours(cx).raised, ..around.clone() };
+    let look = colours(cx);
+    let is_in_frame = around.background == look.surface;
+    let plain = if is_in_frame { look.pad } else { look.pad_alone };
+    let plain = Around { background: plain, ..around.clone() };
     let fills = skin(cx) == Skin::Classic || settings(cx).fills_buttons;
     let colour = widget.style.background.filter(|_| !fills && widget.style.picture.is_none());
     let Some(colour) = colour else {
@@ -990,7 +1008,7 @@ fn key_button(key: impl Into<ElementId>, behind: Rgba, cx: &App) -> Button {
         .hover(behind.into())
         .active(colours(cx).edge.into());
     let button = Button::new(key).custom(look).px_0();
-    button.bg(behind).border_1().border_color(colours(cx).edge)
+    button.bg(behind).border_1().border_color(colours(cx).control_line)
 }
 
 /// Without a box of its own.
@@ -1020,27 +1038,35 @@ fn led(id: WidgetId, widget: &Widget, button: &core::Button, state: ButtonState,
     };
     let light = light.id(("led", id.0 as usize)).test_support().role(Role::Status);
     let light = light.aria_toggled((state != ButtonState::Off).into());
-    cover().rounded(sizes(cx).radius_pad).border_1().border_color(look.edge).child(light)
+    cover().rounded(sizes(cx).radius_pad).border_1().border_color(look.pad_line).child(light)
 }
 
 /// The state of a button. A dark line inside keeps it visible on any colour. The modern look adds a sign if
 /// there is room for it.
-fn border_of(button: &core::Button, state: ButtonState, has_room: bool, cx: &App) -> Div {
+fn border_of(
+    button: &core::Button,
+    state: ButtonState,
+    has_room: bool,
+    is_bare: bool,
+    cx: &App,
+) -> Div {
     let colours = colours(cx);
     let Some(colour) = colour_of(button, state, colours) else {
         return match skin(cx) {
             Skin::Classic => frame_line(colours.console_off, cx).border_2(),
             Skin::Modern => {
-                cover().rounded(sizes(cx).radius_pad).border_1().border_color(colours.edge)
+                cover().rounded(sizes(cx).radius_pad).border_1().border_color(colours.pad_line)
             }
         };
     };
     let inner = cover().border_1().border_color(colours.console_outline);
-    let line = frame_line(colour, cx).child(inner);
+    // What has no colour of its own needs no help.
+    let needs_line = skin(cx) == Skin::Classic || !is_bare;
+    let line = frame_line(colour, cx).children(needs_line.then_some(inner));
     let sign = (has_room && skin(cx) == Skin::Modern).then(|| {
         let place = div().absolute().top_1().right_1().p(px(2.0)).rounded_full();
         let sign = Icon::new(IconName::Play).xsmall().text_color(colour);
-        place.bg(colours.console_outline).child(sign)
+        place.when(needs_line, |place| place.bg(colours.console_outline)).child(sign)
     });
     line.children(sign)
 }

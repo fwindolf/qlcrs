@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::tree::{TreeItem, TreeState, tree};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, LibraryItem, LibraryKey, ProfileEntry, Request};
@@ -18,12 +19,12 @@ use qlcrs_core::{
 use qlcrs_language::{text, tr, translate};
 
 use super::lines::universe;
-use super::profile_editor::edit_profile;
+use super::profile_editor::{edit_profile, kind_icon};
 use crate::icons::QlcIcon;
 use crate::session::{ControlUsed, Session, Status};
 use crate::shared::controller::{ControlLook, controller, shows_layouts};
 use crate::shared::dialog::choose;
-use crate::shared::parts::{tool, toolbar, universe_name};
+use crate::shared::parts::{number, tool, toolbar, universe_name};
 use crate::shared::tree::tree_row;
 use crate::theme::colours;
 
@@ -42,8 +43,8 @@ pub fn bindings() -> Vec<KeyBinding> {
 /// The controller of the selected profile.
 struct Picture {
     name: String,
-    /// Not there as long as the library has not answered.
-    parts: Option<(Arc<ControllerLayout>, Arc<InputProfile>)>,
+    /// Not there as long as the library has not answered. Not every controller has a layout.
+    parts: Option<(Option<Arc<ControllerLayout>>, Arc<InputProfile>)>,
 }
 
 pub struct Profiles {
@@ -197,9 +198,16 @@ impl Profiles {
     /// Gets the picture of the selected profile, if it has one.
     fn draw(&mut self, cx: &mut Context<Self>) {
         let selected = self.selected(cx);
-        let Some(name) = selected
-            .filter(|name| self.show.layouts.contains_key(name) || self.layouts.contains(name))
-        else {
+        // Without a layout, the modern look lists the controls.
+        let has_layout =
+            |name: &String| self.show.layouts.contains_key(name) || self.layouts.contains(name);
+        // A universe can have a profile that is in neither.
+        let is_there = |name: &String| {
+            self.show.profiles.contains_key(name)
+                || self.library.iter().any(|entry| entry.name == *name)
+        };
+        let is_drawn = |name: &String| has_layout(name) || shows_layouts(cx) && is_there(name);
+        let Some(name) = selected.filter(is_drawn) else {
             if self.picture.take().is_some() {
                 cx.notify();
             }
@@ -207,7 +215,9 @@ impl Profiles {
         };
         let layout = self.show.layouts.get(&name).cloned();
         let profile = self.show.profiles.get(&name).cloned();
-        if let Some(parts) = layout.clone().zip(profile.clone()) {
+        // The library may have a layout that the show does not have.
+        let is_known = layout.is_some() || !has_layout(&name);
+        if let Some(parts) = profile.filter(|_| is_known).map(|profile| (layout, profile)) {
             if self.picture.as_ref().is_none_or(|picture| picture.name != name) {
                 self.keep_in_sight(cx);
             }
@@ -223,8 +233,7 @@ impl Profiles {
             session.question(Request::LibraryItem(LibraryKey::Profile(name.clone())), cx)
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Answer::LibraryItem(LibraryItem::Profile { profile, layout: Some(layout) })) =
-                answer.await
+            let Ok(Answer::LibraryItem(LibraryItem::Profile { profile, layout })) = answer.await
             else {
                 return;
             };
@@ -503,13 +512,22 @@ impl Profiles {
     }
 }
 
-impl Render for Profiles {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+/// What the page is made of.
+struct Parts {
+    hint: Option<Div>,
+    list: Div,
+    tools: [Button; 3],
+}
+
+impl Profiles {
+    fn parts(&self, is_wide: bool, window: &Window, cx: &mut Context<Self>) -> Parts {
         let can_choose = self.can_choose();
         let chosen = self.chosen();
         let this = cx.entity();
-        let list = tree(&self.tree, move |row, entry, _, _, cx| {
-            let Some(name) = this.read(cx).rows.get(row).cloned() else { return tree_row(row, cx) };
+        let list = tree(&self.tree, move |row, entry, is_selected, _, cx| {
+            let Some(name) = this.read(cx).rows.get(row).cloned() else {
+                return tree_row(row, is_selected, cx);
+            };
             let label = entry.item().label.clone();
             let chooses = this.clone();
             let kind = name.as_ref().map_or("", |name| this.read(cx).kind(name));
@@ -526,7 +544,7 @@ impl Render for Profiles {
                     });
                 });
             let edits = this.clone();
-            tree_row(row, cx).child(
+            tree_row(row, is_selected, cx).child(
                 h_flex()
                     .id(SharedString::from(format!("profile-row {label}")))
                     .test_support()
@@ -536,7 +554,7 @@ impl Render for Profiles {
                     .child(div().flex_1().min_w_0().truncate().child(label.clone()))
                     .child(
                         div()
-                            .w_20()
+                            .when(!is_wide, |it| it.w_20())
                             .flex_shrink_0()
                             .text_sm()
                             .text_color(colours(cx).ink_muted)
@@ -569,46 +587,114 @@ impl Render for Profiles {
             true => tr!("Only profiles that were made here can be deleted"),
             false => tr!("Delete the selected input profile"),
         };
-        let bar = toolbar(cx)
-            .child(
-                tool("add-profile", QlcIcon::Add, tr!("Create a new input profile"), true)
-                    .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
-            )
-            .child(
-                tool("delete-profile", QlcIcon::Delete, why_not, can_delete)
-                    .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
-            )
-            .child(
-                tool("edit-profile", QlcIcon::Edit, tr!("Edit the selected input profile"), is_any)
-                    .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
-            );
+        let tools = [
+            tool("add-profile", QlcIcon::Add, tr!("Create a new input profile"), true)
+                .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
+            tool("delete-profile", QlcIcon::Delete, why_not, can_delete)
+                .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
+            tool("edit-profile", QlcIcon::Edit, tr!("Edit the selected input profile"), is_any)
+                .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
+        ];
+        Parts { hint, list, tools }
+    }
+
+    /// The controller, no larger than `most`, if the selected profile has a layout.
+    fn controller(&self, most: Size<Pixels>, cx: &App) -> Option<AnyElement> {
         let picture = self.picture.as_ref().filter(|_| shows_layouts(cx));
-        let picture = picture.and_then(|picture| picture.parts.as_ref());
-        let picture = picture.map(|(layout, profile)| {
-            // The buttons of the console are for the controller that the universe has.
-            let is_chosen = self.chosen().as_ref() == Some(&layout.profile);
-            let lights = is_chosen.then(|| self.show.pad_colours(self.universe));
-            let lights = lights.unwrap_or_default();
-            let used = self.used.as_ref().map(|(channel, _)| *channel);
-            let look = |channel| ControlLook {
-                light: lights.get(&channel).copied().map(rgb),
-                glows: is_chosen && self.lit.contains(&channel),
-                value: self.values.get(&channel).copied(),
-                is_used: used == Some(channel),
-            };
-            // The list needs its room, too.
-            let rem = window.rem_size();
-            let high =
-                ((window.viewport_size().height - rem * 17.5) * 0.5).clamp(rem * 6.0, rem * 28.0);
-            let most = size(rem * 40.0, high);
+        let (layout, profile) = picture?.parts.as_ref()?;
+        let layout = layout.as_ref()?;
+        // The buttons of the console are for the controller that the universe has.
+        let is_chosen = self.chosen().as_ref() == Some(&layout.profile);
+        let lights = is_chosen.then(|| self.show.pad_colours(self.universe));
+        let lights = lights.unwrap_or_default();
+        let used = self.used.as_ref().map(|(channel, _)| *channel);
+        let look = |channel| ControlLook {
+            light: lights.get(&channel).copied().map(rgb),
+            glows: is_chosen && self.lit.contains(&channel),
+            value: self.values.get(&channel).copied(),
+            is_used: used == Some(channel),
+        };
+        Some(controller("controller", layout, profile, most, &look, cx).into_any_element())
+    }
+
+    /// In the modern look with enough room: the controller, and the list to choose it from.
+    pub fn wide(&self, room: Size<Pixels>, window: &Window, cx: &mut Context<Self>) -> [Div; 2] {
+        let Parts { hint, list, tools } = self.parts(true, window, cx);
+        let foot = h_flex()
+            .flex_shrink_0()
+            .p_2()
+            .gap_1()
+            .border_t_1()
+            .border_color(colours(cx).line)
+            .children(tools);
+        let list = v_flex().size_full().pt_1().children(hint).child(list).child(foot);
+        let name = self.selected(cx);
+        let head = name.map(|name| {
+            h_flex()
+                .flex_shrink_0()
+                .gap_2()
+                .child(div().min_w_0().truncate().font_semibold().child(name.clone()))
+                .child(div().text_sm().text_color(colours(cx).ink_muted).child(self.kind(&name)))
+        });
+        let work = match self.controller(room, cx) {
+            Some(picture) => {
+                h_flex().size_full().justify_center().child(picture).into_any_element()
+            }
+            None => self.controls(cx).into_any_element(),
+        };
+        let work = v_flex()
+            .size_full()
+            .p_3()
+            .gap_3()
+            .children(head)
+            .child(div().flex_1().min_h_0().child(work));
+        [work, list]
+    }
+
+    /// The names of a controller that nobody has drawn yet. The one that is used is marked.
+    fn controls(&self, cx: &App) -> Stateful<Div> {
+        let look = colours(cx);
+        let parts = self.picture.as_ref().and_then(|picture| picture.parts.as_ref());
+        let controls = parts.into_iter().flat_map(|(_, profile)| &profile.controls);
+        let used = self.used.as_ref().map(|(channel, _)| *channel);
+        let controls = controls.map(|(&channel, control)| {
+            let is_used = used == Some(channel);
+            let value = self.values.get(&channel).map(|value| number(value.to_string()));
+            h_flex()
+                .id(("control", channel as usize))
+                .test_support()
+                .w(rems(10.0))
+                .h(rems(2.25))
+                .px_2()
+                .gap_2()
+                .rounded(cx.theme().radius)
+                .bg(if is_used { look.edit_soft } else { look.hover })
+                .children(kind_icon(control.kind).map(|icon| icon.image().size_4().flex_shrink_0()))
+                .child(div().flex_1().min_w_0().truncate().text_sm().child(control.name.clone()))
+                .children(value)
+        });
+        let all = h_flex().flex_wrap().items_start().gap_2().children(controls);
+        div().id("controls").size_full().overflow_y_scroll().child(all)
+    }
+}
+
+impl Render for Profiles {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Parts { hint, list, tools } = self.parts(false, window, cx);
+        // The list needs its room, too.
+        let rem = window.rem_size();
+        let high =
+            ((window.viewport_size().height - rem * 17.5) * 0.5).clamp(rem * 6.0, rem * 28.0);
+        let picture = self.controller(size(rem * 40.0, high), cx).map(|picture| {
             h_flex()
                 .flex_shrink_0()
                 .justify_center()
                 .p_3()
                 .border_t_1()
                 .border_color(colours(cx).line)
-                .child(controller("controller", layout, profile, most, &look, cx))
+                .child(picture)
         });
+        let bar = toolbar(cx).children(tools);
         v_flex().size_full().child(bar).children(hint).child(list).children(picture)
     }
 }

@@ -1,6 +1,7 @@
 //! The editor of a chaser or sequence: its steps, their times and their order. A sequence has the
 //! faders of its steps below.
 
+mod cards;
 mod inspector;
 pub mod rules;
 mod shape;
@@ -16,7 +17,9 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::table::{DataTable, TableDelegate as _, TableState};
-use gpui_kit::component::{self, SelectionChange, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    self, SelectionChange, Sizable as _, StyledExt as _, VirtualListScrollHandle, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Followers, FunctionId, FunctionKind, RunOrder, Show, SpeedSource, Tempo, Timing};
@@ -47,14 +50,25 @@ actions!(
 
 /// Where the keys for steps work, and those for what is typed into one.
 const LIST: &str = "StepList";
+const CARDS: &str = "StepCards";
 
-pub fn bindings() -> [KeyBinding; 8] {
+pub fn bindings() -> [KeyBinding; 16] {
     // The kit has keys of its own at the same places, and what comes later wins.
     let list = format!("{LIST} > DataTable");
     let list = Some(list.as_str());
     let cell = format!("{LIST} > DataTable > Input");
     let cell = Some(cell.as_str());
+    let typed = format!("{CARDS} > Input");
+    let (cards, typed) = (Some(CARDS), Some(typed.as_str()));
     [
+        KeyBinding::new(main_key!("x"), CutSteps, cards),
+        KeyBinding::new(main_key!("c"), CopySteps, cards),
+        KeyBinding::new(main_key!("v"), PasteSteps, cards),
+        KeyBinding::new("delete", RemoveSteps, cards),
+        KeyBinding::new("enter", TypeCell, cards),
+        KeyBinding::new("tab", NextCell, typed),
+        KeyBinding::new("shift-tab", PreviousCell, typed),
+        KeyBinding::new("escape", CancelCell, typed),
         KeyBinding::new(main_key!("x"), CutSteps, list),
         KeyBinding::new(main_key!("c"), CopySteps, list),
         KeyBinding::new(main_key!("v"), PasteSteps, list),
@@ -81,6 +95,12 @@ pub struct StepsEditor {
     /// What the modern look has beside the list, if there is room.
     has_inspector: bool,
     has_picture: bool,
+    /// The steps are cards below a timeline, and the page around has what is said about them.
+    pub has_cards: bool,
+    cards_focus: FocusHandle,
+    cards_scroll: VirtualListScrollHandle,
+    /// Where a selection with Shift starts among the cards.
+    anchor: Option<usize>,
     /// The faders of a sequence.
     pub values: Option<Entity<SceneEditor>>,
     /// What the list was made from.
@@ -268,6 +288,10 @@ impl StepsEditor {
             is_small: false,
             has_inspector: false,
             has_picture: false,
+            has_cards: false,
+            cards_focus: cx.focus_handle(),
+            cards_scroll: VirtualListScrollHandle::new(),
+            anchor: None,
             values,
             show: Arc::default(),
             steps: Steps::default(),
@@ -334,7 +358,11 @@ impl StepsEditor {
     }
 
     fn focus_list(&self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.list.focus_handle(cx), cx);
+        let focus = match self.has_cards && self.values.is_some() {
+            true => self.cards_focus.clone(),
+            false => self.list.focus_handle(cx),
+        };
+        window.focus(&focus, cx);
     }
 
     fn tempo(&self, cx: &App) -> Tempo {
@@ -606,7 +634,10 @@ impl StepsEditor {
     /// Types into the first cell of the selected step that can be changed.
     fn type_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.selected(cx).first().copied() else { return };
-        let first = self.list.read(cx).delegate().cells_from(row).next();
+        let first = match self.has_cards && self.values.is_some() {
+            true => Some((row, Cell::Note)),
+            false => self.list.read(cx).delegate().cells_from(row).next(),
+        };
         if let Some((row, cell)) = first {
             self.begin_typing(row, cell, window, cx);
         }
@@ -617,6 +648,11 @@ impl StepsEditor {
         let next = {
             let rows = self.list.read(cx).delegate();
             match forward {
+                // The cards have nothing else to type.
+                _ if self.has_cards && self.values.is_some() => {
+                    let row = if forward { Some(row + 1) } else { row.checked_sub(1) };
+                    row.filter(|row| *row < rows.len()).map(|row| (row, cell))
+                }
                 true => rows.cells_from(row).skip_while(|&it| it != (row, cell)).nth(1),
                 false => {
                     let first = row.saturating_sub(1);
@@ -904,8 +940,10 @@ impl Render for StepsEditor {
                 .accessibility_label(tr!("Steps"))
                 .into_any_element(),
         };
-        let list = div()
-            .key_context(LIST)
+        let list = div().key_context(LIST).flex_1().min_w_0().child(list);
+        // All arrangements have the same keys.
+        let page = div()
+            .size_full()
             .on_action(cx.listener(|this, _: &CutSteps, window, cx| {
                 this.cut(window, cx);
             }))
@@ -927,20 +965,20 @@ impl Render for StepsEditor {
             }))
             .on_action(cx.listener(|this, _: &CancelCell, window, cx| {
                 this.cancel_typing(window, cx);
-            }))
-            .flex_1()
-            .min_w_0()
-            .child(list);
-        if self.has_inspector {
-            return self.modern(list, cx).into_any_element();
+            }));
+        if self.has_cards {
+            return page.child(self.with_cards(list, window, cx));
         }
-        v_flex()
+        if self.has_inspector {
+            return page.child(self.modern(list, cx));
+        }
+        let all = v_flex()
             .size_full()
             .child(toolbar(cx).child(self.name.clone()))
             .child(self.tools(cx))
             .when(self.shows_speeds, |all| all.child(self.speeds.clone()))
             .child(h_flex().flex_1().min_h_0().items_stretch().child(list).child(self.side(cx)))
-            .child(self.choices(window, cx))
-            .into_any_element()
+            .child(self.choices(window, cx));
+        page.child(all)
     }
 }

@@ -36,8 +36,9 @@ use crate::shared::choice::{Choice, Choices, choices, show as show_choice};
 use crate::shared::fader::{StepTyped, Travel, moved, stepped, typed_keys};
 use crate::shared::follow::follow_mouse;
 use crate::shared::number_field::{Chosen, NumberField};
+use crate::shared::panel::{panel, whole};
 use crate::shared::parts::{divider, switch, tool, toolbar, universe_name};
-use crate::theme::colours;
+use crate::theme::{colours, sizes};
 
 actions!(desk, [NextField, PreviousField, CancelField]);
 
@@ -82,7 +83,7 @@ fn framed(
     Button::new(id)
         .flex_shrink_0()
         .px_0()
-        .border_color(colours(cx).edge)
+        .border_color(colours(cx).control_line)
         .tooltip(name.clone())
         .accessibility_label(name)
         .disabled(!enabled)
@@ -763,9 +764,6 @@ impl Render for Desk {
                 .flex_shrink_0()
                 .w(STACK_WIDTH)
                 .p_2()
-                .border_l_1()
-                .border_color(colours(cx).line)
-                .bg(colours(cx).surface)
                 .child(self.draw_stack(true, cx).min_w_0())
         });
         let below = match self.tab {
@@ -821,13 +819,15 @@ impl Render for Desk {
                     this.end_flash_key(cx);
                 }
             }))
-            .child(
-                h_flex()
-                    .size_full()
-                    .items_stretch()
-                    .child(v_flex().flex_1().min_w_0().child(self.tools(cx)).child(faders))
-                    .children(stack),
-            )
+            .child(h_flex().size_full().items_stretch().gap(sizes(cx).page_gap).map(|page| {
+                let desk = v_flex().child(self.tools(cx)).child(faders);
+                match stack {
+                    Some(stack) => page
+                        .child(panel(desk.size_full(), cx).flex_1().min_w_0())
+                        .child(panel(stack, cx).w(STACK_WIDTH).flex_shrink_0()),
+                    None => page.child(whole(desk.size_full(), cx)),
+                }
+            }))
             .child(Self::follow_pointer(cx))
     }
 }

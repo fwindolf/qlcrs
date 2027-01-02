@@ -67,6 +67,28 @@ impl Shape {
     }
 }
 
+impl Shape {
+    /// Covers what is not light yet, with a whole from the start of the step to that of the next one.
+    pub fn paint_rise(self, area: Bounds<Pixels>, radius: Pixels, back: Rgba, window: &mut Window) {
+        let length = if self.length == FOREVER { self.fade_in.max(1) * 2 } else { self.length };
+        let part = self.fade_in as f32 / length.max(1) as f32;
+        if self.fade_in == 0 {
+            return;
+        }
+        let width = area.size.width * part.min(1.0);
+        let mut path = PathBuilder::fill();
+        path.move_to(area.bottom_left());
+        path.line_to(area.origin + point(px(0.0), radius));
+        // Around the corner, so that nothing of the colour is left in it.
+        path.curve_to(area.origin + point(radius.min(width), px(0.0)), area.origin);
+        path.line_to(area.origin + point(width, px(0.0)));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, back);
+        }
+    }
+}
+
 fn longest(shapes: &[Shape]) -> u32 {
     let lengths = shapes.iter().map(|shape| shape.length);
     lengths.filter(|&length| length != FOREVER).max().unwrap_or(0).max(1)
@@ -74,7 +96,7 @@ fn longest(shapes: &[Shape]) -> u32 {
 
 /// Where each step begins and how wide it is, with the longer ones wider. One that waits is as
 /// wide as the longest.
-fn places(shapes: &[Shape], room: f32, least: f32) -> Vec<(f32, f32)> {
+pub(super) fn places(shapes: &[Shape], room: f32, least: f32) -> Vec<(f32, f32)> {
     let longest = longest(shapes);
     let weight = |shape: &Shape| match shape.length {
         FOREVER => longest as f32,

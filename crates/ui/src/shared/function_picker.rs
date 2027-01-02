@@ -12,7 +12,7 @@ use gpui_kit::component::dialog::Confirm;
 use gpui_kit::component::input::{InputEvent, InputState, MoveDown};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::tree::{TreeEntry, TreeEvent, TreeState, tree};
-use gpui_kit::component::{ActiveTheme as _, SelectionChange, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{SelectionChange, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_core::{Function, FunctionId, FunctionKind, Show};
@@ -23,6 +23,7 @@ use crate::settings::{change, settings};
 use crate::shared::dialog::ask;
 use crate::shared::function_rows::{FunctionRows, function_of, function_search};
 use crate::shared::function_tree::{Kind, kind_of, kinds_of, wanted_by_type};
+use crate::shared::panel::list_box;
 use crate::shared::parts::empty;
 use crate::shared::tree::{item_of, tree_row};
 use crate::theme::colours;
@@ -363,7 +364,7 @@ fn take(picker: &Entity<FunctionPicker>, window: &mut Window, cx: &mut App) -> b
 impl Render for FunctionPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
-        let list = tree(&self.tree, move |row, entry, _, _, cx| {
+        let list = tree(&self.tree, move |row, entry, is_selected, _, cx| {
             let picker = this.read(cx);
             let line = picker.rows.row(entry, picker.pick.session.read(cx), cx);
             let is_function = function_of(&entry.item().id).is_some();
@@ -384,7 +385,7 @@ impl Render for FunctionPicker {
                         });
                     }
                 });
-            tree_row(row, cx).child(line)
+            tree_row(row, is_selected, cx).child(line)
         });
         let this = cx.entity();
         let hidden = &settings(cx).hidden_types;
@@ -424,14 +425,11 @@ impl Render for FunctionPicker {
                 )),
             ))
             .child(
-                div()
+                list_box(div(), cx)
                     .h(height)
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(colours(cx).line)
                     .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                         this.click_adds = Some(adds(event.modifiers, cx));
                     }))

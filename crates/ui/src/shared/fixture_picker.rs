@@ -218,7 +218,7 @@ impl FixturePicker {
 impl Render for FixturePicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (show, groups) = (self.show.clone(), self.groups.clone());
-        let list = tree(&self.tree, move |row, entry, _, _, cx| {
+        let list = tree(&self.tree, move |row, entry, is_selected, _, cx| {
             let colours = colours(cx);
             let fixture = fixture_of(&entry.item().id);
             let group = groups.get(&entry.item().id).map(Vec::len);
@@ -245,7 +245,7 @@ impl Render for FixturePicker {
                 .children(
                     address.map(|address| number(address).text_sm().text_color(colours.ink_muted)),
                 );
-            tree_row(row, cx).child(line)
+            tree_row(row, is_selected, cx).child(line)
         });
         let chosen = self.chosen(cx).len();
         let selected = match self.has_heads {

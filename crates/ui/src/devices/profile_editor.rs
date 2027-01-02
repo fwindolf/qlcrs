@@ -831,7 +831,7 @@ fn last_column() -> Div {
     div().w_40().flex_shrink_0()
 }
 
-fn kind_icon(kind: ControlKind) -> Option<QlcIcon> {
+pub fn kind_icon(kind: ControlKind) -> Option<QlcIcon> {
     Some(match kind {
         ControlKind::Slider => QlcIcon::Slider,
         ControlKind::Knob | ControlKind::Encoder => QlcIcon::Knob,

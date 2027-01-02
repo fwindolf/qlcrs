@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -9,6 +10,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use qlcrs_core::ChannelDef;
 use qlcrs_language::{count, tr};
 
 use super::channels::{self, Aspect, Channel, Ticked};
@@ -33,11 +35,33 @@ const SECTIONS: [(Aspect, QlcIcon); 9] = [
     (Aspect::Other, QlcIcon::Maintenance),
 ];
 /// A bar can have the same channels for each of its many heads.
-const MOST_ROWS: usize = 12;
+pub(super) const MOST_ROWS: usize = 12;
+
+/// What a channel and those that change together with it do in the scene.
+pub(super) struct RowNow {
+    pub def: ChannelDef,
+    /// The scene sets at least one of them.
+    pub on: bool,
+    is_same: bool,
+    value: u8,
+    pub shown: SharedString,
+    /// From the lowest to the highest.
+    pub values: RangeInclusive<u8>,
+}
+
+impl RowNow {
+    /// The range that it is in, or else its name.
+    pub fn text(&self) -> SharedString {
+        match self.def.capabilities.len() > 1 && self.is_same && self.on {
+            true => said(&self.def, self.value).into(),
+            false => self.def.name.clone().into(),
+        }
+    }
+}
 
 impl SceneEditor {
     /// One channel for all that change together.
-    fn rows_of(&self, aspect: Aspect, cx: &App) -> Vec<Channel> {
+    pub(super) fn rows_of(&self, aspect: Aspect, cx: &App) -> Vec<Channel> {
         let (show, scope) = (self.show(cx), self.scope(cx));
         let mut covered = BTreeSet::new();
         let mut rows = Vec::new();
@@ -54,6 +78,9 @@ impl SceneEditor {
 
     /// The channels with a row, from top to bottom.
     pub(super) fn inspected(&self, cx: &App) -> Vec<Channel> {
+        if self.is_wide {
+            return self.in_band(cx);
+        }
         let rows = SECTIONS.iter().flat_map(|(aspect, _)| {
             let rows = self.rows_of(*aspect, cx);
             let is_open = self.is_open(*aspect, self.ticks(*aspect, cx).1);
@@ -66,10 +93,48 @@ impl SceneEditor {
         ticked != Ticked::None || self.unfolded.contains(&aspect)
     }
 
-    fn ticks(&self, aspect: Aspect, cx: &App) -> (Vec<Channel>, Ticked) {
+    pub(super) fn ticks(&self, aspect: Aspect, cx: &App) -> (Vec<Channel>, Ticked) {
         let found = channels::of_aspect(self.show(cx), aspect, self.scope(cx));
         let ticked = self.values(cx).map_or(Ticked::None, |all| channels::ticked(all, &found));
         (found, ticked)
+    }
+
+    /// The page around shows what is beside the table, or no longer does.
+    pub fn leave_inspector(&mut self, is_elsewhere: bool, cx: &mut Context<Self>) {
+        self.has_inspector_elsewhere = is_elsewhere;
+        cx.notify();
+    }
+
+    pub fn has_inspector_elsewhere(&self) -> bool {
+        self.has_inspector_elsewhere
+    }
+
+    /// For [`Self::leave_inspector`]. The faders need nothing beside them.
+    pub fn inspector_parts(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !self.is_overview(cx) {
+            return Vec::new();
+        }
+        let sections: Vec<_> = SECTIONS
+            .into_iter()
+            .filter_map(|(aspect, icon)| self.section(aspect, icon, window, cx))
+            .collect();
+        let groups = self.group_list(cx).map(|groups| div().h(rems(11.0)).child(groups));
+        let head = self.inspector_head(cx).into_any_element();
+        let groups = groups.map(IntoElement::into_any_element);
+        [head].into_iter().chain(sections).chain(groups).collect()
+    }
+
+    fn inspector_head(&self, cx: &mut Context<Self>) -> Div {
+        let title = match self.selected.is_empty() {
+            true => tr!("All fixtures").to_owned(),
+            false => self.name_of_all(&self.scope(cx), cx),
+        };
+        h_flex()
+            .px_3()
+            .py_2()
+            .gap_1()
+            .child(div().flex_1().min_w_0().truncate().font_semibold().child(title))
+            .children(self.fixture_tools(cx))
     }
 
     pub(super) fn inspector(
@@ -77,20 +142,14 @@ impl SceneEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let title = match self.selected.is_empty() {
-            true => tr!("All fixtures").to_owned(),
-            false => self.name_of_all(&self.scope(cx), cx),
+        let head = self.inspector_head(cx);
+        let sections: Vec<_> = match self.is_wide {
+            true => self.pads(cx),
+            false => SECTIONS
+                .into_iter()
+                .filter_map(|(aspect, icon)| self.section(aspect, icon, window, cx))
+                .collect(),
         };
-        let head = h_flex()
-            .px_3()
-            .py_2()
-            .gap_1()
-            .child(div().flex_1().min_w_0().truncate().font_semibold().child(title))
-            .children(self.fixture_tools(cx));
-        let sections: Vec<_> = SECTIONS
-            .into_iter()
-            .filter_map(|(aspect, icon)| self.section(aspect, icon, window, cx))
-            .collect();
         v_flex()
             .size_full()
             .child(head)
@@ -101,6 +160,22 @@ impl SceneEditor {
                 let edge = colours(cx).line;
                 div().h(rems(11.0)).flex_shrink_0().border_t_1().border_color(edge).child(groups)
             }))
+    }
+
+    /// The faders below have everything else.
+    fn pads(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let colour = self.colour_pad(cx).map(IntoElement::into_any_element);
+        let position = self.position_pad(cx).map(IntoElement::into_any_element);
+        let pads = [(Aspect::Colour, colour), (Aspect::Position, position)];
+        let line = colours(cx).line;
+        pads.into_iter()
+            .filter_map(|(aspect, pad)| {
+                let name = div().font_medium().child(aspect.name());
+                let pad =
+                    v_flex().p_3().gap_2().border_t_1().border_color(line).child(name).child(pad?);
+                Some(pad.into_any_element())
+            })
+            .collect()
     }
 
     /// Nothing for what none of the fixtures can do.
@@ -189,16 +264,11 @@ impl SceneEditor {
         Some(section.into_any_element())
     }
 
-    fn channel_row(
-        &self,
-        channel: Channel,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let show = self.show(cx).clone();
+    pub(super) fn row_now(&self, channel: Channel, cx: &App) -> Option<RowNow> {
+        let show = self.show(cx);
         let fixture = show.fixtures.get(&channel.0)?;
         let now = |at| self.value_of(Fader::Channel((channel.0, at)), cx);
-        let def = *show.channels_now(fixture, now)?.get(usize::from(channel.1))?;
+        let def = (*show.channels_now(fixture, now)?.get(usize::from(channel.1))?).clone();
         let fader = Fader::Channel(channel);
         let together = self.together(channel, cx);
         let value = self.value_of(fader, cx);
@@ -217,15 +287,23 @@ impl SceneEditor {
             Some((low, high)) if !is_held => low..=high,
             _ => value..=value,
         };
+        Some(RowNow { def, on, is_same, value, shown, values })
+    }
+
+    fn channel_row(
+        &self,
+        channel: Channel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let fader = Fader::Channel(channel);
+        let now = self.row_now(channel, cx)?;
+        let text = now.text();
+        let RowNow { def, on, shown, values, .. } = now;
         let mark = match def.colour {
             // The kit's own button around it would hide the colour.
-            Some(_) => channel_mark(def, cx),
-            None => self.mark(channel, def, window, cx),
-        };
-        let has_ranges = def.capabilities.len() > 1;
-        let text = match has_ranges && is_same && on {
-            true => said(def, value),
-            false => def.name.clone(),
+            Some(_) => channel_mark(&def, cx),
+            None => self.mark(channel, &def, window, cx),
         };
         let title = SharedString::from(def.name.clone());
         let place = Rc::new(Cell::new(Bounds::default()));

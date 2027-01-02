@@ -59,6 +59,7 @@ use crate::functions::inspector::{has_inspector, redraw_with_room};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::look::Look;
+use crate::shared::panel::whole;
 use crate::shared::parts::{address_of, divider, empty, number, tool, toolbar, universe_name};
 use crate::shared::tree::{folder_sign, search_field, tree_row};
 use crate::theme::{colours, sizes};
@@ -709,12 +710,12 @@ impl Fixtures {
         let this = cx.entity();
         let menu_of = this.clone();
         let has_universe = !has_inspector(window, cx);
-        let list = tree(&self.tree, move |row, entry, _, window, cx| {
+        let list = tree(&self.tree, move |row, entry, is_selected, window, cx| {
             let room = rems(ROOM_FOR_LAMPS).to_pixels(window.rem_size());
             let has_lamps = window.viewport_size().width >= room;
             // The modern look has the lamps and the universe beside the list.
             let line = this.read(cx).row(entry, [has_lamps && has_universe, has_universe], cx);
-            tree_row(row, cx).child(line)
+            tree_row(row, is_selected, cx).child(line)
         })
         .context_menu(move |_, entry, menu, window, cx| {
             let Some(row) = Row::of(&entry.item().id) else { return menu };
@@ -934,10 +935,10 @@ impl Render for Fixtures {
         let content = h_resizable("fixtures-beside")
             .child(resizable_panel().size(width).child(list))
             .child(resizable_panel().child(beside));
-        v_flex()
+        let page = v_flex()
             .size_full()
             .child(self.tool_bar(cx))
-            .child(div().flex_1().min_h_0().child(content))
-            .into_any_element()
+            .child(div().flex_1().min_h_0().child(content));
+        whole(page, cx)
     }
 }

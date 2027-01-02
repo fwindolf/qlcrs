@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, h_virtual_list};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,6 +15,7 @@ use qlcrs_language::{count, tr};
 
 use super::{SceneEditor, View, has_table};
 use crate::icons::QlcIcon;
+use crate::session::SceneShows;
 use crate::settings::{change, settings};
 use crate::shared::parts::switch;
 use crate::theme::{colours, sizes};
@@ -71,7 +71,8 @@ impl SceneEditor {
             true => (tr!("Table"), tr!("Faders")),
             false => (tr!("General"), fixtures),
         };
-        let first = [(View::General, first)].into_iter();
+        let tiles = has_table(cx).then_some((View::Tiles, tr!("Tiles")));
+        let first = tiles.into_iter().chain([(View::General, first)]);
         first.chain(groups).chain([(View::Fixtures, fixtures)]).collect()
     }
 
@@ -86,7 +87,11 @@ impl SceneEditor {
         self.view = view;
         if has_table(cx) {
             self.session.update(cx, |session, _| {
-                session.scene_tools.shows_faders = view == View::Fixtures;
+                session.scene_tools.shows = match view {
+                    View::Tiles => SceneShows::Tiles,
+                    View::General => SceneShows::Table,
+                    View::Groups | View::Fixtures => SceneShows::Faders,
+                };
             });
         }
         if fixture.is_some() {
@@ -141,8 +146,36 @@ impl SceneEditor {
         title: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let views = self.views(cx);
-        let index = views.iter().position(|(view, _)| *view == self.view).unwrap_or(0);
+        h_flex()
+            .px_2()
+            .pt_2()
+            .gap_x_3()
+            .gap_y_1()
+            .flex_wrap()
+            // The overview has the same beside it, with the values.
+            .children((!self.is_overview(cx)).then(|| self.aspects(cx)))
+            .child(self.view_tabs(cx))
+            .child(h_flex().gap_1().children(self.group_buttons(cx)))
+            .children(title.map(|title| div().flex_1().min_w(rems(14.0)).child(title)))
+            .children((self.view == View::Fixtures).then(|| self.unused_tick(cx)))
+            .child(self.selected_text(cx))
+            .child(h_flex().ml_auto().flex_shrink_0().children(self.light_tools(cx)))
+    }
+
+    pub(super) fn unused_tick(&self, cx: &mut Context<Self>) -> Checkbox {
+        Checkbox::new("hide-unused")
+            .label(tr!("Hide unused channels"))
+            .checked(settings(cx).hides_unused_channels)
+            .on_change(cx.listener(|this, on: &bool, _, cx| {
+                this.take_typed(None, cx);
+                this.kept.clear();
+                change(cx, |settings| settings.hides_unused_channels = *on);
+                cx.notify();
+            }))
+    }
+
+    /// What is selected, in words.
+    pub(super) fn selected_text(&self, cx: &App) -> impl IntoElement + use<> {
         let picked = self.picked.first().and_then(|(id, _)| self.show(cx).fixtures.get(id));
         let selected = match picked {
             Some(fixture) => {
@@ -170,38 +203,7 @@ impl SceneEditor {
             .when_some(full, |text, full| {
                 text.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
             });
-        let selected = selected.text_sm().text_color(colours(cx).ink_muted);
-        let names: Vec<_> = views.iter().map(|(_, name)| *name).collect();
-        let bar = TabBar::new("scene-views").segmented().selected_index(index).children(names);
-        let bar = bar.on_click(cx.listener(move |this, index: &usize, _, cx| {
-            let view = views[*index].0;
-            let fixture = this.selected.first().copied().filter(|_| this.view != view);
-            this.show_view(view, fixture, cx);
-        }));
-        h_flex()
-            .px_2()
-            .pt_2()
-            .gap_x_3()
-            .gap_y_1()
-            .flex_wrap()
-            // The table has the same beside it, with the values.
-            .children((!self.is_table(cx)).then(|| self.aspects(cx)))
-            .child(bar)
-            .child(h_flex().gap_1().children(self.group_buttons(cx)))
-            .children(title.map(|title| div().flex_1().min_w(rems(14.0)).child(title)))
-            .children((self.view == View::Fixtures).then(|| {
-                Checkbox::new("hide-unused")
-                    .label(tr!("Hide unused channels"))
-                    .checked(settings(cx).hides_unused_channels)
-                    .on_change(cx.listener(|this, on: &bool, _, cx| {
-                        this.take_typed(None, cx);
-                        this.kept.clear();
-                        change(cx, |settings| settings.hides_unused_channels = *on);
-                        cx.notify();
-                    }))
-            }))
-            .child(selected)
-            .child(h_flex().ml_auto().flex_shrink_0().children(self.light_tools(cx)))
+        selected.text_sm().text_color(colours(cx).ink_muted)
     }
 
     pub(super) fn fixture_tabs(

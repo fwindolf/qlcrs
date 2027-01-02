@@ -667,11 +667,11 @@ impl Shows {
         } else {
             (tr!("Lock item"), QlcIcon::Lock)
         };
-        let is_paused = self.position(cx).is_some_and(|position| position.is_paused);
-        let runs = self.is_running(cx);
-        let plays = runs && !is_paused;
-        let play =
-            if plays { (tr!("Pause"), QlcIcon::Pause) } else { (tr!("Play"), QlcIcon::Play) };
+        let play = if self.plays(cx) {
+            (tr!("Pause"), QlcIcon::Pause)
+        } else {
+            (tr!("Play"), QlcIcon::Play)
+        };
         let has_show = self.board.is_some();
         let (to_items, snaps_to_items) = (tr!("Snap to items"), settings(cx).snaps_to_items);
         let add = [

@@ -4,6 +4,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::popover::Popover;
 
 use super::*;
+use crate::functions::inspector::has_inspector;
+use crate::shared::panel::{after, before, panel, split};
 use crate::shared::parts::{menu_line, menu_row};
 
 /// The list at first, and at least.
@@ -19,23 +21,42 @@ impl Functions {
         let editor = self.editor.as_ref().map(|(_, editor)| editor);
         let beside = editor.and_then(Editor::beside);
         let below = editor.and_then(|editor| editor.below(cx));
+        // These bring their own panels.
+        let has_panels = has_inspector(window, cx)
+            && editor.is_some_and(|it| match it {
+                Editor::Scene(scene) => scene.read(cx).is_wide(),
+                Editor::Show(_) => false,
+                _ => true,
+            });
+        let on_panel = |editor: AnyView, cx: &App| match has_panels {
+            true => editor.into_any_element(),
+            false => panel(editor, cx).into_any_element(),
+        };
         // A step of a sequence has its faders below the steps.
         let band = self.band.draw(&self.session, cx).map(IntoElement::into_any_element);
         let editor = match (beside, below) {
-            (Some(above), Some(below)) => v_resizable("editor-faders")
-                .child(resizable_panel().size_range(px(80.0)..Pixels::MAX).child(above))
-                .child(resizable_panel().child(below))
+            (Some(above), Some(below)) => split("editor-faders", Axis::Vertical)
+                .child(resizable_panel().size_range(px(80.0)..Pixels::MAX).child(before(
+                    on_panel(above, cx),
+                    Axis::Vertical,
+                    cx,
+                )))
+                .child(resizable_panel().child(after(panel(below, cx), Axis::Vertical, cx)))
                 .into_any_element(),
-            (Some(only), None) | (None, Some(only)) => only.into_any_element(),
-            (None, None) => div().into_any_element(),
+            (Some(only), None) | (None, Some(only)) => on_panel(only, cx),
+            (None, None) => panel(div(), cx).into_any_element(),
         };
         let list = v_flex()
             .size_full()
             .child(div().flex_1().min_h_0().child(self.list_view(cx)))
             .child(self.list_tools(cx));
-        h_resizable("functions")
-            .child(resizable_panel().size(width).size_range(least..Pixels::MAX).child(list))
-            .child(resizable_panel().child(under(band, editor)))
+        split("functions", Axis::Horizontal)
+            .child(resizable_panel().size(width).size_range(least..Pixels::MAX).child(before(
+                panel(list, cx),
+                Axis::Horizontal,
+                cx,
+            )))
+            .child(resizable_panel().child(after(under(band, editor), Axis::Horizontal, cx)))
     }
 
     fn list_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

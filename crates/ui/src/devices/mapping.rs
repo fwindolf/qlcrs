@@ -485,8 +485,8 @@ impl Render for Mapping {
                     div().w(rems(TICK)).flex_shrink_0().child(translate(role_name(role)))
                 }));
         let this = cx.entity();
-        let list = tree(&self.tree, move |row, entry, _, _, cx| {
-            tree_row(row, cx).child(this.update(cx, |this, cx| this.row(entry, cx)))
+        let list = tree(&self.tree, move |row, entry, is_selected, _, cx| {
+            tree_row(row, is_selected, cx).child(this.update(cx, |this, cx| this.row(entry, cx)))
         });
         let mut all = self.kinds.iter().flat_map(|(_, devices)| devices);
         let chosen = all.find(|line| Some(device_row(line)) == self.chosen);

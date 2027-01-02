@@ -1,5 +1,6 @@
 //! Sets which channels of its fixtures a scene controls, and to which value.
 
+mod band;
 mod central;
 mod channels;
 mod groups;
@@ -11,7 +12,9 @@ mod table;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod tiles;
 mod tools;
+mod wide;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,15 +43,16 @@ use self::channels::{Aspect, Channel, Ticked};
 use self::pads::Pads;
 use crate::app;
 use crate::functions::central::Wheels;
+use crate::functions::inspector::watch_room;
 use crate::functions::speeds::{Speeds, SpeedsChanged};
 use crate::functions::steps::rules::set_values;
 use crate::icons::QlcIcon;
 use crate::main_key;
-use crate::session::{CopiedChannels, HeadLight, Session};
+use crate::session::{CopiedChannels, HeadLight, SceneShows, Session};
 use crate::settings::{Skin, settings};
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::fader::{
-    Reach, StepTyped, Travel, fader as draw_fader, moved, stepped, typed_keys, value_button,
+    Reach, StepTyped, Travel, channel_fader, moved, stepped, typed_keys, value_button,
 };
 use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::follow::follow_mouse;
@@ -108,6 +112,8 @@ const LOWEST_STRIP: f32 = 17.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
+    /// Only in the modern look, where the next one is a table.
+    Tiles,
     General,
     Groups,
     Fixtures,
@@ -145,6 +151,12 @@ pub enum Edited {
 }
 
 pub struct SceneEditor {
+    /// See [`Self::leave_inspector`].
+    has_inspector_elsewhere: bool,
+    /// See [`Self::stand_beside`].
+    stands_beside: bool,
+    /// It has room for panels of its own.
+    is_wide: bool,
     session: Entity<Session>,
     edited: Edited,
     pub name: Entity<NameField>,
@@ -202,6 +214,10 @@ pub struct SceneEditor {
     list: FocusHandle,
     list_scroll: ScrollHandle,
     table_scroll: UniformListScrollHandle,
+    tiles_scroll: ScrollHandle,
+    /// Until the next frame knows where it is.
+    tile_to_show: Rc<Cell<Option<FixtureId>>>,
+    band_scroll: ScrollHandle,
     /// Up and down, for windows that are too low for the faders.
     low: ScrollHandle,
 }
@@ -319,14 +335,18 @@ impl SceneEditor {
                 }
             }
         });
-        let session_shows_faders = session.read(cx).scene_tools.shows_faders;
+        let shows = session.read(cx).scene_tools.shows;
         let mut this = Self {
+            has_inspector_elsewhere: false,
+            stands_beside: false,
+            is_wide: false,
             session,
             edited,
             name,
-            view: match has_table(cx) && !session_shows_faders {
-                true => View::General,
-                false => View::Fixtures,
+            view: match shows {
+                SceneShows::Tiles if has_table(cx) => View::Tiles,
+                SceneShows::Table if has_table(cx) => View::General,
+                _ => View::Fixtures,
             },
             selected: BTreeSet::new(),
             awaited: BTreeSet::new(),
@@ -360,11 +380,18 @@ impl SceneEditor {
             list: cx.focus_handle(),
             list_scroll: ScrollHandle::new(),
             table_scroll: UniformListScrollHandle::new(),
+            tiles_scroll: ScrollHandle::new(),
+            tile_to_show: Rc::default(),
+            band_scroll: ScrollHandle::new(),
             low: ScrollHandle::new(),
         };
         this.wheels.follow(&this.session.read(cx).now().show);
         this.put_on_stage(cx);
         this.show_speeds(window, cx);
+        this.arrange(window, cx);
+        for room in watch_room(window, cx, Self::arrange) {
+            room.detach();
+        }
         this
     }
 
@@ -746,7 +773,7 @@ impl SceneEditor {
     /// The channels that change together with this one.
     fn together(&self, channel: Channel, cx: &App) -> Vec<Channel> {
         let chosen = self.chosen(cx);
-        match chosen.contains(&channel.0) || chosen.is_empty() && self.is_table(cx) {
+        match chosen.contains(&channel.0) || chosen.is_empty() && self.is_overview(cx) {
             true => channels::on_each(self.show(cx), channel, self.scope(cx)),
             false => vec![channel],
         }
@@ -971,7 +998,7 @@ impl SceneEditor {
     fn type_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((fader, _)) = self.typing else { return };
         let all: Vec<_> = match fader {
-            Fader::Channel(_) if self.is_table(cx) => {
+            Fader::Channel(_) if self.is_overview(cx) => {
                 self.inspected(cx).into_iter().map(Fader::Channel).collect()
             }
             Fader::Channel(_) => self
@@ -989,8 +1016,12 @@ impl SceneEditor {
             false => all.get(index.checked_sub(1)?),
         });
         if let Some(&next) = next {
-            if !self.is_table(cx) {
-                self.reveal(next, window.rem_size(), cx);
+            match next {
+                Fader::Channel(channel) if self.is_wide && self.is_overview(cx) => {
+                    self.show_in_band(channel, cx);
+                }
+                _ if self.is_overview(cx) => {}
+                _ => self.reveal(next, window.rem_size(), cx),
             }
             self.begin_typing(next, window, cx);
         } else {
@@ -1051,7 +1082,7 @@ impl SceneEditor {
         let place = |shown| fixtures.iter().position(|id| *id == shown);
         if let Some(row) = shown.and_then(place) {
             self.list_scroll.scroll_to_item(row);
-            self.show_in_table(fixtures[row], cx);
+            self.show_in_overview(fixtures[row], cx);
         }
         cx.notify();
         true
@@ -1128,11 +1159,25 @@ impl SceneEditor {
         });
     }
 
+    fn tick_all(&mut self, on: bool, cx: &mut Context<Self>) {
+        let channels = channels::all_of(self.show(cx), self.scope(cx));
+        self.tick(&channels, on, cx);
+    }
+
+    fn blind_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let blind = switch("blind", QlcIcon::Blind, tr!("Blind"), true, !self.is_live, cx);
+        blind.on_click(cx.listener(|this, _, _, cx| {
+            this.is_live = !this.is_live;
+            this.put_on_stage(cx);
+            cx.notify();
+        }))
+    }
+
     fn tools(&self, title: Option<AnyElement>, cx: &mut Context<Self>) -> Div {
         let scope = self.scope(cx);
         // The list of channel groups has buttons like these beside it, as in QLC+.
-        let is_table = self.is_table(cx);
-        let is_list = self.view == View::General && !is_table;
+        let is_overview = self.is_overview(cx);
+        let is_list = self.view == View::General && !is_overview;
         let none = scope.is_empty() || is_list && self.selected.is_empty();
         let (copy, copy_to_all) = match self.picked.is_empty() {
             true => (
@@ -1145,22 +1190,20 @@ impl SceneEditor {
             ),
         };
         let can_copy = self.to_copy(cx).is_some_and(|channels| !channels.is_empty());
-        let tick_all = |on: bool| {
-            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                let channels = channels::all_of(this.show(cx), this.scope(cx));
-                this.tick(&channels, on, cx);
-            }
-        };
+        // No line where there is nothing beside it.
+        let (speeds, chaser) = (self.speeds_tool(cx), self.chaser_tool(cx));
+        let has_speeds = !is_overview || speeds.is_some();
+        let has_chaser = !is_overview || chaser.is_some();
         toolbar(cx)
             .child(
                 tool("tick-all", QlcIcon::Check, tr!("Enable all channels"), !none)
-                    .on_click(cx.listener(tick_all(true))),
+                    .on_click(cx.listener(|this, _, _, cx| this.tick_all(true, cx))),
             )
             .child(
                 tool("untick-all", QlcIcon::Uncheck, tr!("Disable all channels"), !none)
-                    .on_click(cx.listener(tick_all(false))),
+                    .on_click(cx.listener(|this, _, _, cx| this.tick_all(false, cx))),
             )
-            .when(!is_table, |bar| {
+            .when(!is_overview, |bar| {
                 bar.child(divider(cx))
                     .child(
                         tool("previous-tab", QlcIcon::Left, tr!("Previous tab"), true)
@@ -1191,29 +1234,22 @@ impl SceneEditor {
             )
             .child(divider(cx))
             // The inspector beside the table has these.
-            .when(!is_table, |bar| {
+            .when(!is_overview, |bar| {
                 bar.child(self.colour_tool(cx))
                     .children(self.central_tool(cx))
                     .child(self.position_tool(cx))
                     .child(divider(cx))
             })
-            .children(self.speeds_tool(cx))
-            .when(!is_table, |bar| bar.child(self.tabs_tool(cx)))
-            .child(divider(cx))
-            .child(switch("blind", QlcIcon::Blind, tr!("Blind"), true, !self.is_live, cx).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.is_live = !this.is_live;
-                    this.put_on_stage(cx);
-                    cx.notify();
-                }),
-            ))
-            .child(divider(cx))
-            .children(self.chaser_tool(cx))
+            .children(speeds)
+            .when(!is_overview, |bar| bar.child(self.tabs_tool(cx)))
+            .when(has_speeds, |bar| bar.child(divider(cx)))
+            .child(self.blind_tool(cx))
+            .when(has_chaser, |bar| bar.child(divider(cx)).children(chaser))
             .children(title)
     }
 
     /// What is edited. In a narrow window it stands beside the tabs, because the toolbar is full there.
-    fn title(&self, cx: &App) -> AnyElement {
+    pub fn title(&self, cx: &App) -> AnyElement {
         match self.edited {
             Edited::Scene(_) => self.name.clone().into_any_element(),
             Edited::Step { step, .. } => div()
@@ -1645,37 +1681,44 @@ impl SceneEditor {
         };
         let is_typed = self.is_typed(fader);
         let field = self.value_field(fader, &title, shown, on, cx);
-        let track = draw_fader(key("fader"), title.clone(), value, &self.travel, false, cx)
-            .test_support()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    let reach = Reach::of(event.modifiers, cx);
-                    this.begin_drag(fader, event.position.y, reach, cx);
-                }),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                let key = &event.keystroke;
-                let reach = Reach::of(key.modifiers, cx);
-                let others = Modifiers {
-                    control: false,
-                    platform: false,
-                    shift: key.modifiers.shift && reach != Reach::AllFixtures,
-                    ..key.modifiers
-                };
-                if let Fader::Channel(channel) = fader
-                    && key.key == "space"
-                    && key.modifiers.secondary(cx)
-                {
-                    this.pick(channel, cx);
-                    cx.stop_propagation();
-                } else if (!key.modifiers.modified()
-                    || reach != Reach::Selected && !others.modified())
-                    && this.step(fader, &key.key, reach, cx)
-                {
-                    cx.stop_propagation();
-                }
-            }));
+        let colour = match fader {
+            Fader::Channel((fixture, channel)) => {
+                self.show(cx).channel(fixture, channel).and_then(|def| def.colour)
+            }
+            Fader::Group(_) => None,
+        };
+        let track =
+            channel_fader(key("fader"), title.clone(), value..=value, colour, &self.travel, cx)
+                .test_support()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        let reach = Reach::of(event.modifiers, cx);
+                        this.begin_drag(fader, event.position.y, reach, cx);
+                    }),
+                )
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    let key = &event.keystroke;
+                    let reach = Reach::of(key.modifiers, cx);
+                    let others = Modifiers {
+                        control: false,
+                        platform: false,
+                        shift: key.modifiers.shift && reach != Reach::AllFixtures,
+                        ..key.modifiers
+                    };
+                    if let Fader::Channel(channel) = fader
+                        && key.key == "space"
+                        && key.modifiers.secondary(cx)
+                    {
+                        this.pick(channel, cx);
+                        cx.stop_propagation();
+                    } else if (!key.modifiers.modified()
+                        || reach != Reach::Selected && !others.modified())
+                        && this.step(fader, &key.key, reach, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                }));
         let tick = match fader {
             Fader::Group(_) => None,
             Fader::Channel(channel) => Some(
@@ -1818,16 +1861,40 @@ impl Render for SceneEditor {
         let groups = self.group_ids(cx);
         let content = match self.view {
             View::Groups if !groups.is_empty() => self.group_faders(&groups, cx).into_any_element(),
-            View::General if has_table(cx) => self.table(window, cx).into_any_element(),
-            View::General | View::Groups => self.general(cx).into_any_element(),
+            View::Tiles | View::General if has_table(cx) => {
+                self.overview(window, cx).into_any_element()
+            }
+            View::Tiles | View::General | View::Groups => self.general(cx).into_any_element(),
             View::Fixtures => self.strips(window, cx),
         };
+        if self.is_wide {
+            return self.wide(content, shows_fades, window, cx);
+        }
         let title = Some(self.title(cx));
         let (above, in_tools, in_tabs) = match skin(cx) {
             Skin::Modern => (title, None, None),
             Skin::Classic if window.viewport_size().width >= ROOMY => (None, title, None),
             Skin::Classic => (None, None, title),
         };
+        if self.has_inspector_elsewhere {
+            // What is beside the page says which step it is.
+            let title =
+                above.filter(|_| !matches!(self.edited, Edited::Step { step: Some(_), .. }));
+            let bar = h_flex()
+                .flex_shrink_0()
+                .flex_wrap()
+                .border_t_1()
+                .border_color(colours(cx).line)
+                .child(div().flex_1().min_w(rems(24.0)).pb_2().child(self.tab_line(title, cx)))
+                .child(self.tools(None, cx).border_b_0());
+            return v_flex()
+                .size_full()
+                .child(bar)
+                .children(self.fixture_tabs(window, cx))
+                .child(div().flex_1().min_h_0().child(content))
+                .child(self.follow_drag(cx))
+                .into_any_element();
+        }
         v_flex()
             .size_full()
             .map(|all| match above {
@@ -1847,5 +1914,6 @@ impl Render for SceneEditor {
             .children(self.fixture_tabs(window, cx))
             .child(div().flex_1().min_h_0().child(content))
             .child(self.follow_drag(cx))
+            .into_any_element()
     }
 }

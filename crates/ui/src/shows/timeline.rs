@@ -21,26 +21,31 @@ use super::scale::{Line, clock};
 use super::tools::{Change, Do, PAGE, TIMELINE};
 use super::{Shows, Wave};
 use crate::console::notches;
+use crate::functions::inspector::has_inspector;
 use crate::functions::steps::StepsEditor;
 use crate::icons::QlcIcon;
-use crate::settings::{Skin, settings};
+use crate::settings::settings;
 use crate::shared::duration;
 use crate::shared::follow::follow_mouse;
+use crate::shared::function_tree::kind_of;
+use crate::shared::panel::has_panels;
 use crate::shared::parts::{focus_ring, line_switch, tool};
 use crate::shared::scaled::unit;
 use crate::shared::wave::{
     Heard, MarkedChanges, Place, SoundPicture, marked_changes, shown_picture,
 };
-use crate::theme::{colours, readable_on, sizes, skin};
+use crate::theme::{colours, contrast, readable_on, sizes};
 
 const HEADERS: Rems = rems(12.0);
 const TRACK: Rems = rems(4.0);
+/// With the name and the buttons beside each other.
+const MODERN_TRACK: Rems = rems(3.5);
 /// The colour of an item in the modern look.
 const COLOUR_EDGE: Rems = rems(0.3);
 /// With everything in one line.
 pub(super) const LOW_TRACK: Rems = rems(1.75);
 /// Between an item and the lines of its track.
-const GAP: Rems = rems(0.2);
+pub(super) const GAP: Rems = rems(0.2);
 /// How far the mouse may slip during a click.
 const SLIP: f32 = 3.0;
 /// The room for new items after the last one, at a zoom of 1.
@@ -122,7 +127,11 @@ fn factor(window: &Window) -> f32 {
 
 /// How high the tracks are.
 fn track_height(cx: &App) -> Rems {
-    if settings(cx).has_low_tracks { LOW_TRACK } else { TRACK }
+    match settings(cx).has_low_tracks {
+        true => LOW_TRACK,
+        false if has_panels(cx) => MODERN_TRACK,
+        false => TRACK,
+    }
 }
 
 fn shown_end(look: &Look) -> u32 {
@@ -590,12 +599,20 @@ impl Shows {
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
             .child(content);
         let this = cx.entity();
+        // The timeline moves back when it gets shorter or its room higher, after the names have their place.
+        let (names_at, scroll, all) = (self.names_at(), self.scroll.clone(), cx.entity_id());
+        let keeps_names = move |_, _: &mut Window, cx: &mut App| {
+            if scroll.offset().y != names_at {
+                cx.defer(move |cx| cx.notify(all));
+            }
+        };
         let area = div()
             .id("show-area")
             .flex_1()
             .min_h_0()
             .relative()
             .child(lanes)
+            .child(canvas(keeps_names, |_, _, _, _| {}).absolute().size_0())
             // Before the scroll bars, so that they get their clicks first.
             .child(self.follow_pointer(cx))
             .child(Scrollbar::new(&self.scroll).mode(ScrollbarMode::Always))
@@ -611,7 +628,7 @@ impl Shows {
             .key_context(TIMELINE)
             .size_full()
             .items_stretch()
-            .child(self.draw_headers(has_tooltips, cx))
+            .child(self.draw_headers(has_tooltips, has_inspector(window, cx), cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -678,6 +695,7 @@ impl Shows {
         let (scale, colour, ink) = (self.scale, colours(cx).edge, colours(cx).ink_muted);
         let (offset, cursor) = (self.scroll.offset().x, self.cursor);
         let live = if plays { colours(cx).live_ink } else { colours(cx).ink };
+        let is_modern = has_panels(cx);
         let marks = canvas(
             |_, _, _| {},
             move |bounds, (), window, cx| {
@@ -689,14 +707,27 @@ impl Shows {
                         let part = if line.is_main { 0.5 } else { 0.25 };
                         let height = bounds.size.height * part;
                         let from = point(x, bounds.bottom() - height);
-                        window.paint_quad(fill(Bounds::new(from, size(px(1.0), height)), colour));
+                        if !is_modern {
+                            let tick = Bounds::new(from, size(px(1.0), height));
+                            window.paint_quad(fill(tick, colour));
+                        }
                         if let Some(label) = &line.label {
-                            let at = point(x + px(4.0), bounds.top() + px(2.0));
+                            let top = match is_modern {
+                                true => bounds.center().y - size_of_text * 0.65,
+                                false => bounds.top() + px(2.0),
+                            };
+                            let at = point(x + px(4.0), top);
                             write(label.clone().into(), at, size_of_text, ink, window, cx);
                         }
                     }
                     let x = bounds.left() + offset + px(scale.x(cursor) * factor);
                     let half = px(5.0 * factor);
+                    if is_modern {
+                        let top = bounds.bottom() - half * 2.0;
+                        let grip = Bounds::new(point(x - half, top), size(half * 2.0, half * 2.0));
+                        window.paint_quad(fill(grip, live).corner_radii(half * 0.6));
+                        return;
+                    }
                     let mut grip = PathBuilder::fill();
                     grip.move_to(point(x - half, bounds.bottom() - half * 2.0));
                     grip.line_to(point(x + half, bounds.bottom() - half * 2.0));
@@ -729,12 +760,8 @@ impl Shows {
             .child(marks.size_full())
     }
 
-    fn draw_headers(&self, has_tooltips: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let button = |id, icon, name, what: Do| {
-            tool(id, icon, name, self.can(what))
-                .small()
-                .on_click(cx.listener(move |this, _, window, cx| this.act_on(what, window, cx)))
-        };
+    /// What changes how the timeline looks: low tracks, and the zoom.
+    pub(super) fn view_tools(&self, cx: &mut Context<Self>) -> [Button; 3] {
         // As on the console.
         let zoom = |id: &'static str, label: &'static str, name: &'static str, closer: bool| {
             let zoom = Button::new(id).outline().small().label(label).tooltip(name);
@@ -743,6 +770,31 @@ impl Shows {
             )
         };
         let (low, is_low) = (tr!("Low tracks"), settings(cx).has_low_tracks);
+        let low_tracks =
+            line_switch("low-tracks", RowIcon::Rows4, low, self.can(Do::LowTracks), is_low, cx)
+                .small()
+                .tooltip_with_action(low, &Change(Do::LowTracks), Some(PAGE))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.act_on(Do::LowTracks, window, cx);
+                }));
+        [
+            low_tracks,
+            zoom("zoom-out", "−", tr!("Zoom out (Ctrl+wheel)"), false),
+            zoom("zoom-in", "+", tr!("Zoom in (Ctrl+wheel)"), true),
+        ]
+    }
+
+    /// `is_bare` if something else has the tools.
+    fn draw_headers(
+        &self,
+        has_tooltips: bool,
+        is_bare: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let add = tool("add-track", QlcIcon::Add, tr!("Add track"), self.can(Do::AddTrack))
+            .small()
+            .tooltip(self.about(tr!("Add track"), Do::AddTrack))
+            .on_click(cx.listener(|this, _, window, cx| this.act_on(Do::AddTrack, window, cx)));
         let corner = h_flex()
             .h(sizes(cx).row_sm)
             .flex_shrink_0()
@@ -750,21 +802,13 @@ impl Shows {
             .gap_1()
             .border_b_1()
             .border_color(colours(cx).line)
-            .child(
-                button("add-track", QlcIcon::Add, tr!("Add track"), Do::AddTrack)
-                    .tooltip(self.about(tr!("Add track"), Do::AddTrack)),
-            )
-            .child(div().flex_1())
-            .child(
-                line_switch("low-tracks", RowIcon::Rows4, low, self.can(Do::LowTracks), is_low, cx)
-                    .small()
-                    .tooltip_with_action(low, &Change(Do::LowTracks), Some(PAGE))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.act_on(Do::LowTracks, window, cx);
-                    })),
-            )
-            .child(zoom("zoom-out", "−", tr!("Zoom out (Ctrl+wheel)"), false))
-            .child(zoom("zoom-in", "+", tr!("Zoom in (Ctrl+wheel)"), true));
+            .map(|corner| match is_bare {
+                true => {
+                    let name = div().flex_1().pl_1().text_sm().text_color(colours(cx).ink_muted);
+                    corner.child(name.child(tr!("Tracks"))).child(add)
+                }
+                false => corner.child(add).child(div().flex_1()).children(self.view_tools(cx)),
+            });
         let headers: Vec<_> = (0..self.looks.len())
             .filter_map(|track| self.draw_header(track, has_tooltips, cx))
             .collect();
@@ -790,7 +834,7 @@ impl Shows {
                             .absolute()
                             .left_0()
                             .w_full()
-                            .top(self.scroll.offset().y)
+                            .top(self.names_at())
                             .role(Role::ListBox)
                             .aria_label(tr!("Tracks"))
                             .children(headers),
@@ -812,7 +856,7 @@ impl Shows {
         let name = SharedString::from(known.name.clone());
         let letter = |id: String, letter: &'static str, label: String, is_on: bool| {
             Button::new(SharedString::from(id))
-                .ghost()
+                .when(!has_panels(cx), |it| it.ghost())
                 .small()
                 .label(letter)
                 .tooltip(label.clone())
@@ -840,7 +884,11 @@ impl Shows {
                 this.act_on(Do::RenameTrack, window, cx);
             }
         };
-        let is_low = settings(cx).has_low_tracks;
+        let is_modern = has_panels(cx);
+        let is_low = settings(cx).has_low_tracks || is_modern;
+        let kind = known.items.first().filter(|_| is_modern);
+        let kind = kind.and_then(|item| board.show.functions.get(&item.function));
+        let kind = kind.map(|function| kind_of(&function.kind).icon.image().flex_shrink_0());
         let header = div()
             .flex()
             .map(|header| match is_low {
@@ -858,9 +906,13 @@ impl Shows {
             .px_2()
             .border_b_1()
             .border_color(colours(cx).line)
-            .border_l_2()
+            .when(!is_modern, |header| header.border_l_2())
             .when(is_chosen, |header| {
-                header.border_color(colours(cx).edit_ink).bg(colours(cx).edit_soft)
+                let header = header.bg(colours(cx).edit_soft);
+                match is_modern {
+                    true => header.text_color(colours(cx).edit_ink),
+                    false => header.border_color(colours(cx).edit_ink),
+                }
             })
             .on_mouse_down(MouseButton::Left, cx.listener(choose))
             // Before the menu opens, which is about this track.
@@ -872,6 +924,7 @@ impl Shows {
             .when(has_tooltips, |header| {
                 header.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
             })
+            .children(kind)
             .child(div().min_w_0().when(is_low, |it| it.flex_1()).text_sm().truncate().child(name))
             .child(
                 h_flex()
@@ -908,15 +961,19 @@ impl Shows {
         let start = moved.unwrap_or(look.start);
         let colour = rgb(look.colour);
         // In the modern look the colour is an edge, and the text and the lines inside stand on a neutral ground.
-        let is_modern = skin(cx) == Skin::Modern;
-        let fill = if is_modern { colours(cx).raised } else { colour };
+        let is_modern = has_panels(cx);
+        let fill = if is_modern { colours(cx).pad } else { colour };
         let (fill, ink) = match is_muted {
             true => (fill.opacity(OFF), colours(cx).ink_muted),
             false => (fill, readable_on(fill)),
         };
         let edge = is_modern.then(|| {
             let edge = div().absolute().top_0().left_0().w_full().h(COLOUR_EDGE);
-            edge.bg(if is_muted { colour.opacity(OFF) } else { colour })
+            edge.rounded_t(sizes(cx).radius_sm).bg(if is_muted {
+                colour.opacity(OFF)
+            } else {
+                colour
+            })
         });
         let plays = seen.plays && !is_muted && (look.start..look.end).contains(&self.cursor);
         let is_taken =
@@ -979,10 +1036,12 @@ impl Shows {
             .bg(fill)
             .text_color(ink)
             .text_xs()
-            .border_1()
-            .border_color(ink.opacity(0.4))
-            .when(is_selected, |it| it.border_2().border_color(colours(cx).ink))
-            .when(plays, |it| it.border_2().border_color(colours(cx).live_ink))
+            .when(!is_modern, |it| {
+                it.border_1()
+                    .border_color(ink.opacity(0.4))
+                    .when(is_selected, |it| it.border_2().border_color(colours(cx).ink))
+                    .when(plays, |it| it.border_2().border_color(colours(cx).live_ink))
+            })
             .when(is_taken, |it| {
                 it.border_2().border_dashed().border_color(colours(cx).danger_ink).opacity(0.6)
             })
@@ -1000,17 +1059,29 @@ impl Shows {
                 })
             }))
             .child(
-                self.draw_inside(look.clone(), sound, step, is_muted, ink, cx)
+                self.draw_inside(look.clone(), sound, step, Paint { ink, colour, is_muted }, cx)
                     .absolute()
                     .size_full(),
             )
             .children(item.and_then(|item| self.draw_marks(item, look)))
             .children(edge)
+            // Over what is in it, because there is nothing between them.
+            .children((is_modern && (is_selected || plays)).then(|| {
+                let look = colours(cx);
+                let frame = div().absolute().top_0().left_0().size_full().border_2();
+                frame.rounded(sizes(cx).radius_sm).border_color(if plays {
+                    look.live_ink
+                } else {
+                    look.edit_ink
+                })
+            }))
             .child(
                 h_flex()
-                    .when(is_modern, |it| it.mt(COLOUR_EDGE))
+                    .when(is_modern, |it| {
+                        it.mt(COLOUR_EDGE + rems(0.1)).px_2().font_weight(FontWeight::MEDIUM)
+                    })
                     .ml(unit(self.scale.x(hidden)))
-                    .px_1()
+                    .when(!is_modern, |it| it.px_1())
                     .gap_1()
                     .children(is_taken.then(|| Icon::new(IconName::TriangleAlert).xsmall()))
                     .children(problem.map(|_| {
@@ -1038,36 +1109,62 @@ impl Shows {
             )
     }
 
+    /// How far the names of the tracks are moved, in line with the tracks.
+    fn names_at(&self) -> Pixels {
+        self.scroll.offset().y.clamp(-self.scroll.max_offset().y.max(px(0.0)), px(0.0))
+    }
+
     /// Steps with their fades and notes, repetitions, and how loud a sound is.
     fn draw_inside(
         &self,
         look: Arc<Look>,
         sound: Option<Sounding>,
         selected: Option<usize>,
-        is_muted: bool,
-        ink: Rgba,
+        Paint { ink, colour, is_muted }: Paint,
         cx: &App,
     ) -> Canvas<()> {
         let scale = self.scale;
         // The name of the item needs the only line there is.
         let has_labels = !settings(cx).has_low_tracks;
-        let edge = colours(cx).edge;
+        let (edge, back) = (colours(cx).edge, colours(cx).pad);
+        let chosen = colours(cx).edit_ink;
         let strength = if is_muted { OFF } else { 1.0 };
+        let is_modern = has_panels(cx);
+        let radius = sizes(cx).radius_sm;
+        // A colour that is like the ground would hide the sound.
+        let of_sound = match contrast(colour, colours(cx).pad) < 1.5 {
+            true => ink,
+            false => colour.opacity(strength),
+        };
         canvas(
             |_, _, _| {},
             move |bounds, (), window, cx| {
                 let factor = factor(window);
                 let x = |ms: u32| bounds.left() + px(scale.x(ms) * factor);
                 let visible = window.content_mask().bounds;
-                let (faint, line) = (ink.opacity(0.45), ink.opacity(0.8));
+                let (faint, line) = match is_modern {
+                    true => (ink.opacity(0.35), ink.opacity(0.3)),
+                    false => (ink.opacity(0.45), ink.opacity(0.8)),
+                };
                 let down = |at: Pixels| {
                     Bounds::new(point(at, bounds.top()), size(px(1.0), bounds.size.height))
                 };
                 let is_visible =
                     |from: Pixels, to: Pixels| to >= visible.left() && from <= visible.right();
                 if let Some(sound) = &sound {
+                    let mut picture = bounds;
+                    if is_modern {
+                        let edge = COLOUR_EDGE.to_pixels(window.rem_size());
+                        // Below the name.
+                        let top = if has_labels { edge * 4.5 } else { edge };
+                        picture.origin.y += top;
+                        picture.size.height -= top + edge * 0.8;
+                    }
                     let place = Place {
                         area: bounds,
+                        picture,
+                        colour: of_sound,
+                        has_blocks: is_modern,
                         ms: &|at| scale.ms(at / factor),
                         x: &x,
                         ink,
@@ -1090,25 +1187,46 @@ impl Shows {
                 }
                 let text_size = rems(0.7).to_pixels(window.rem_size());
                 // The name of the item stays on the colour of the item.
-                let name =
-                    if has_labels { rems(1.3).to_pixels(window.rem_size()) } else { px(0.0) };
+                let name = if has_labels {
+                    rems(if is_modern { 1.6 } else { 1.3 }).to_pixels(window.rem_size())
+                } else {
+                    px(0.0)
+                };
                 for (index, step) in look.steps.iter().enumerate() {
                     let (from, to) = (x(step.start), x(step.end));
                     let past = x(step.end.saturating_add(step.fade_out));
                     if !is_visible(from, past) {
                         continue;
                     }
-                    let ink = match step.colour.map(|colour| rgb(colour).opacity(strength)) {
-                        Some(colour) => {
-                            let top = point(from, bounds.top() + name);
-                            let area = Bounds::from_corners(top, point(to, bounds.bottom()));
-                            window.paint_quad(fill(area, colour));
-                            // It keeps a colour visible that is like the ground.
-                            window.paint_quad(gpui_kit::outline(area, edge, BorderStyle::Solid));
-                            if strength < 1.0 { ink } else { readable_on(colour) }
-                        }
-                        None => ink,
+                    // The modern look shows what light it is, unless somebody has chosen a colour.
+                    let light = step.light.filter(|_| is_modern);
+                    // A round corner has to be inside of the item.
+                    let shown_to = if is_modern { to.min(bounds.right()) } else { to };
+                    let radius = radius.to_pixels(window.rem_size());
+                    let ends = |is_end: bool| if is_modern && is_end { radius } else { px(0.0) };
+                    let corners = Corners {
+                        bottom_left: ends(index == 0),
+                        bottom_right: ends(to >= bounds.right() - px(1.0)),
+                        ..Corners::default()
                     };
+                    let is_cut = is_modern && step.colour.or(light).is_some();
+                    let ink =
+                        match step.colour.or(light).map(|colour| rgb(colour).opacity(strength)) {
+                            Some(colour) => {
+                                let top = point(from, bounds.top() + name);
+                                let area =
+                                    Bounds::from_corners(top, point(shown_to, bounds.bottom()));
+                                window.paint_quad(fill(area, colour).corner_radii(corners));
+                                // It keeps a colour visible that is like the ground.
+                                let outline = gpui_kit::outline(area, edge, BorderStyle::Solid);
+                                if !is_modern || contrast(colour, back) < 1.5 {
+                                    window.paint_quad(outline.corner_radii(corners));
+                                }
+                                if strength < 1.0 { ink } else { readable_on(colour) }
+                            }
+                            None => ink,
+                        };
+                    let top = bounds.top() + if is_modern { name } else { px(0.0) };
                     let mut fade = |start: Pixels, end: Pixels, tops: (Pixels, Pixels)| {
                         if end - start < px(SHORT * factor) {
                             return;
@@ -1120,22 +1238,46 @@ impl Shows {
                             window.paint_path(path, faint);
                         }
                     };
-                    fade(
-                        from,
-                        x(step.start.saturating_add(step.fade_in)),
-                        (bounds.bottom(), bounds.top()),
-                    );
-                    fade(to, past, (bounds.top(), bounds.bottom()));
-                    window.paint_quad(fill(down(to), line));
-                    let area =
-                        Bounds::from_corners(point(from, bounds.top()), point(to, bounds.bottom()));
-                    if selected == Some(index) {
-                        window.paint_quad(gpui_kit::outline(area, ink, BorderStyle::Solid));
+                    let full = x(step.start.saturating_add(step.fade_in)).min(to);
+                    if !is_cut {
+                        fade(from, full, (bounds.bottom(), top));
                     }
+                    fade(to, past, (top, bounds.bottom()));
+                    // As on the cards of the steps: the ground where it is not light yet.
+                    let is_cut = is_cut && full - from >= px(SHORT * factor);
+                    if is_cut {
+                        let mut path = PathBuilder::fill();
+                        path.move_to(point(from, bounds.bottom()));
+                        path.line_to(point(from, top));
+                        path.line_to(point(full, top));
+                        path.close();
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, back);
+                        }
+                    }
+                    let end =
+                        Bounds::from_corners(point(to, top), point(to + px(1.0), bounds.bottom()));
+                    window.paint_quad(fill(end, line));
+                    let area =
+                        Bounds::from_corners(point(from, top), point(shown_to, bounds.bottom()));
+                    if selected == Some(index) {
+                        // The colour of the step would hide itself where it is not light yet.
+                        let ink = if is_modern { chosen } else { ink };
+                        let outline = gpui_kit::outline(area, ink, BorderStyle::Solid);
+                        window.paint_quad(outline.corner_radii(corners));
+                    }
+                    // The text stands where the colour is.
+                    let line_height = text_size * 1.4;
+                    let text_from = match is_cut {
+                        true => {
+                            from + (full - from) * (line_height / (bounds.bottom() - top)).min(1.0)
+                        }
+                        false => from,
+                    };
                     // A note is worth reading in part, the name of a function is not.
                     let is_readable = || {
                         step.is_note
-                            || width_of(&step.label, text_size, window) < to - from - px(6.0)
+                            || width_of(&step.label, text_size, window) < to - text_from - px(6.0)
                     };
                     if has_labels
                         && !step.label.is_empty()
@@ -1143,7 +1285,7 @@ impl Shows {
                         && is_readable()
                     {
                         window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-                            let at = point(from + px(3.0), bounds.bottom() - text_size * 1.4);
+                            let at = point(text_from + px(3.0), bounds.bottom() - line_height);
                             write(step.label.clone().into(), at, text_size, ink, window, cx);
                         });
                     }
@@ -1151,6 +1293,13 @@ impl Shows {
             },
         )
     }
+}
+
+/// The colours of an item.
+struct Paint {
+    ink: Rgba,
+    colour: Rgba,
+    is_muted: bool,
 }
 
 fn width_of(text: &str, height: Pixels, window: &Window) -> Pixels {

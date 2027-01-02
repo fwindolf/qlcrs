@@ -34,10 +34,11 @@ use crate::icons::QlcIcon;
 use crate::session::{ControlUsed, Session};
 use crate::shared::choice::{Choices, choices, named, show};
 use crate::shared::name_field::{NameField, Named};
+use crate::shared::panel::{after, before, panel, split};
 use crate::shared::parts::{divider, tool, toolbar, universe_name};
 use crate::shared::tree::{id_of, item_of, tree_row};
 use crate::shared::trigger::names_of;
-use crate::theme::colours;
+use crate::theme::{colours, sizes};
 use qlcrs_api::lines::{self, full_name, name_of, patches, problem};
 use qlcrs_language::{count, device_name, heard, text, tr, translate};
 
@@ -433,9 +434,12 @@ impl Render for Devices {
             .on_click(cx.listener(|this, _, _, cx| this.delete(cx)));
         let name = div().id("universe-name").test_support().w(rems(16.0)).child(self.name.clone());
         let rows = cx.entity();
-        let list = tree(&self.tree, move |row, entry, _, _, cx| {
+        let list = tree(&self.tree, move |row, entry, is_selected, _, cx| {
             let id = id_of(&entry.item().id).unwrap_or(0) as u16;
-            tree_row(row, cx).h(rems(4.75)).py_1().child(rows.read(cx).universe_row(id, cx))
+            tree_row(row, is_selected, cx)
+                .h(rems(4.75))
+                .py_1()
+                .child(rows.read(cx).universe_row(id, cx))
         });
         let list = div()
             // Shift and Tab would come back to the tree otherwise.
@@ -470,11 +474,8 @@ impl Render for Devices {
                 .child(add.on_click(cx.listener(|this, _, _, cx| this.add(cx))))
                 .child(div().flex_1())
                 .child(delete);
-            let list = v_flex()
-                .size_full()
-                .bg(colours(cx).surface)
-                .child(div().flex_1().min_h_0().child(list))
-                .child(foot);
+            let list = div().flex_1().min_h_0().pt_2().child(list);
+            let list = v_flex().size_full().child(list).child(foot);
             let bar = h_flex()
                 .flex_shrink_0()
                 .p_2()
@@ -483,12 +484,31 @@ impl Render for Devices {
                 .child(self.passthrough_view(cx))
                 .child(div().flex_1())
                 .child(tabs);
+            let width = LIST_WIDTH.to_pixels(window.rem_size());
+            let (beside, about) = match self.tab {
+                Tab::Profile => {
+                    let (rem, all) = (window.rem_size(), window.viewport_size());
+                    let wide = all.width - width - (sizes(cx).inspector + rems(4.0)).to_pixels(rem);
+                    let room = size(wide, all.height - rem * 11.0);
+                    let [work, list] =
+                        self.profiles.update(cx, |profiles, cx| profiles.wide(room, window, cx));
+                    (work.into_any_element(), Some(list))
+                }
+                _ => (beside, None),
+            };
             let beside =
                 v_flex().size_full().child(bar).child(div().flex_1().min_h_0().child(beside));
-            let width = LIST_WIDTH.to_pixels(window.rem_size());
-            return h_resizable("devices-modern")
-                .child(resizable_panel().size(width).child(list))
-                .child(resizable_panel().child(beside))
+            let beside = match about {
+                Some(list) => crate::shared::panel::beside(beside, list, cx),
+                None => div().size_full().child(panel(beside, cx)),
+            };
+            return split("devices-modern", Axis::Horizontal)
+                .child(resizable_panel().size(width).child(before(
+                    panel(list, cx),
+                    Axis::Horizontal,
+                    cx,
+                )))
+                .child(resizable_panel().child(after(beside, Axis::Horizontal, cx)))
                 .into_any_element();
         }
         let bar = toolbar(cx)

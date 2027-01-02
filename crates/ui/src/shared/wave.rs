@@ -159,7 +159,9 @@ impl Heard {
         place: &Place,
         window: &mut Window,
     ) {
-        self.draw_picture(picture, place, window);
+        // A spectrogram has no room to give away.
+        let area = if picture == SoundPicture::Spectrogram { place.area } else { place.picture };
+        self.draw_picture(picture, &Place { area, ..*place }, window);
         let (ink, ground) = match picture {
             // It has its own colours, which the ones of the item do not fit.
             SoundPicture::Spectrogram => (heat_colour(1.0), heat_colour(0.0)),
@@ -175,13 +177,14 @@ impl Heard {
     }
 
     fn draw_picture(&self, picture: SoundPicture, place: &Place, window: &mut Window) {
-        let (wave, faint) = (&self.wave, place.ink.opacity(0.6));
+        let wave = &self.wave;
+        let faint = if place.has_blocks { place.colour } else { place.ink.opacity(0.6) };
         let right = wave.right.as_ref().unwrap_or(&wave.left);
         let around_middle = |sides: &[&Vec<u8>], window: &mut Window| {
             for (row, levels) in place.rows(sides.len()).zip(sides) {
                 place.bars(levels, wave.step_ms, window, |x, level| {
                     let half = row.size.height * (f32::from(level) / 510.0);
-                    bar(x, row.center().y - half, (half * 2.0).max(px(1.0)), faint)
+                    place.bar(x, row.center().y - half, half * 2.0, faint)
                 });
             }
         };
@@ -193,11 +196,17 @@ impl Heard {
             SoundPicture::Loudness => {
                 let loudest = loudest(&wave.loudness);
                 let area = place.area;
+                if place.has_blocks {
+                    return place.bars(&wave.loudness, wave.step_ms, window, |x, level| {
+                        let height = area.size.height * part(level, loudest, LOUDNESS_RANGE);
+                        place.bar(x, area.center().y - height / 2.0, height, faint)
+                    });
+                }
                 let height = |level| area.size.height * part(level, loudest, LOUDNESS_RANGE);
                 // The line above it says the same, and the marks have to be seen in it.
                 let faint = place.ink.opacity(0.3);
                 place.bars(&wave.loudness, wave.step_ms, window, |x, level| {
-                    bar(x, area.bottom() - height(level), height(level), faint)
+                    place.bar(x, area.bottom() - height(level), height(level), faint)
                 });
                 let mut line = PathBuilder::stroke(px(2.0));
                 for (index, (x, level)) in
@@ -217,7 +226,7 @@ impl Heard {
                     place.bars(levels, wave.spectrum.step_ms, window, |x, level| {
                         let height =
                             (row.size.height - px(2.0)) * part(level, loudest, LOUDNESS_RANGE);
-                        bar(x, row.bottom() - height, height.max(px(1.0)), faint)
+                        place.bar(x, row.bottom() - height, height, faint)
                     });
                 }
             }
@@ -264,6 +273,17 @@ impl Heard {
                 ChangeKind::Louder | ChangeKind::Quieter => area.top(),
                 ChangeKind::Hit => area.center().y,
             };
+            if place.has_blocks {
+                // The blocks beside it say in which direction.
+                let dash = place.unit * 3.0;
+                let count = ((area.bottom() - top) / (dash * 2.0)).ceil() as usize;
+                for index in 0..count {
+                    let from = point(x - place.unit * 0.5, top + dash * (index * 2) as f32);
+                    let dash = size(place.unit, dash.min(area.bottom() - from.y));
+                    window.paint_quad(fill(Bounds::new(from, dash), place.ink));
+                }
+                continue;
+            }
             // With an edge, so that it can be seen on everything.
             for (width, colour) in [(4.0, place.ground), (2.0, place.ink)] {
                 let from = point(x - px(width / 2.0), top);
@@ -291,11 +311,17 @@ impl Heard {
 /// Where a sound is drawn, and how.
 pub struct Place<'a> {
     pub area: Bounds<Pixels>,
+    /// Where the picture is, if something else needs a part of the area.
+    pub picture: Bounds<Pixels>,
     /// The time at a distance from the left edge.
     pub ms: &'a dyn Fn(f32) -> u32,
     /// Where a time is in the window.
     pub x: &'a dyn Fn(u32) -> Pixels,
     pub ink: Rgba,
+    /// Of the blocks.
+    pub colour: Rgba,
+    /// Blocks with gaps between them, as in the modern look, and not a line for each pixel.
+    pub has_blocks: bool,
     /// What is behind the picture.
     pub ground: Rgba,
     /// It does not play.
@@ -316,7 +342,19 @@ impl Place<'_> {
             .map(move |row| Bounds::new(origin + point(px(0.0), size.height * row as f32), size))
     }
 
-    /// One line for each pixel, as `line` makes it of the loudest level there.
+    /// How far it is from one line to the next.
+    fn pitch(&self) -> f32 {
+        if self.has_blocks { (f32::from(self.unit) * 5.0).round().max(2.0) } else { 1.0 }
+    }
+
+    /// At least one pixel high, so that silence can be seen, too.
+    fn bar(&self, x: Pixels, top: Pixels, height: Pixels, colour: Rgba) -> PaintQuad {
+        let width = px((self.pitch() * 0.6).round().max(1.0));
+        let bar = fill(Bounds::new(point(x, top), size(width, height.max(px(1.0)))), colour);
+        if self.has_blocks { bar.corner_radii(width / 2.0) } else { bar }
+    }
+
+    /// One line for each pixel or block, as `line` makes it of the loudest level there.
     fn bars(
         &self,
         levels: &[u8],
@@ -329,7 +367,7 @@ impl Place<'_> {
         }
     }
 
-    /// The loudest level in each pixel that can be seen, and where that is.
+    /// The loudest level in each pixel or block that can be seen, and where that is.
     fn loudest<'a>(
         &'a self,
         levels: &'a [u8],
@@ -337,21 +375,18 @@ impl Place<'_> {
         window: &Window,
     ) -> impl Iterator<Item = (Pixels, u8)> + use<'a> {
         let (left, visible) = (self.area.left(), self.visible(window));
-        let first = f32::from(visible.left() - left).floor() as u32;
-        let last = f32::from(visible.right() - left).ceil().max(0.0) as u32;
+        let pitch = self.pitch();
+        let first = (f32::from(visible.left() - left) / pitch).floor() as u32;
+        let last = (f32::from(visible.right() - left) / pitch).ceil().max(0.0) as u32;
         let step = step_ms.max(1);
         (first..last).map_while(move |column| {
-            let from = ((self.ms)(column as f32) / step) as usize;
-            let to = ((self.ms)(column as f32 + 1.0) / step) as usize;
+            let from = ((self.ms)(column as f32 * pitch) / step) as usize;
+            let to = ((self.ms)((column + 1) as f32 * pitch) / step) as usize;
             let to = to.max(from + 1).min(levels.len());
             let level = levels.get(from..to)?.iter().max()?;
-            Some((left + px(column as f32), *level))
+            Some((left + px(column as f32 * pitch), *level))
         })
     }
-}
-
-fn bar(x: Pixels, top: Pixels, height: Pixels, colour: Rgba) -> PaintQuad {
-    fill(Bounds::new(point(x, top), size(px(1.0), height)), colour)
 }
 
 fn loudest(levels: &[u8]) -> u8 {

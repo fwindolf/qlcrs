@@ -18,7 +18,8 @@ use crate::icons::QlcIcon;
 use crate::shared::duration;
 use crate::shared::function_rows::hint_sign;
 use crate::shared::function_tree::{kind_of, name_of};
-use crate::shared::look::{Hint, Look, hint_of, hint_of_values};
+use crate::shared::look::{Hint, Light, Look, hint_of, hint_of_values, lights_of};
+use crate::shared::panel::table_row;
 use crate::shared::parts::{number, play_sign};
 use crate::theme::{Colours, colours, sizes};
 
@@ -49,6 +50,8 @@ struct Row {
     icon: Option<QlcIcon>,
     name: SharedString,
     hint: Hint,
+    /// For the cards.
+    lights: Vec<Light>,
     shape: Shape,
 }
 
@@ -102,6 +105,9 @@ impl Rows {
                     icon: function.map(|function| kind_of(&function.kind).icon),
                     name: function.map_or(tr!("Missing").into(), |it| name_of(*id, it).into()),
                     hint: hint_of(show, &looks, *id),
+                    lights: (function.into_iter().flat_map(|it| show.sent_values(it)))
+                        .flat_map(|values| lights_of(&looks, &values))
+                        .collect(),
                     shape: Shape::of(&steps, place),
                 }
             }
@@ -109,6 +115,7 @@ impl Rows {
                 icon: None,
                 name: SharedString::default(),
                 hint: hint_of_values(&looks, values),
+                lights: lights_of(&looks, values),
                 shape: Shape::of(&steps, place),
             },
         };
@@ -124,6 +131,11 @@ impl Rows {
 
     pub fn show_colours(&mut self) {
         self.has_colours = true;
+    }
+
+    /// What it plays and what light it makes.
+    pub fn look(&self, step: usize) -> Option<(SharedString, &[Light])> {
+        self.rows.get(step).map(|row| (row.name.clone(), &row.lights[..]))
     }
 
     /// The step that is on stage.
@@ -181,6 +193,15 @@ impl TableDelegate for Rows {
 
     fn rows_count(&self, _: &App) -> usize {
         self.rows.len()
+    }
+
+    fn render_tr(
+        &mut self,
+        row: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        table_row(row, cx)
     }
 
     fn column(&self, index: usize, _: &App) -> Column {

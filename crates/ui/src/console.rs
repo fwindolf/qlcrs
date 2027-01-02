@@ -74,9 +74,10 @@ use crate::session::{Session, Status};
 use crate::shared::fader::Travel;
 use crate::shared::follow::follow_mouse;
 use crate::shared::keys;
+use crate::shared::panel::{has_panels, panel};
 use crate::shared::scaled::{scaled, unit};
 use crate::shared::typed_field::TypedField;
-use crate::theme::colours;
+use crate::theme::{self, colours};
 
 /// With Shift, a slider moves this many times slower than the hand.
 const FINE: f32 = 8.0;
@@ -123,6 +124,8 @@ pub struct Console {
     lengths: Rc<RefCell<BTreeMap<WidgetId, Pixels>>>,
     master_travel: Travel,
     fitted: Option<Room>,
+    /// The empty room before the first widgets when the console fitted itself to the window.
+    unused: (i32, i32),
     /// What each dial turns around.
     middles: Rc<RefCell<BTreeMap<WidgetId, Point<Pixels>>>>,
     /// Where each XY pad is in the window.
@@ -274,6 +277,7 @@ impl Console {
             focus: cx.focus_handle(),
             typing: None,
             fitted: None,
+            unused: (0, 0),
             repeat: None,
             stepped: None,
             lengths: Rc::default(),
@@ -655,10 +659,13 @@ impl Render for Console {
         let has_tooltips = !self.editing.has_menu || self.focus.contains_focused(window, cx);
         let around = Around { has_tooltips, ..Around::nothing(cx) };
         let (width, height) = self.extent(cx);
+        let unused = self.unused(cx);
         let zoom = Self::zoom(cx);
         let is_connected = self.session.read(cx).status == Status::Connected;
         let board = div()
             .relative()
+            .left(unit(-unused.0 as f32))
+            .top(unit(-unused.1 as f32))
             .flex_shrink_0()
             .w(unit(width as f32))
             .h(unit(height as f32))
@@ -686,8 +693,8 @@ impl Render for Console {
                     .id("console-room")
                     .test_support()
                     // The scroll bars go by the size of this one.
-                    .w(px(width as f32 * zoom))
-                    .h(px(height as f32 * zoom))
+                    .w(px((width as f32 - unused.0 as f32) * zoom))
+                    .h(px((height as f32 - unused.1 as f32) * zoom))
                     .min_size_full()
                     .flex_shrink_0()
                     .on_scroll(cx.listener(|this, event, _, cx| {
@@ -698,9 +705,18 @@ impl Render for Console {
                     .child(scaled(zoom, board)),
             );
         let this = cx.entity();
-        v_flex()
+        let side = self.side(window, cx);
+        let side = match has_panels(cx) {
+            // The console itself lies on the page.
+            true => {
+                let side = panel(side.size_full().border_r_0(), cx);
+                side.w(rems(3.5)).h_auto().flex_shrink_0()
+            }
+            false => side,
+        };
+        let board = v_flex()
             .size_full()
-            .track_focus(&self.focus)
+            .gap(theme::sizes(cx).page_gap)
             .children(tools)
             .children(self.page_tabs(cx))
             .child(
@@ -708,7 +724,8 @@ impl Render for Console {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(self.side(window, cx))
+                    .gap(theme::sizes(cx).page_gap)
+                    .child(side)
                     .child(
                         div()
                             .id("console-area")
@@ -723,10 +740,19 @@ impl Render for Console {
                             .context_menu(move |menu, window, cx| {
                                 Self::menu(&this, menu, window, cx)
                             }),
-                    )
-                    .children(beside),
+                    ),
             )
-            .children(foot)
+            .children(foot);
+        let page = match beside {
+            Some(beside) => {
+                let about = panel(beside, cx).w(theme::sizes(cx).inspector).flex_shrink_0();
+                let board = div().flex_1().min_w_0().child(board);
+                let page = h_flex().size_full().items_stretch().gap(theme::sizes(cx).page_gap);
+                page.child(board).child(about).into_any_element()
+            }
+            None => board.into_any_element(),
+        };
+        div().size_full().track_focus(&self.focus).child(page)
     }
 }
 

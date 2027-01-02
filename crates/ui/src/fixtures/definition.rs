@@ -406,6 +406,7 @@ pub fn edit_definition(
                 closes.update(cx, |editor, cx| editor.may_close(window, cx))
             });
         dialog
+            .bg(colours(cx).surface)
             .w(rems(WIDTH).to_pixels(window.rem_size()))
             .overlay_closable(false)
             .title(title)

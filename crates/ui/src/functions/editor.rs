@@ -172,7 +172,21 @@ impl Editor {
             Self::Sound(it) | Self::Video(it) => {
                 it.update(cx, |it, cx| it.stand_beside(window, cx));
             }
-            Self::Scene(_) | Self::Show(_) => {}
+            Self::Scene(it) => it.update(cx, |it, cx| it.stand_beside(window, cx)),
+            Self::Show(_) => {}
+        }
+    }
+
+    /// What it does not show itself, because the page around has a place for it on the right.
+    pub fn about(&self, window: &mut Window, cx: &mut App) -> Option<Vec<AnyElement>> {
+        match self {
+            Self::Scene(it) => it.update(cx, |it, cx| {
+                it.has_inspector_elsewhere().then(|| it.inspector_parts(window, cx))
+            }),
+            Self::Chaser(it) | Self::Sequence(it) => {
+                it.update(cx, |it, cx| it.has_cards.then(|| it.about_steps(window, cx)))
+            }
+            _ => None,
         }
     }
 

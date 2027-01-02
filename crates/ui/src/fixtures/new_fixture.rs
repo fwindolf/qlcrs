@@ -847,7 +847,7 @@ impl Render for FixtureForm {
         let this = cx.entity();
         let new = self.fixtures(cx);
         let is_dimmer = self.def.as_ref().is_some_and(|def| is_dimmer(def));
-        let list = tree(&self.tree, move |row, entry, _, _, cx| {
+        let list = tree(&self.tree, move |row, entry, is_selected, _, cx| {
             let this = this.clone();
             let is_type = !entry.is_folder();
             let line =
@@ -866,7 +866,7 @@ impl Render for FixtureForm {
                 .truncate()
                 .child(name.clone())
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx));
-            tree_row(row, cx).child(match entry.is_folder() {
+            tree_row(row, is_selected, cx).child(match entry.is_folder() {
                 true => {
                     let models = number(entry.item().children.len().to_string());
                     line.child(folder_sign(entry, cx))

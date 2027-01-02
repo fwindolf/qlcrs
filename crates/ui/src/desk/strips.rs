@@ -8,13 +8,13 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{StyledExt as _, h_flex, h_virtual_list, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{DmxChannel, FixtureId, UNIVERSE_SIZE};
+use qlcrs_core::{Colour, DmxChannel, FixtureId, UNIVERSE_SIZE};
 use qlcrs_language::tr;
 
 use super::{Desk, Fader, Field, OFF, PER_PAGE, framed};
 use crate::icons::QlcIcon;
 use crate::shared::channel_mark::channel_mark;
-use crate::shared::fader::{fader as draw_fader, percent, value_button};
+use crate::shared::fader::{channel_fader, percent, value_button};
 use crate::shared::parts::{empty, number};
 use crate::theme::{colours, sizes};
 
@@ -170,6 +170,11 @@ impl Desk {
             .child(reset)
     }
 
+    fn colour_of(&self, dmx: DmxChannel, cx: &App) -> Option<Colour> {
+        let (id, own) = self.patched.channels.get(&((dmx.0 % UNIVERSE_SIZE as u32) as u16))?;
+        self.show(cx).channel(*id, *own)?.colour
+    }
+
     /// A fader with its value above, and `top` above that. What else belongs to it goes below.
     pub(super) fn column(
         &self,
@@ -193,22 +198,27 @@ impl Desk {
                 }))
                 .into_any_element(),
         };
+        let colour = match fader {
+            Fader::Channel(dmx) => self.colour_of(dmx, cx),
+            _ => None,
+        };
         let travel = &self.travels[usize::from(!matches!(fader, Fader::Channel(_)))];
-        let track = draw_fader(fader.key("fader"), title.clone(), value, travel, false, cx)
-            .test_support()
-            .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.hold(fader, event.position.y, cx);
-                }),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                let key = &event.keystroke;
-                if !key.modifiers.modified() && this.step(fader, &key.key, cx) {
-                    cx.stop_propagation();
-                }
-            }));
+        let track =
+            channel_fader(fader.key("fader"), title.clone(), value..=value, colour, travel, cx)
+                .test_support()
+                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.hold(fader, event.position.y, cx);
+                    }),
+                )
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    let key = &event.keystroke;
+                    if !key.modifiers.modified() && this.step(fader, &key.key, cx) {
+                        cx.stop_propagation();
+                    }
+                }));
         v_flex()
             .h_full()
             .min_w(rems(COLUMN))

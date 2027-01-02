@@ -30,6 +30,7 @@ use crate::settings::{change, settings};
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::dialog::{ask_and_keep, choose, tell};
 use crate::shared::file::pick_file;
+use crate::shared::panel::{has_panels, list_box};
 use crate::shared::parts::{number, tool};
 use crate::shared::steady::steady;
 use crate::shared::tree::{
@@ -762,8 +763,8 @@ impl RemapForm {
         let this = cx.entity();
         let look = colours(cx);
         let (list, show) = self.list(side);
-        let rows = tree(&list.tree, move |row, entry, _, _, cx| {
-            tree_row(row, cx).child(this.read(cx).row(&this, side, entry, cx))
+        let rows = tree(&list.tree, move |row, entry, is_selected, _, cx| {
+            tree_row(row, is_selected, cx).child(this.read(cx).row(&this, side, entry, cx))
         });
         let title = match side {
             Side::Source => tr!("Source fixtures"),
@@ -774,8 +775,10 @@ impl RemapForm {
             .flex_shrink_0()
             .px_2()
             .gap_2()
-            .border_b_1()
-            .border_color(look.line)
+            .map(|head| match has_panels(cx) {
+                true => head.rounded(cx.theme().radius).bg(look.hover),
+                false => head.border_b_1().border_color(look.line),
+            })
             .text_sm()
             .text_color(look.ink_muted)
             .child(div().flex_1().min_w_0().truncate().child(title))
@@ -788,22 +791,15 @@ impl RemapForm {
                 },
             ))
         };
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_hidden()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(look.line)
-            .child(head)
-            .child(drags(div().flex_1().min_h_0()).when(!is_empty, |list| list.child(rows)).when(
+        list_box(v_flex(), cx).flex_1().min_w_0().h_full().overflow_hidden().child(head).child(
+            drags(div().flex_1().min_h_0()).when(!is_empty, |list| list.child(rows)).when(
                 is_empty,
                 |list| {
                     let text = div().p_3().text_sm().text_color(look.ink_muted);
                     list.child(text.child(tr!("Import, add or clone fixtures")))
                 },
-            ))
+            ),
+        )
     }
 
     /// The lines between the lists. They follow when one of these is scrolled, and the wheel moves both here.

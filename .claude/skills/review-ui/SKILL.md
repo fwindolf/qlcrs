@@ -49,6 +49,8 @@ lines list the commands. It needs Xvfb, xdotool, ImageMagick and a Vulkan driver
   light and both looks, at 1280x820 and at the smallest window size that `crates/ui/src/main.rs` allows.
 - Reach the states that exist: empty, one, many; selected, running, started by something else; device missing, ambiguous
   or failed; engine gone; blackout on; grand master down; text being typed; a filter without results.
+- A page that the change touches also gets the same picture from a build of `origin/main`. Compare them side by side:
+  what moved, disappeared or got harder to read without being meant is a finding, in Classic first of all.
 - Pictures go into a folder outside the repository.
 
 Before reading any code, write three lines per screen: where the eye lands first, second, third; what the screen seems

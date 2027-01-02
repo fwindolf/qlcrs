@@ -891,7 +891,7 @@ impl Functions {
         };
         let this = cx.entity();
         let menu_of = this.clone();
-        let list = tree(&self.tree, move |row, entry, _, _, cx| {
+        let list = tree(&self.tree, move |row, entry, is_selected, _, cx| {
             let page = this.read(cx);
             let line = page.rows.row(entry, page.session.read(cx), cx);
             let item = entry.item().id.clone();
@@ -905,7 +905,7 @@ impl Functions {
                 })
             });
             let line = Self::draggable(&this, line, (item, entry.item().label.clone()), cx);
-            tree_row(row, cx).child(line)
+            tree_row(row, is_selected, cx).child(line)
         })
         .context_menu(move |_, entry, menu, window, cx| {
             let function = function_of(&entry.item().id);

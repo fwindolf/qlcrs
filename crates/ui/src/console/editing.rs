@@ -209,6 +209,8 @@ impl Console {
     /// From the window to the console.
     fn on_board(&self, at: Point<Pixels>, cx: &App) -> (i32, i32) {
         let at = (at - self.scroll.bounds().origin - self.scroll.offset()) / Self::zoom(cx);
+        let unused = self.unused(cx);
+        let at = at + point(px(unused.0 as f32), px(unused.1 as f32));
         (f32::from(at.x).floor() as i32, f32::from(at.y).floor() as i32)
     }
 

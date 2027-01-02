@@ -13,6 +13,7 @@ use qlcrs_core::{Drives, EfxFixture, FixtureId, Show};
 use qlcrs_language::{text, tr, translate};
 
 use super::EfxEditor;
+use crate::shared::panel::{has_panels, table_row};
 use crate::shared::parts::{focus_ring, number};
 use crate::theme::{colours, sizes};
 
@@ -111,6 +112,15 @@ impl TableDelegate for Rows {
         self.rows.len()
     }
 
+    fn render_tr(
+        &mut self,
+        row: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        table_row(row, cx)
+    }
+
     fn column(&self, index: usize, _: &App) -> Column {
         let (name, width) = COLUMNS[index];
         // The bar for scrolling lies on the last column.
@@ -199,6 +209,9 @@ impl TableDelegate for Rows {
                 .rounded(cx.theme().radius)
                 .border_1()
                 .border_color(colours(cx).edge)
+                .when(has_panels(cx), |cell| {
+                    cell.bg(colours(cx).control).border_color(colours(cx).control_line)
+                })
                 .cursor_text()
                 .child(number(format!("{}°", entry.start_offset)))
                 .on_click(move |_, window, cx| {

@@ -25,6 +25,7 @@ use crate::shared::function_tree::{kind_of, name_of};
 use crate::shared::look::{Hint, Look, hint_of, hints_of};
 use crate::shared::name_field::{NameField, Named};
 use crate::shared::order::{Towards, shift, take};
+use crate::shared::panel::table_row;
 use crate::shared::parts::{empty, test_switch, tool, toolbar};
 use crate::theme::{colours, sizes};
 
@@ -342,6 +343,15 @@ impl TableDelegate for Members {
         self.rows.len()
     }
 
+    fn render_tr(
+        &mut self,
+        row: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        table_row(row, cx)
+    }
+
     fn column(&self, column: usize, _: &App) -> Column {
         if let Some(model) = column.checked_sub(1).and_then(|index| self.models.get(index)) {
             return Column::new(model.clone(), model.clone()).width(MODEL);
@@ -405,6 +415,7 @@ mod tests {
     use gpui_kit::{AppContext as _, Modifiers, TestAppContext};
     use qlcrs_core::{Command, Function, FunctionId, FunctionKind};
 
+    use crate::session::SceneShows;
     use crate::testing::{Screen, open};
 
     const ALL: FunctionId = FunctionId(900);
@@ -454,7 +465,7 @@ mod tests {
         screen.click(("member", SCENE.0 as usize), cx);
         screen.click("member-down", cx);
         wait_for(&screen, &[LOOP, SCENE], cx);
-        screen.session.update(cx, |session, _| session.scene_tools.shows_faders = false);
+        screen.session.update(cx, |session, _| session.scene_tools.shows = SceneShows::Table);
         screen.click("open-member", cx);
         cx.update_window(screen.window, |_, window, cx| {
             window.render_frame(cx);

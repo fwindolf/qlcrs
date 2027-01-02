@@ -39,6 +39,8 @@ pub struct Settings {
     pub console_zoom: Option<f32>,
     /// Whether the virtual console stays as large as the window has room for.
     pub console_fits: bool,
+    /// Whether it got this size by itself. Then it never gets larger than it is in the show.
+    pub console_fits_by_itself: bool,
     /// How wide and high new widgets are, by their kind. The others have the size they have in QLC+.
     pub widget_sizes: BTreeMap<String, (u32, u32)>,
     /// The time of a new speed dial, in milliseconds.

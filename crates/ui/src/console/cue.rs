@@ -554,8 +554,8 @@ impl Console {
             .min_h_0()
             .rounded(sizes(cx).radius_sm)
             .border_1()
-            .border_color(look.line)
-            .bg(look.well)
+            .border_color(look.cue_line)
+            .bg(look.cue_back)
             .text_color(look.ink)
             .overflow_hidden()
             .child(titles)
@@ -634,7 +634,7 @@ impl Console {
             let content = match column {
                 Column::Number => content.gap_1().children(is_current.then(|| {
                     let sign = if is_paused { IconName::Pause } else { IconName::Play };
-                    Icon::new(sign).xsmall().text_color(look.live_ink)
+                    Icon::new(sign).xsmall().text_color(look.cue_sign)
                 })),
                 _ if width.is_none() && is_next => content.gap_1().child(
                     div()
@@ -672,7 +672,9 @@ impl Console {
             .border_color(transparent_black())
             .when(is_selected, |row| row.bg(look.edit_soft).border_color(look.edit_ink))
             .when(is_next, |row| row.border_color(look.live_ink))
-            .when(is_current, |row| row.bg(look.live_soft).border_color(look.live_ink))
+            .when(is_current, |row| {
+                row.bg(look.cue_now).text_color(look.on_cue_now).border_color(look.live_ink)
+            })
             // Before the list takes it: the field stays where the keys are.
             .when(is_typing, |row| row.on_scroll(|_, _, cx| cx.stop_propagation()))
             .children(cells.collect::<Vec<_>>())
@@ -772,8 +774,8 @@ fn cue_button(
         .justify_center()
         .rounded(sizes(cx).radius_sm)
         .border_1()
-        .border_color(if on { look.edit_ink } else { look.edge })
-        .bg(if on { look.edit_soft } else { look.raised })
+        .border_color(if on { look.edit_ink } else { look.control_line })
+        .bg(if on { look.edit_soft } else { look.control })
         .when(works, |button| {
             button.hover(|style| style.bg(look.hover)).active(|style| style.bg(look.well))
         })

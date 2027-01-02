@@ -8,6 +8,7 @@ use super::*;
 use crate::agents::AgentForm;
 use crate::console::{Changed, Console, Settings as ConsoleSettings};
 use crate::functions::inspector::segments;
+use crate::shared::panel::panel;
 use crate::theme::change_skin;
 
 /// Of the list on the left.
@@ -228,13 +229,14 @@ impl Render for Preferences {
             .track_focus(&self.focus)
             .size_full()
             .items_stretch()
+            .gap(sizes(cx).page_gap)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.emit(Closed);
                 }
             }))
-            .child(self.list(cx))
-            .child(v_flex().flex_1().min_w_0().child(head).child(content))
+            .child(panel(self.list(cx), cx).w(LIST).flex_shrink_0())
+            .child(panel(v_flex().size_full().child(head).child(content), cx).flex_1().min_w_0())
     }
 }
 

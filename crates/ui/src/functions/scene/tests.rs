@@ -3,7 +3,7 @@
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PlatformInput, TestAppContext, point, px, size,
+    PlatformInput, TestAppContext, VisualTestContext, point, px, size,
 };
 use qlcrs_core::{
     CentralColour, CentralColourId, ChannelDef, ChannelGroup, ChannelsGroup, ChannelsGroupId,
@@ -12,7 +12,7 @@ use qlcrs_core::{
 };
 
 use super::channels::Aspect;
-use crate::session::{ControlUsed, Session, Status};
+use crate::session::{ControlUsed, SceneShows, Session, Status};
 use crate::settings::Skin;
 use crate::testing::{Screen, open, send};
 use crate::theme::change_skin;
@@ -492,7 +492,7 @@ fn nothing_loses_what_a_controller_has_moved(cx: &mut TestAppContext) {
 fn open_table(name: &str, cx: &mut TestAppContext) -> Screen {
     let (screen, _) = open(name, cx);
     cx.update(|cx| change_skin(Skin::Modern, cx));
-    screen.session.update(cx, |session, _| session.scene_tools.shows_faders = false);
+    screen.session.update(cx, |session, _| session.scene_tools.shows = SceneShows::Table);
     // Nobody knows what the one in the file is.
     let parts =
         [Some(Colour::Red), Some(Colour::Green), Some(Colour::Blue), Some(Colour::White), None];
@@ -530,10 +530,46 @@ fn front(session: &Session) -> Vec<Option<u8>> {
     (0..4).map(|at| values.and_then(|values| values.get(&at)).copied()).collect()
 }
 
+/// With room for it, the faders of the selected fixtures are below the tiles.
 #[gpui_kit::test]
-fn the_table_sets_what_is_picked_beside_it(cx: &mut TestAppContext) {
-    let screen = open_table("table-pick", cx);
+fn tiles_have_colours_beside_and_faders_below(cx: &mut TestAppContext) {
+    let screen = open_table("tiles", cx);
     screen.show_modern(cx);
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("scene-views").click(0_usize, cx);
+    })
+    .unwrap();
+    screen.click(("scene-fixture", FRONT.0 as usize), cx);
+    screen.click(("swatch", 0xff8000_usize), cx);
+    screen.wait(cx, |session| front(session)[..3] == [Some(255), Some(128), Some(0)]);
+    // The handle is where the value is, and a click only takes the keys to it.
+    screen.click("fader-0-1", cx);
+    screen.press(&["down"], cx);
+    screen.wait(cx, |session| front(session)[1] == Some(127));
+    // Tab goes on with the fader on the right.
+    screen.click("value-0-1", cx);
+    screen.write("50", cx);
+    screen.press(&["tab"], cx);
+    screen.write("77", cx);
+    screen.press(&["enter"], cx);
+    screen.wait(cx, |session| front(session)[1..3] == [Some(50), Some(77)]);
+    // All of a kind at once, and back.
+    screen.click(("aspect", Aspect::Colour as usize), cx);
+    screen.wait(cx, |session| front(session).iter().all(Option::is_some));
+    screen.click(("aspect", Aspect::Colour as usize), cx);
+    screen.wait(cx, |session| front(session) == [None; 4]);
+    // What the scene leaves alone can be picked at once.
+    screen.click(("swatch", 0x0000ff_usize), cx);
+    screen.wait(cx, |session| front(session) == [Some(0), Some(0), Some(255), None]);
+}
+
+#[gpui_kit::test]
+fn without_much_room_the_faders_are_flat(cx: &mut TestAppContext) {
+    let screen = open_table("table-narrow", cx);
+    // High enough that nothing has to be scrolled.
+    let narrow = size(px(1200.0), px(1600.0));
+    VisualTestContext::from_window(screen.window, cx).simulate_resize(narrow);
     screen.click(("scene-fixture", FRONT.0 as usize), cx);
     screen.click(("swatch", 0xff8000_usize), cx);
     screen.wait(cx, |session| front(session)[..3] == [Some(255), Some(128), Some(0)]);

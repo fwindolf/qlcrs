@@ -16,6 +16,7 @@ use crate::session::Session;
 use crate::shared::duration;
 use crate::shared::function_tree::{kind_of, name_of};
 use crate::shared::name_field::{NameField, Named};
+use crate::shared::panel::table_row;
 use crate::shared::parts::{divider, number, test_switch, toolbar};
 use crate::shows::edits::Board;
 use crate::shows::lengths::measure;
@@ -208,6 +209,15 @@ impl TableDelegate for Rows {
 
     fn rows_count(&self, _: &App) -> usize {
         self.rows.len()
+    }
+
+    fn render_tr(
+        &mut self,
+        row: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        table_row(row, cx)
     }
 
     fn column(&self, index: usize, _: &App) -> Column {

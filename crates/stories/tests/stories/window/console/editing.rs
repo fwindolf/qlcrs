@@ -678,7 +678,15 @@ fn console_size() {
             })
             .unwrap()
         };
-        assert!(room(cx).width >= px(3000.0) && room(cx).height >= px(2000.0), "{:?}", room(cx));
+        let now = room(cx);
+        if cx.update(|cx| skin(cx)) == Skin::Modern {
+            assert!(
+                now.width < px(3000.0) && now.height < px(2000.0),
+                "it fits by itself: {now:?}"
+            );
+        } else {
+            assert!(now.width >= px(3000.0) && now.height >= px(2000.0), "{now:?}");
+        }
         undo(screen, cx);
         screen.wait(cx, |session| size(session) == ConsoleSize::default());
         assert!(room(cx).width < px(3000.0));

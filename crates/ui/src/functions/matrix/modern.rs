@@ -1,12 +1,13 @@
 //! The editor of a matrix in the modern look: the preview above the patterns, and everything else
 //! beside them.
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::MatrixEditor;
 use crate::functions::form::order_segments;
 use crate::functions::inspector::{has_inspector, inspector};
+use crate::shared::panel::beside;
 use crate::shared::parts::toolbar;
 use crate::theme::colours;
 
@@ -59,6 +60,6 @@ impl MatrixEditor {
             self.speeds.clone().into_any_element(),
             order.into_any_element(),
         ];
-        h_flex().size_full().items_stretch().child(work).child(inspector(parts, cx))
+        beside(work, inspector(parts, cx), cx)
     }
 }
