@@ -188,7 +188,7 @@ impl Console {
             }))
             .child(tools(&LOOKS, cx));
         parts.push(colour.into_any_element());
-        parts.extend(self.light_rows(&show, cx).map(IntoElement::into_any_element));
+        parts.extend(self.light_rows(cx).map(IntoElement::into_any_element));
         let [cut, copy, paste] = CLIPBOARD;
         let [front, back] = STACKING;
         parts.push(tools(&[cut, copy, paste, front, back, DELETE], cx).into_any_element());

@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AppContext, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
+    AppContext, ElementId, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
     TestAppContext, VisualTestContext, point, px, size,
 };
@@ -1238,4 +1238,18 @@ fn the_key_for_stop_all_works_while_a_time_is_typed(cx: &mut TestAppContext) {
     type_fade(&screen, "1s250ms", cx);
     screen.press(&["main-shift-escape"], cx);
     screen.wait(cx, |session| session.now().live.active.is_empty());
+}
+
+#[gpui_kit::test]
+fn the_key_for_stop_all_works_while_something_is_typed_in_a_show(cx: &mut TestAppContext) {
+    let parts = [DialPart::Seconds, DialPart::Milliseconds].into();
+    let dial = WidgetKind::SpeedDial(SpeedDial { parts, ..SpeedDial::default() });
+    let screen = on_console("dial-stop", vec![(A, widget((720, 20), 50, dial))], cx);
+    for field in [("dial-time", A.0 as usize).into(), ElementId::from("grand-master-value")] {
+        screen.session.update(cx, |session, cx| session.act(LiveAction::Start(WARM), cx));
+        screen.wait(cx, |session| session.is_active(WARM));
+        screen.click(field, cx);
+        screen.press(&["main-shift-escape"], cx);
+        screen.wait(cx, |session| session.now().live.active.is_empty());
+    }
 }

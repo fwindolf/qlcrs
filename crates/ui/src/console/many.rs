@@ -9,16 +9,14 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{
-    Control, KeyLight, Likeness, Paint, Setting, Show, WidgetId, WidgetKind, duration,
-};
+use qlcrs_core::{Control, KeyLight, Likeness, Setting, Show, WidgetId, WidgetKind, duration};
 use qlcrs_language::{count, text, tr, translate};
 
 use super::Console;
 use super::tools::Do;
 use crate::functions::form::label;
 use crate::session::Status;
-use crate::shared::feedback::{all_lights, light_square};
+use crate::shared::feedback::{KnownLights, light_square};
 use crate::shared::keys::is_escape;
 use crate::shared::trigger::profile_of;
 use crate::shared::typed_field::TypedField;
@@ -49,6 +47,7 @@ pub(super) struct Many {
     /// How many widgets that are not selected start the same functions.
     others: usize,
     shared: Vec<Vec<Setting>>,
+    lights: Option<KnownLights>,
     fades: [TypedField; 2],
     /// Which of [`LIGHTS`] the user chooses now.
     open: Option<usize>,
@@ -67,40 +66,23 @@ fn now_of<T>(shared: &[Vec<Setting>], of: impl Fn(&Setting) -> Option<T>) -> Opt
     shared.iter().find_map(|values| values.iter().map(&of).collect())
 }
 
-/// What the controllers of all these buttons can show, if that is the same.
-fn palette(show: &Show, ids: &[WidgetId]) -> Option<Palette> {
-    let lights = |id| {
+/// What the pads of all these buttons can show, if that is the same.
+fn lights_of_all(show: &Show, ids: &[WidgetId]) -> Option<KnownLights> {
+    let of = |id| {
         let WidgetKind::Button(button) = &show.console.get(id)?.kind else { return None };
         let Control { universe, channel, .. } = button.trigger.control?;
-        let own = show.key_lights(universe, channel);
-        let mut lights = all_lights(profile_of(show, universe), own);
-        // A layout only has what shines.
-        if own.is_some_and(|own| !own.is_empty() && own.iter().all(|light| light.value != 0)) {
-            let (name, colour) = (tr!("Off").into(), Paint(0));
-            lights.push(KeyLight { value: 0, name, colour });
-        }
-        Some(Palette { lights, is_own: own.is_some() })
+        Some((profile_of(show, universe), show.key_lights(universe, channel)))
     };
-    let mut all = ids.iter().map(lights);
-    let first = all.next()??;
-    let is_same = all.all(|other| other.as_ref() == Some(&first));
-    (is_same && !first.lights.is_empty()).then_some(first)
-}
-
-#[derive(PartialEq)]
-struct Palette {
-    lights: Vec<KeyLight>,
-    /// They are all that the control can show, whatever it gets.
-    is_own: bool,
-}
-
-impl Palette {
-    fn shown(&self, value: u8) -> Option<&KeyLight> {
-        match self.is_own {
-            true => KeyLight::shown(&self.lights, value),
-            false => self.lights.iter().find(|light| light.value == value),
-        }
-    }
+    let mut all = ids.iter().map(of);
+    let (profile, own) = all.next()??;
+    let colours = profile.map(|profile| &profile.colours);
+    let is_same = all.all(|other| {
+        other.is_some_and(|(profile, other)| {
+            other == own && (own.is_some() || profile.map(|profile| &profile.colours) == colours)
+        })
+    });
+    let known = is_same.then(|| KnownLights::new(profile, own));
+    known.filter(|known| !known.all.is_empty())
 }
 
 impl Many {
@@ -133,6 +115,7 @@ impl Many {
             swaps: Vec::new(),
             others: 0,
             shared: Vec::new(),
+            lights: None,
             fades,
             open: None,
         };
@@ -158,7 +141,9 @@ impl Console {
             Weak::ptr_eq(&known.show, &searched.show)
                 && (&known.ids, known.is_connected) == (&searched.ids, searched.is_connected)
         });
-        self.many.shared = Setting::shared(&session.ahead(), &ids);
+        let ahead = session.ahead();
+        self.many.shared = Setting::shared(&ahead, &ids);
+        self.many.lights = lights_of_all(&ahead, &self.editing.selected);
         if !is_known {
             let show = session.now().show.clone();
             let functions: BTreeSet<_> =
@@ -305,12 +290,8 @@ impl Console {
     }
 
     /// What the pads of the selected buttons show.
-    pub(super) fn light_rows(
-        &self,
-        show: &Show,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let palette = palette(show, &self.editing.selected)?;
+    pub(super) fn light_rows(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let known = self.many.lights.as_ref()?;
         let shared = &self.many.shared;
         let off = |setting: &Setting| match setting {
             Setting::PadOff(signal) => Some(signal.value),
@@ -327,7 +308,7 @@ impl Console {
             let value = if let [value] = now[..] { Some(value) } else { None };
             let (shown, colour): (SharedString, _) = match value {
                 None => (tr!("Mixed").into(), None),
-                Some(value) => match palette.shown(value) {
+                Some(value) => match known.shown(value) {
                     Some(light) => (light.name.clone().into(), Some(light.colour.0)),
                     None => (value.to_string().into(), None),
                 },
@@ -360,10 +341,10 @@ impl Console {
     }
 
     fn lights(&self, state: usize, now: Option<u8>, cx: &mut Context<Self>) -> Div {
-        let show = self.session.read(cx).ahead();
-        let known = palette(&show, &self.editing.selected).map(|palette| palette.lights);
-        let lights = known.into_iter().flatten().map(|KeyLight { value, name, colour }| {
-            light_square(value, &name, colour.0, now == Some(value), cx).test_support().on_click(
+        let known = self.many.lights.iter().flat_map(|known| &known.all);
+        let lights = known.map(|KeyLight { value, name, colour }| {
+            let value = *value;
+            light_square(value, name, colour.0, now == Some(value), cx).test_support().on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.many.open = None;
                     this.set_light(state, value, cx);
@@ -397,7 +378,7 @@ mod tests {
         Widget, WidgetId, WidgetKind,
     };
 
-    use super::palette;
+    use super::lights_of_all;
 
     fn pad(channel: u32) -> Widget {
         let control = Control { universe: 0, channel, feedback: Feedback::default() };
@@ -454,12 +435,17 @@ mod tests {
         show.profiles.insert(profile.name(), profile.into());
         show.console.extend((0..4).map(|channel| (WidgetId(channel), pad(channel))));
 
-        let offered = |ids: [u32; 2]| {
-            let palette = palette(&show, &ids.map(WidgetId))?;
-            Some(palette.lights.iter().map(|light| light.value).collect::<Vec<_>>())
-        };
-        assert_eq!(offered([0, 1]), Some(vec![5, 21]));
-        assert_eq!(offered([2, 3]), Some(vec![1, 0]));
-        assert_eq!(offered([1, 2]), None);
+        let known = |ids: [u32; 2]| lights_of_all(&show, &ids.map(WidgetId));
+        let values =
+            |ids| Some(known(ids)?.all.iter().map(|light| light.value).collect::<Vec<_>>());
+        assert_eq!(values([0, 1]), Some(vec![5, 21]));
+        assert_eq!(values([2, 3]), Some(vec![1, 0]));
+        assert_eq!(values([1, 2]), None);
+
+        // Whatever a pad with its own lights gets, it shows one of them.
+        let name = |ids, value| known(ids)?.shown(value).map(|light| light.name.clone());
+        assert_eq!(name([2, 3], 127).as_deref(), Some("Green"));
+        assert_eq!(name([2, 3], 0).as_deref(), Some("Off"));
+        assert_eq!(name([0, 1], 127), None);
     }
 }

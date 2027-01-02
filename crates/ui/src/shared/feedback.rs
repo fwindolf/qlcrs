@@ -165,9 +165,7 @@ struct FeedbackForm {
     values: Vec<Entity<NumberField>>,
     /// Nothing if the controller has only one kind of light, or if they are chosen elsewhere.
     lights: Option<Entity<LightFields>>,
-    colours: Vec<KeyLight>,
-    /// The colours are all that this control can show.
-    is_own: bool,
+    known: KnownLights,
     /// The state that gets the next colour.
     state: usize,
 }
@@ -194,14 +192,11 @@ impl Render for FeedbackForm {
                 None => square,
             }
         };
-        let has_colours = !self.colours.is_empty();
+        let has_colours = !self.known.all.is_empty();
         let line = |(state, field): (usize, &Entity<NumberField>)| {
             let value = self.value(state, cx);
-            let light = match self.is_own {
-                true => KeyLight::shown(&self.colours, value),
-                false => self.colours.iter().find(|light| light.value == value),
-            };
-            let name = light.filter(|_| self.is_own).map(|light| light.name.clone());
+            let light = self.known.shown(value);
+            let name = light.filter(|_| self.known.is_own).map(|light| light.name.clone());
             let chosen = Radio::new(("state", state))
                 .checked(self.state == state)
                 .aria_label(translate(self.states.names()[state]))
@@ -219,8 +214,8 @@ impl Render for FeedbackForm {
         let lines: Vec<_> = self.values.iter().enumerate().map(line).collect();
         let now = self.value(self.state, cx);
         // A palette has too many, and its colours tell them apart.
-        let names_lights = self.is_own && self.colours.len() <= 8;
-        let known = self.colours.iter().map(|light| {
+        let names_lights = self.known.is_own && self.known.all.len() <= 8;
+        let known = self.known.all.iter().map(|light| {
             let (value, name) = (light.value, &light.name);
             let text = names_lights.then(|| div().text_sm().child(name.clone()));
             let square = light_square(value, name, light.colour.0, now == value, cx)
@@ -241,18 +236,37 @@ impl Render for FeedbackForm {
     }
 }
 
-/// What a control can show: its own lights, if it has some, or else all colours of its controller.
-pub fn all_lights(profile: Option<&InputProfile>, own: Option<&[KeyLight]>) -> Vec<KeyLight> {
-    if let Some(own) = own {
-        return own.to_vec();
+/// What a control can show.
+#[derive(Debug, PartialEq)]
+pub struct KnownLights {
+    pub all: Vec<KeyLight>,
+    /// They are all that it can show, whatever it gets.
+    is_own: bool,
+}
+
+impl KnownLights {
+    /// Its own lights, if it has some, or else all colours of its controller.
+    pub fn new(profile: Option<&InputProfile>, own: Option<&[KeyLight]>) -> Self {
+        let light = |value, name: &str, colour| KeyLight { value, name: name.into(), colour };
+        let Some(own) = own else {
+            let colours = profile.into_iter().flat_map(|profile| &profile.colours);
+            let all = colours.map(|(value, (name, colour))| light(*value, name, Paint(*colour)));
+            return Self { all: all.collect(), is_own: false };
+        };
+        let mut all = own.to_vec();
+        // A layout only has what shines.
+        if !all.is_empty() && all.iter().all(|light| light.value != 0) {
+            all.push(light(0, tr!("Off"), Paint(0)));
+        }
+        Self { all, is_own: true }
     }
-    let colours = profile.into_iter().flat_map(|profile| &profile.colours);
-    let light = |(value, (name, colour)): (&u8, &(String, u32))| KeyLight {
-        value: *value,
-        name: name.clone(),
-        colour: Paint(*colour),
-    };
-    colours.map(light).collect()
+
+    pub fn shown(&self, value: u8) -> Option<&KeyLight> {
+        match self.is_own {
+            true => KeyLight::shown(&self.all, value),
+            false => self.all.iter().find(|light| light.value == value),
+        }
+    }
 }
 
 /// Asks for the values that the controller gets, and for the kinds of light. Buttons have these in
@@ -274,13 +288,12 @@ pub fn ask_for_feedback(
     let kinds = if lights.is_some() { Vec::new() } else { kinds_of_light(profile) };
     let fields_of_lights = (states != States::Button && !kinds.is_empty())
         .then(|| cx.new(|cx| LightFields::new(&kinds, now.lights(), states, window, cx)));
-    let colours = all_lights(profile, lights);
-    let is_own = lights.is_some();
+    let known = KnownLights::new(profile, lights);
     let form = cx.new(|cx| {
         for field in &values {
             cx.subscribe(field, |_, _, _: &Chosen, cx| cx.notify()).detach();
         }
-        FeedbackForm { states, values, lights: fields_of_lights, colours, is_own, state: 0 }
+        FeedbackForm { states, values, lights: fields_of_lights, known, state: 0 }
     });
     let first = form.read(cx).values[0].clone();
     let shown = form.clone();

@@ -13,7 +13,7 @@ use qlcrs_core::{
 use super::channels::Aspect;
 use crate::session::{ControlUsed, Session, Status};
 use crate::settings::Skin;
-use crate::testing::{Screen, open};
+use crate::testing::{Screen, open, send};
 use crate::theme::change_skin;
 
 const SCENE: FunctionId = FunctionId(23);
@@ -93,6 +93,22 @@ fn a_fader_is_let_go_by_escape_and_by_the_button_also_with_ctrl(cx: &mut TestApp
         drag(false, control, cx);
         screen.wait(cx, |session| session.now().number > before);
     }
+}
+
+#[gpui_kit::test]
+fn the_key_for_stop_all_works_while_a_fader_is_held(cx: &mut TestAppContext) {
+    let (screen, _) = open("drag-stop", cx);
+    screen.click(("function", SCENE.0 as usize), cx);
+    screen.session.update(cx, |session, cx| session.act(LiveAction::Start(SCENE), cx));
+    screen.wait(cx, |session| session.is_active(SCENE));
+    let from = screen.center("fader-0-1", cx);
+    let to = point(from.x, from.y - px(30.0));
+    let button = MouseButton::Left;
+    send(&screen, MouseDownEvent { button, position: from, ..Default::default() }, cx);
+    let moved = MouseMoveEvent { position: to, pressed_button: Some(button), ..Default::default() };
+    send(&screen, moved, cx);
+    screen.press(&["main-shift-escape"], cx);
+    screen.wait(cx, |session| session.now().live.active.is_empty());
 }
 
 #[gpui_kit::test]
