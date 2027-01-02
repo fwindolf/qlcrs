@@ -141,6 +141,15 @@ impl Effects {
         if wish.folder.trim().is_empty() {
             return Err("The folder needs a name.".into());
         }
+        let patterns = wish.patterns.iter().flatten().map(|pattern| &pattern.name);
+        for (what, name) in [
+            ("colours", twice(wish.colours.iter().map(|(name, _)| name))),
+            ("patterns", twice(patterns)),
+        ] {
+            if let Some(name) = name {
+                return Err(format!("Two of the {what} have the name {name}."));
+            }
+        }
         let groups = groups(show, wish)?;
         let mut builder = Builder { show, wish, first, effects: Self::default() };
         let mut looks: BTreeMap<&str, Vec<FunctionId>> = BTreeMap::new();
@@ -153,6 +162,12 @@ impl Effects {
         }
         Ok(builder.effects)
     }
+}
+
+/// The first name that is there a second time.
+fn twice<'a>(mut names: impl Iterator<Item = &'a String>) -> Option<&'a String> {
+    let mut known = BTreeSet::new();
+    names.find(|name| !known.insert(*name))
 }
 
 /// The lamps of each group, from left to right if all of them have a place on the stage.

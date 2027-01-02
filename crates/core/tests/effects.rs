@@ -222,3 +222,141 @@ fn a_pattern_runs_over_the_heads_as_soon_as_its_script_is_there() {
     assert_eq!(matrix.colours, [Some(0x00_00ff)]);
     assert_eq!(history.show().groups[&matrix.group.unwrap()].heads.len(), 4);
 }
+
+const WASH: FixtureId = FixtureId(6);
+
+/// A head that mixes its colours from filters, with a strobe that gets slower and a zoom that gets narrower.
+fn wash() -> History {
+    let ranges =
+        |name: &str, group, capabilities| ChannelDef { capabilities, ..channel(name, group, None) };
+    let filter = |name, colour| channel(name, ChannelGroup::Intensity, Some(colour));
+    let shutter = vec![
+        range(0, 9, "Closed", "ShutterClose", None),
+        range(10, 19, "Open", "ShutterOpen", None),
+        range(20, 255, "Strobe", "StrobeFastToSlow", None),
+    ];
+    let prism = vec![
+        range(0, 9, "Out", "PrismEffectOff", None),
+        range(10, 255, "3 facets", "PrismEffectOn", None),
+    ];
+    let zoom = channel("Zoom", ChannelGroup::Beam, None);
+    let channels = vec![
+        channel("Dimmer", ChannelGroup::Intensity, None),
+        channel("Pan", ChannelGroup::Pan, None),
+        channel("Tilt", ChannelGroup::Tilt, None),
+        filter("Cyan", Colour::Cyan),
+        filter("Magenta", Colour::Magenta),
+        filter("Yellow", Colour::Yellow),
+        ranges("Shutter", ChannelGroup::Shutter, shutter),
+        ChannelDef { preset: "BeamZoomBigSmall".into(), ..zoom },
+        ranges("Prism", ChannelGroup::Prism, prism),
+    ];
+    let mut def = lamp("Wash", "Moving Head", channels, &[&[0, 1, 2, 3, 4, 5, 6, 7, 8]]);
+    (def.physical.pan_degrees, def.physical.tilt_degrees) = (540, 270);
+    let fixture =
+        Fixture { name: "Wash".into(), def: DefKey::of(&def), mode: "All".into(), ..fixture(0) };
+    let place = Place { position: [1000.0, 4000.0, 1000.0], ..Place::default() };
+    let commands = vec![
+        Command::PutDefinition(Arc::new(def)),
+        Command::PutFixture(WASH, fixture),
+        Command::PutPlaces(WASH, vec![place]),
+    ];
+    let mut history = History::default();
+    history.apply("test", "Wash", commands).unwrap();
+    history
+}
+
+#[test]
+fn what_a_lamp_does_follows_from_the_ranges_of_its_channels() {
+    let mut history = wash();
+    build(&mut history, &EffectWish::default());
+    type Case<'a> = (&'a str, &'a str, &'a [(u16, u8)]);
+    let cases: [Case; 9] = [
+        ("", "On", &[(0, 255), (6, 14)]),
+        ("/Colours", "Red", &[(3, 0), (4, 255), (5, 255)]),
+        ("/Colours", "White", &[(3, 0), (4, 0), (5, 0)]),
+        // It gets slower to the top of the range, so slow is above fast.
+        ("", "Strobe slow", &[(6, 197)]),
+        ("", "Strobe fast", &[(6, 44)]),
+        ("", "Zoom narrow", &[(7, 255)]),
+        ("", "Zoom wide", &[(7, 0)]),
+        ("/Prism", "No prism", &[(8, 4)]),
+        ("/Prism", "3 facets", &[(8, 132)]),
+    ];
+    for (folder, name, expected) in cases {
+        let id = find(history.show(), &format!("Effects/Wash{folder}"), name);
+        let scene = id.and_then(|id| history.show().functions[&id].scene());
+        let expected: Vec<_> = expected.iter().map(|&(at, value)| (WASH, at, value)).collect();
+        assert_eq!(scene.map(|it| &it.values), Some(&values(&expected)), "{name}");
+    }
+}
+
+#[test]
+fn only_a_wide_range_with_the_name_of_a_strobe_is_one() {
+    for (min, max, is_strobe) in [(10, 200, true), (0, 20, false), (200, 10, false)] {
+        let shutter = ChannelDef {
+            capabilities: vec![range(min, max, "Strobo", "", None)],
+            ..channel("Shutter", ChannelGroup::Shutter, None)
+        };
+        let def = lamp("Par", "Dimmer", vec![shutter], &[&[0]]);
+        let fixture = Fixture { def: DefKey::of(&def), mode: "All".into(), ..fixture(0) };
+        let mut history = History::default();
+        let commands =
+            vec![Command::PutDefinition(Arc::new(def)), Command::PutFixture(LED, fixture)];
+        history.apply("test", "Par", commands).unwrap();
+        build(&mut history, &EffectWish::default());
+        let found = find(history.show(), "Effects/Par", "Strobe slow");
+        assert_eq!(found.is_some(), is_strobe, "{min} to {max}");
+    }
+}
+
+#[test]
+fn a_movement_goes_as_far_around_its_target_as_was_wished() {
+    let mut history = wash();
+    let targets = [("Singer".to_owned(), [2.0, 1.5, 3.0])].into();
+    build(&mut history, &EffectWish { targets, swing: 30, ..EffectWish::default() });
+    // Pan and tilt over one round, after the fade to the position.
+    let run = |folder: &str, name| {
+        let id = find(history.show(), &format!("Effects/Wash/{folder}"), name).unwrap();
+        let mut playback = Playback::default();
+        playback.set_plan(Arc::new(Plan::new(history.show())));
+        playback.act(LiveAction::Start(id));
+        let frames = (0..400).map(|_| {
+            let frames = playback.tick(Duration::from_millis(20));
+            [frames[0][1], frames[0][2]]
+        });
+        frames.skip(100).collect::<Vec<_>>()
+    };
+    let aimed = run("Positions", "Singer")[0];
+    let moved = run("Movements", "Circle around Singer");
+    // 30 of 540 degrees of pan, and of 270 degrees of tilt.
+    for (axis, swing) in [(0, 14), (1, 28)] {
+        let places = moved.iter().map(|place| place[axis]);
+        let (low, high) = (places.clone().min().unwrap(), places.max().unwrap());
+        let (below, above) = (aimed[axis] - low, high - aimed[axis]);
+        assert!(below.abs_diff(swing) <= 1 && above.abs_diff(swing) <= 1, "{below} {above}");
+    }
+}
+
+#[test]
+fn a_name_stands_for_one_colour_and_one_pattern() {
+    let pattern = WishedPattern {
+        name: "Run".into(),
+        script: "Stripes".into(),
+        settings: BTreeMap::new(),
+        colours: Vec::new(),
+        step: 100,
+    };
+    let red = ("Red".to_owned(), 0xff_0000);
+    let wishes = [
+        ("Red", EffectWish { colours: vec![red.clone(), red], ..EffectWish::default() }),
+        (
+            "Run",
+            EffectWish { patterns: Some(vec![pattern.clone(), pattern]), ..Default::default() },
+        ),
+    ];
+    for (name, wish) in wishes {
+        let refused = Effects::build(rig().show(), &wish, EffectNumbers::default()).unwrap_err();
+        assert!(refused.contains(name), "{refused}");
+    }
+}

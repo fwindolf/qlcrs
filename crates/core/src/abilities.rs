@@ -38,7 +38,7 @@ pub(crate) fn is_light(def: &FixtureDef) -> bool {
 const MANY: usize = 40;
 
 fn is_named_strobe(range: &Capability) -> bool {
-    range.name.to_lowercase().starts_with("strob") && range.max - range.min >= 50
+    range.name.to_lowercase().starts_with("strob") && range.max.saturating_sub(range.min) >= 50
 }
 
 fn middle(range: &Capability) -> u8 {

@@ -521,3 +521,171 @@ fn a_new_lamp_does_what_its_neighbours_do() {
     let join = Join::of(after, new, &like);
     assert!(join.commands(after, &[(0, RIGHT)].into()).is_empty());
 }
+
+/// Another lamp like the left one, in a show where both heads are in all of this.
+fn with_new_lamp(edit: Vec<Command>, new: FixtureId) -> History {
+    let mut history = show(Vec::new());
+    let fixture = Fixture { address: 200, ..history.show().fixtures[&LEFT].clone() };
+    history.apply("test", "New", [vec![Command::PutFixture(new, fixture)], edit].concat()).unwrap();
+    history
+}
+
+#[test]
+fn a_new_lamp_gets_the_heads_of_the_one_it_follows() {
+    let new = FixtureId(4);
+    let head = |fixture, x, head| GroupHead { x, y: 0, fixture, head };
+    let heads = vec![head(LEFT, 0, 0), head(RIGHT, 2, 0), head(RIGHT, 3, 1)];
+    let group = FixtureGroup { name: "Row".into(), width: 4, height: 1, heads };
+    let history = with_new_lamp(vec![Command::PutGroup(GroupId(1), group)], new);
+    let like = Join::neighbours(history.show(), new);
+    for (follow, expected) in [(LEFT, vec![(4, 0)]), (RIGHT, vec![(4, 0), (5, 1)])] {
+        let mut history = history.clone();
+        let show = history.show().clone();
+        let join = Join::of(&show, new, &like);
+        history.apply("test", "Join", join.commands(&show, &[(0, follow)].into())).unwrap();
+        let group = &history.show().groups[&GroupId(1)];
+        let own = group.heads.iter().filter(|head| head.fixture == new);
+        assert_eq!(own.map(|it| (it.x, it.head)).collect::<Vec<_>>(), expected, "{follow:?}");
+    }
+}
+
+#[test]
+fn a_new_lamp_joins_wherever_its_neighbours_are() {
+    let new = FixtureId(4);
+    let pair = |at: u16| vec![(LEFT, at), (RIGHT, at)];
+    let level = Level {
+        channels: pair(7),
+        low: 0,
+        high: 255,
+        value: 0,
+        follows: None,
+        colour: ClickAndGo::Nothing,
+    };
+    let slider = Slider {
+        drives: SliderDrives::Level(level),
+        trigger: Trigger::default(),
+        knob: false,
+        inverted: false,
+        percent: false,
+        catch: false,
+    };
+    let axis = PadAxis { low: 0.2, high: 0.6, reverse: true };
+    let heads = [LEFT, RIGHT].map(|fixture| PadHead { fixture, head: 0, x: axis, y: axis });
+    let preset = PadPreset {
+        name: "Both".into(),
+        action: PresetAction::Heads(pair(0)),
+        trigger: Trigger::default(),
+    };
+    let pad = XyPad { heads: heads.into(), presets: vec![preset], ..XyPad::default() };
+    let page = Widget { area: Area::default(), ..frame(None) };
+    let slider = widget(Some(PAGE), WidgetKind::Slider(slider));
+    let pad = widget(Some(PAGE), WidgetKind::XyPad(pad));
+    let widgets: Console =
+        [(PAGE, page.clone()), (WidgetId(2), slider.clone())].into_iter().collect();
+    let aimed = Scene {
+        palettes: vec![PaletteId(1)],
+        palette_fixtures: vec![LEFT, RIGHT],
+        ..Scene::default()
+    };
+    let look = Look::Position { pan: Some(10), tilt: None };
+    let channels =
+        ChannelsGroup { name: "Dimmers".into(), channels: pair(7), ..Default::default() };
+    let mut edit = vec![
+        Command::PutPalette(PaletteId(1), Palette { name: "Up".into(), look, fan: None }),
+        Command::PutFunction(FunctionId(1), function(FunctionKind::Scene(aimed))),
+        Command::PutChannelsGroup(ChannelsGroupId(1), channels),
+        Command::PutWidget(PAGE, page),
+        Command::PutWidget(WidgetId(2), slider),
+        Command::PutWidget(WidgetId(3), pad),
+        Command::SetSpare(Some(Box::new(SpareConsole { widgets, ..SpareConsole::default() }))),
+    ];
+    for id in [LEFT, RIGHT] {
+        let mut fixture = show(Vec::new()).show().fixtures[&id].clone();
+        fixture.merge = [(7, Merge::Ltp)].into();
+        fixture.no_fade = [4].into();
+        edit.push(Command::PutFixture(id, fixture));
+    }
+    let mut history = with_new_lamp(edit, new);
+    let show = history.show().clone();
+    let join = Join::of(&show, new, &Join::neighbours(&show, new));
+    assert!(join.questions.is_empty(), "{join:?}");
+    history.apply("test", "Join", join.commands(&show, &BTreeMap::new())).unwrap();
+
+    let after = history.show();
+    assert_eq!(after.functions[&FunctionId(1)].scene().unwrap().palette_fixtures[2], new);
+    let (_, channels) = after.channels_groups.first().unwrap();
+    assert_eq!(channels.channels[2], (new, 7));
+    let lamp = &after.fixtures[&new];
+    assert_eq!((&lamp.merge, &lamp.no_fade), (&[(7, Merge::Ltp)].into(), &[4].into()));
+    let spare = &after.spare.as_ref().unwrap().widgets;
+    for console in [&after.console, spare] {
+        assert!(console[&WidgetId(2)].channels().any(|it| it == (new, 7)));
+    }
+    let WidgetKind::XyPad(pad) = &after.console[&WidgetId(3)].kind else { unreachable!() };
+    assert_eq!(pad.heads[2], PadHead { fixture: new, head: 0, x: axis, y: axis });
+    assert_eq!(pad.presets[0].action, PresetAction::Heads([pair(0), vec![(new, 0)]].concat()));
+}
+
+#[test]
+fn filters_mix_the_colour_that_they_leave() {
+    let filter = |name: &str, colour| ChannelDef {
+        name: name.into(),
+        group: ChannelGroup::Intensity,
+        colour: Some(colour),
+        ..ChannelDef::default()
+    };
+    let mut def = head("Wash");
+    def.channels = vec![
+        filter("Cyan", Colour::Cyan),
+        filter("Magenta", Colour::Magenta),
+        filter("Yellow", Colour::Yellow),
+    ];
+    def.modes[0].channels = vec![0, 1, 2];
+    let fixture = Fixture { def: DefKey::of(&def), ..fixture(300) };
+    let fixture = Fixture { mode: "All".into(), ..fixture };
+    let wash = FixtureId(5);
+    let cases = [([0, 255, 255], Some(0xff0000)), ([0, 0, 0], Some(0xffffff)), ([255; 3], None)];
+    for (filters, colour) in cases {
+        let mut history = show(Vec::new());
+        let [cyan, magenta, yellow] = filters;
+        let scene = scene(&[(wash, 0, cyan), (wash, 1, magenta), (wash, 2, yellow)]);
+        let commands = vec![
+            Command::PutDefinition(Arc::new(def.clone())),
+            Command::PutFixture(wash, fixture.clone()),
+            Command::PutFunction(FunctionId(1), scene),
+        ];
+        history.apply("test", "Wash", commands).unwrap();
+        let meanings = Meanings::of(history.show());
+        assert_eq!(meanings.function(FunctionId(1)).unwrap().colour(), colour, "{filters:?}");
+    }
+}
+
+#[test]
+fn buttons_on_two_pages_of_a_frame_change_places() {
+    let mut history = show(vec![mix(LEFT, [255, 0, 0, 0]), mix(RIGHT, [0, 255, 0, 0])]);
+    let pages = Frame {
+        pages: Some(Pages { pages: vec![Page::default(); 2], ..Pages::default() }),
+        ..Frame::default()
+    };
+    let both = WidgetId(2);
+    let on = |page, widget| Widget { page, ..widget };
+    put(
+        &mut history,
+        [
+            (2, at(0, 0, "Heads", widget(Some(PAGE), WidgetKind::Frame(pages)))),
+            (3, on(0, at(0, 60, "Left", pad(both, 1, 10, 5)))),
+            (4, on(1, at(0, 60, "Right", pad(both, 2, 20, 6)))),
+        ],
+    );
+    let show = history.show().clone();
+    let swap = Swap::between(&show, &Meanings::of(&show), &[LEFT].into(), &[RIGHT].into());
+    assert_eq!(swap.pairs, [(WidgetId(3), WidgetId(4))]);
+    history.apply("test", "Swap", swap.commands(&show)).unwrap();
+    let after = history.show();
+    for (id, function) in [(3, 2), (4, 1)] {
+        let widget = &after.console[&WidgetId(id)];
+        assert_eq!(widget.function(), Some(FunctionId(function)));
+        // The place and the page stay, and so does the key.
+        assert_eq!(widget.page, show.console[&WidgetId(id)].page);
+    }
+}

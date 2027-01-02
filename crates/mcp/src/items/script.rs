@@ -86,6 +86,8 @@ pub fn rewritten(draft: &Draft, old: &Script, text: &str) -> Result<Script, Stri
         return Ok(Script::java_script(text));
     }
     let (mut lines, mut wrong) = (Vec::new(), BTreeMap::new());
+    // The same lines as in the script, where a lone carriage return ends one, too.
+    let text = Script::unix_lines(text);
     for (number, line) in (1..).zip(text.lines()) {
         lines.push(with_numbers(draft, line).unwrap_or_else(|error| {
             wrong.insert(number, format!("Line {number}, `{line}`: {error}"));

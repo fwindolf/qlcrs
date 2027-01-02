@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::{
     Cell, ChannelsGroup, ChannelsGroupId, Command, Drives, EfxFixture, FixtureGroup, FixtureId,
     Function, FunctionKind, GroupHead, PadAxis, PadHead, Part, PresetAction, Show, Widget,
-    WidgetKind,
+    WidgetId, WidgetKind,
 };
 
 /// What one lamp has to do in a function, a group or a widget. Two lamps with the same duty cannot be told apart there.
@@ -121,6 +121,8 @@ impl Duty {
         match part {
             Part::Function(id) => Self::in_function(&show.functions[id], lamp),
             Part::Widget(id) => Self::in_widget(&show.console[id], lamp),
+            Part::InSpare(part) => spare_widget(show, part)
+                .map_or_else(Self::default, |(_, widget)| Self::in_widget(widget, lamp)),
             Part::Group(id) => Self::in_group(&show.groups[id], lamp),
             Part::ChannelsGroup(id) => {
                 let own = channels_group(show, *id).channels.iter().filter(|(it, _)| *it == lamp);
@@ -137,6 +139,7 @@ impl Duty {
         show: &Show,
         part: &Part,
         lamp: FixtureId,
+        follow: FixtureId,
         like: &[FixtureId],
     ) -> Option<Command> {
         Some(match part {
@@ -150,11 +153,17 @@ impl Duty {
                 self.give_in_widget(&mut widget, lamp);
                 Command::PutWidget(*id, widget)
             }
+            Part::InSpare(part) => {
+                let (id, mut widget) = spare_widget(show, part).map(|(id, it)| (id, it.clone()))?;
+                self.give_in_widget(&mut widget, lamp);
+                Command::put_widget(true, id, widget)
+            }
             Part::Group(id) => {
                 let mut group = show.groups[id].clone();
+                let cells = cells_of(&group, follow);
                 group.heads.retain(|head| head.fixture != lamp);
                 if !self.heads.is_empty() {
-                    continue_line(&mut group, lamp, like);
+                    continue_line(&mut group, lamp, &cells, like);
                 }
                 Command::PutGroup(*id, group)
             }
@@ -169,21 +178,33 @@ impl Duty {
     }
 }
 
+fn spare_widget<'a>(show: &'a Show, part: &Part) -> Option<(WidgetId, &'a Widget)> {
+    let Part::Widget(id) = part else { return None };
+    Some((*id, show.spare.as_ref()?.widgets.get(id)?))
+}
+
 /// The number comes from the show itself.
 fn channels_group(show: &Show, id: ChannelsGroupId) -> &ChannelsGroup {
     let mut groups = show.channels_groups.iter();
     groups.find_map(|(known, group)| (*known == id).then_some(group)).expect("the group is there")
 }
 
-/// Puts the lamp behind the last one that it is like, as far away as that is from the one before.
-fn continue_line(group: &mut FixtureGroup, lamp: FixtureId, like: &[FixtureId]) {
-    let cells = |lamp: FixtureId| -> Vec<GroupHead> {
-        group.heads.iter().filter(|head| head.fixture == lamp).copied().collect()
-    };
-    let mut lines: Vec<_> = like.iter().map(|lamp| cells(*lamp)).collect();
+fn cells_of(group: &FixtureGroup, lamp: FixtureId) -> Vec<GroupHead> {
+    group.heads.iter().filter(|head| head.fixture == lamp).copied().collect()
+}
+
+/// Puts the lamp behind the last one that it is like, as far away as that is from the one before. It gets the heads of
+/// `follow`, arranged in the same way.
+fn continue_line(
+    group: &mut FixtureGroup,
+    lamp: FixtureId,
+    follow: &[GroupHead],
+    like: &[FixtureId],
+) {
+    let mut lines: Vec<_> = like.iter().map(|lamp| cells_of(group, *lamp)).collect();
     lines.retain(|cells| !cells.is_empty());
     lines.sort_by_key(|cells| (cells[0].y, cells[0].x));
-    let Some(last) = lines.last().cloned() else { return };
+    let (Some(last), Some(start)) = (lines.last(), follow.first()) else { return };
     let signed = |cell: Cell| (i64::from(cell.x), i64::from(cell.y));
     let step = match lines.len().checked_sub(2).map(|at| &lines[at]) {
         Some(before) => {
@@ -194,10 +215,14 @@ fn continue_line(group: &mut FixtureGroup, lamp: FixtureId, like: &[FixtureId]) 
             (last.iter().map(|head| head.x).max().unwrap_or(0) as i64 - i64::from(last[0].x) + 1, 0)
         }
     };
-    let moved = last.iter().map(|head| {
+    let (from, to) = (signed(start.cell()), signed(last[0].cell()));
+    let way = (to.0 + step.0 - from.0, to.1 + step.1 - from.1);
+    let moved = follow.iter().map(|head| {
         let (x, y) = signed(head.cell());
-        let (x, y) = (u32::try_from(x + step.0).ok()?, u32::try_from(y + step.1).ok()?);
-        group.at(Cell { x, y }).is_none().then_some(GroupHead { x, y, fixture: lamp, ..*head })
+        let (x, y) = (u32::try_from(x + way.0).ok()?, u32::try_from(y + way.1).ok()?);
+        let is_in_reach = x < u32::MAX && y < u32::MAX;
+        let is_free = is_in_reach && group.at(Cell { x, y }).is_none();
+        is_free.then_some(GroupHead { x, y, fixture: lamp, ..*head })
     });
     match moved.collect::<Option<Vec<_>>>() {
         Some(moved) => {
@@ -208,7 +233,7 @@ fn continue_line(group: &mut FixtureGroup, lamp: FixtureId, like: &[FixtureId]) 
             }
             group.heads.sort_by_key(|head| (head.y, head.x));
         }
-        None => group.add(last.iter().map(|head| (lamp, head.head))),
+        None => group.add(follow.iter().map(|head| (lamp, head.head))),
     }
 }
 
@@ -253,7 +278,11 @@ impl Join {
         let parts =
             parts.chain(show.channels_groups.iter().map(|(id, _)| Part::ChannelsGroup(*id)));
         let parts = parts.chain(show.functions.keys().map(|id| Part::Function(*id)));
-        for part in parts.chain(show.console.keys().map(|id| Part::Widget(*id))) {
+        let widgets = show.widgets_of_both().map(|(in_spare, id, _)| match in_spare {
+            true => Part::InSpare(Box::new(Part::Widget(id))),
+            false => Part::Widget(id),
+        });
+        for part in parts.chain(widgets) {
             if let Part::Function(id) = &part
                 && let FunctionKind::Script(script) = &show.functions[id].kind
             {
@@ -312,7 +341,7 @@ impl Join {
         for (part, follow) in agreed.chain(answered.flatten()) {
             let duty = Duty::of(show, part, follow);
             if Duty::of(show, part, lamp) != duty {
-                commands.extend(duty.give(show, part, lamp, &self.like));
+                commands.extend(duty.give(show, part, lamp, follow, &self.like));
             }
         }
         commands

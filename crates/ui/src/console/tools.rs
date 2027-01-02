@@ -443,6 +443,21 @@ impl Console {
             true => with(UNLOCK, cx)(menu, window, cx),
             false => with(LOCK, cx)(menu, window, cx),
         };
+        let menu = menu.separator();
+        let below = [
+            (tr!("Background"), BACKGROUND),
+            (tr!("Foreground"), FOREGROUND),
+            (tr!("Font"), FONT),
+            (tr!("Border"), BORDER),
+            (tr!("Stacking order"), ORDER),
+        ];
+        let has_icon = this.read(cx).can(Do::Icon, cx);
+        let below = below.into_iter().chain(has_icon.then_some((tr!("Icon"), ICON)));
+        let menu = below.fold(menu, |menu, (name, items)| {
+            let items = with(items, cx);
+            menu.submenu(name, window, cx, items)
+        });
+        let menu = menu.separator();
         let menu =
             SWAP.into_iter().fold(menu, |menu, entry| match this.read(cx).can(entry[0].1, cx) {
                 true => with(entry, cx)(menu, window, cx),
@@ -467,20 +482,6 @@ impl Console {
                 })
             })
         };
-        let menu = menu.separator();
-        let below = [
-            (tr!("Background"), BACKGROUND),
-            (tr!("Foreground"), FOREGROUND),
-            (tr!("Font"), FONT),
-            (tr!("Border"), BORDER),
-            (tr!("Stacking order"), ORDER),
-        ];
-        let has_icon = this.read(cx).can(Do::Icon, cx);
-        let below = below.into_iter().chain(has_icon.then_some((tr!("Icon"), ICON)));
-        let menu = below.fold(menu, |menu, (name, items)| {
-            let items = with(items, cx);
-            menu.submenu(name, window, cx, items)
-        });
         let add = with(ADD, cx);
         menu.separator().submenu(tr!("Add"), window, cx, add)
     }

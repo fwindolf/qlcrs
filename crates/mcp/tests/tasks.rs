@@ -415,6 +415,12 @@ fn a_script_names_what_it_starts_and_tells_each_mistake() {
         assert!(found.is_some_and(|it| it.contains(hint)), "{line}: {refused}");
     }
     assert!(!refused.contains("Line 1,"), "{refused}");
+
+    // QLC+ takes the old line ends, too.
+    let old = "wait:1s\rstartfunction:99999\rwait:2s";
+    let edit = json!({ "task": answer["task"], "operations": [{ "change": script, "to": { "text": old } }] });
+    let refused = agent.fail("edit", edit);
+    assert!(refused.contains("Line 2,") && !refused.contains("Line 3,"), "{refused}");
 }
 
 #[test]

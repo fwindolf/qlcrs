@@ -26,11 +26,11 @@ pub fn socket(test: &str) -> String {
     format!("qlcrs-test-mcp-{test}-{}", std::process::id())
 }
 
-/// The window of the user, and an agent, with an open show.
 pub fn texts(list: &Value) -> Vec<&str> {
     list.as_array().unwrap().iter().filter_map(Value::as_str).collect()
 }
 
+/// The window of the user, and an agent, with an open show.
 pub fn start(test: &str) -> (User, Agent) {
     let socket = socket(test);
     let server = Server::listen(&socket, Library::default(), None).unwrap();

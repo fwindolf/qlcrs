@@ -110,8 +110,13 @@ pub(crate) enum Number {
 }
 
 impl Script {
+    /// The text with `\n` at the end of each line, whatever it had there.
+    pub fn unix_lines(text: &str) -> String {
+        text.replace("\r\n", "\n").replace("\n\r", "\n").replace('\r', "\n")
+    }
+
     pub fn new(text: &str) -> Self {
-        let text = text.replace("\r\n", "\n").replace("\n\r", "\n").replace('\r', "\n");
+        let text = Self::unix_lines(text);
         // QLC+ does not save empty lines at the end.
         let text = text.trim_end_matches('\n').to_owned();
         let mut at = 0;
@@ -132,7 +137,7 @@ impl Script {
 
     /// A script of QLC+ 5.
     pub fn java_script(text: &str) -> Self {
-        let text = text.replace("\r\n", "\n").replace("\n\r", "\n").replace('\r', "\n");
+        let text = Self::unix_lines(text);
         let text = text.trim_end_matches('\n').to_owned();
         Self { language: ScriptLanguage::JavaScript, lines: calls(&text).into(), text }
     }

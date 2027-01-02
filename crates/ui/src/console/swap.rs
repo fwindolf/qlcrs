@@ -210,7 +210,7 @@ impl Console {
         meaning.map(|meaning| meaning.lamps.clone()).unwrap_or_default()
     }
 
-    /// Without looking what its functions do, because this is asked for every frame.
+    /// Without looking what its functions do, so that the menu opens at once.
     pub(super) fn can_swap_lamps(&self, cx: &App) -> bool {
         let console = &self.session.read(cx).now().show.console;
         let last = self.editing.selected.last().and_then(|id| console.get(id));
