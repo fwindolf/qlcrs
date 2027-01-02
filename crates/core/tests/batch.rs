@@ -251,7 +251,7 @@ fn lamps_change_places_with_everything_but_the_controls() {
     let meanings = Meanings::of(&before);
     let swap = Swap::between(&before, &meanings, &[LEFT].into(), &[RIGHT].into());
     assert_eq!(swap.count(&meanings), 2);
-    assert_eq!(swap.alone, [WidgetId(10)].into());
+    assert_eq!(swap.alone, [[].into(), [WidgetId(10)].into()]);
 
     history.apply("test", "Swap", swap.commands(&before)).unwrap();
     let pad = |caption: &str, function, channel, colour| {
@@ -411,7 +411,7 @@ fn rows_and_frames_change_places() {
             .collect::<Vec<_>>()
     };
     use Halves::{LeftAndRight, TopAndBottom};
-    let none = BTreeSet::new();
+    let none = <[BTreeSet<WidgetId>; 2]>::default();
     assert_eq!(halves(&[2, 3]), [(LeftAndRight, vec![(2, 3)], none.clone())]);
     assert_eq!(
         halves(&[2, 3, 4, 5]),
@@ -428,7 +428,7 @@ fn rows_and_frames_change_places() {
     assert!(halves(&[]).is_empty());
     // A frame comes with what is in it, also if that is selected as well.
     let frames = vec![(20, 30), (21, 31), (22, 32)];
-    assert_eq!(halves(&[20, 21, 30]), [(LeftAndRight, frames, [WidgetId(33)].into())]);
+    assert_eq!(halves(&[20, 21, 30]), [(LeftAndRight, frames, [[].into(), [WidgetId(33)].into()])]);
     // Columns in two frames: between the frames first, though what is selected is wider than high.
     let [first, second] = &halves(&[21, 22, 31, 32])[..] else { panic!("two ways") };
     assert_eq!(*first, (LeftAndRight, vec![(21, 31), (22, 32)], none));

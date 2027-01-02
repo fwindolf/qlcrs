@@ -9,8 +9,8 @@ use crate::{Aspect, Command, Console, FixtureId, Meanings, Show, Widget, WidgetI
 pub struct Swap {
     /// Also frames and labels, if most of what is around them belongs to the same lamps.
     pub pairs: Vec<(WidgetId, WidgetId)>,
-    /// They belong to one of the two sides, and the other one has no place like theirs.
-    pub alone: BTreeSet<WidgetId>,
+    /// What stays on each of the two sides, because the other one has no place like it.
+    pub alone: [BTreeSet<WidgetId>; 2],
 }
 
 /// How a selection falls into two blocks.
@@ -63,7 +63,7 @@ impl Swap {
         if one == other || one.is_empty() || other.is_empty() {
             return swap;
         }
-        let (ours, mut theirs) = (blocks(show, meanings, one), blocks(show, meanings, other));
+        let (ours, theirs) = (blocks(show, meanings, one), blocks(show, meanings, other));
         // The best pairs first, and of equally good ones those that come first on the console.
         let mut tries = Vec::new();
         for (a, our) in ours.iter().enumerate() {
@@ -92,9 +92,10 @@ impl Swap {
                 swap.pairs.extend(pairs);
             }
         }
-        theirs.extend(ours);
-        let all = theirs.iter().flat_map(|block| &block.widgets).copied();
-        swap.alone = all.filter(|id| !paired.contains(id) && is_light(meanings, *id)).collect();
+        swap.alone = [ours, theirs].map(|blocks| {
+            let all = blocks.iter().flat_map(|block| &block.widgets).copied();
+            all.filter(|id| !paired.contains(id) && is_light(meanings, *id)).collect()
+        });
         swap
     }
 
@@ -117,7 +118,7 @@ impl Swap {
             .collect();
         let best = partners.iter().map(|(count, ..)| *count).max().unwrap_or_default();
         partners.retain(|(count, ..)| count * 4 >= best * 3);
-        partners.sort_by_key(|(count, _, swap)| (std::cmp::Reverse(*count), swap.alone.len()));
+        partners.sort_by_key(|(count, _, swap)| (std::cmp::Reverse(*count), swap.count_alone()));
         partners.into_iter().map(|(_, other, swap)| (other, swap)).collect()
     }
 
@@ -149,7 +150,7 @@ impl Swap {
             }
         }
         let paired: BTreeSet<_> = swap.pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
-        swap.alone = all.into_iter().flatten().filter(|id| !paired.contains(id)).collect();
+        swap.alone = all.map(|ids| ids.difference(&paired).copied().collect());
         Some(swap)
     }
 
@@ -203,6 +204,11 @@ impl Swap {
     /// How many widgets of the first set have a partner.
     pub fn count(&self, meanings: &Meanings) -> usize {
         self.pairs.iter().filter(|(a, _)| is_light(meanings, *a)).count()
+    }
+
+    /// How many widgets of both sides stay.
+    pub fn count_alone(&self) -> usize {
+        self.alone.iter().map(BTreeSet::len).sum()
     }
 
     /// The places stay, with their controls and keys. What they do, their names and looks and the lights of the pads
