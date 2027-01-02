@@ -9,14 +9,16 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{InputProfile, Likeness, Setting, Show, WidgetId, WidgetKind, duration};
+use qlcrs_core::{
+    Control, KeyLight, Likeness, Paint, Setting, Show, WidgetId, WidgetKind, duration,
+};
 use qlcrs_language::{count, text, tr, translate};
 
 use super::Console;
 use super::tools::Do;
 use crate::functions::form::label;
 use crate::session::Status;
-use crate::shared::feedback::light_square;
+use crate::shared::feedback::{all_lights, light_square};
 use crate::shared::keys::is_escape;
 use crate::shared::trigger::profile_of;
 use crate::shared::typed_field::TypedField;
@@ -66,15 +68,39 @@ fn now_of<T>(shared: &[Vec<Setting>], of: impl Fn(&Setting) -> Option<T>) -> Opt
 }
 
 /// What the controllers of all these buttons can show, if that is the same.
-fn palette<'a>(show: &'a Show, ids: &[WidgetId]) -> Option<&'a InputProfile> {
-    let profile = |id| match &show.console.get(id)?.kind {
-        WidgetKind::Button(button) => profile_of(show, button.trigger.control?.universe),
-        _ => None,
+fn palette(show: &Show, ids: &[WidgetId]) -> Option<Palette> {
+    let lights = |id| {
+        let WidgetKind::Button(button) = &show.console.get(id)?.kind else { return None };
+        let Control { universe, channel, .. } = button.trigger.control?;
+        let own = show.key_lights(universe, channel);
+        let mut lights = all_lights(profile_of(show, universe), own);
+        // A layout only has what shines.
+        if own.is_some_and(|own| !own.is_empty() && own.iter().all(|light| light.value != 0)) {
+            let (name, colour) = (tr!("Off").into(), Paint(0));
+            lights.push(KeyLight { value: 0, name, colour });
+        }
+        Some(Palette { lights, is_own: own.is_some() })
     };
-    let mut all = ids.iter().map(profile);
+    let mut all = ids.iter().map(lights);
     let first = all.next()??;
-    let is_same = all.all(|other| other.is_some_and(|other| other.colours == first.colours));
-    (is_same && !first.colours.is_empty()).then_some(first)
+    let is_same = all.all(|other| other.as_ref() == Some(&first));
+    (is_same && !first.lights.is_empty()).then_some(first)
+}
+
+#[derive(PartialEq)]
+struct Palette {
+    lights: Vec<KeyLight>,
+    /// They are all that the control can show, whatever it gets.
+    is_own: bool,
+}
+
+impl Palette {
+    fn shown(&self, value: u8) -> Option<&KeyLight> {
+        match self.is_own {
+            true => KeyLight::shown(&self.lights, value),
+            false => self.lights.iter().find(|light| light.value == value),
+        }
+    }
 }
 
 impl Many {
@@ -284,7 +310,7 @@ impl Console {
         show: &Show,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let lights = &palette(show, &self.editing.selected)?.colours;
+        let palette = palette(show, &self.editing.selected)?;
         let shared = &self.many.shared;
         let off = |setting: &Setting| match setting {
             Setting::PadOff(signal) => Some(signal.value),
@@ -299,10 +325,10 @@ impl Console {
             // Two can differ only in how bright they are.
             now.dedup();
             let value = if let [value] = now[..] { Some(value) } else { None };
-            let (shown, colour) = match value {
+            let (shown, colour): (SharedString, _) = match value {
                 None => (tr!("Mixed").into(), None),
-                Some(value) => match lights.get(&value) {
-                    Some((name, colour)) => (SharedString::from(name.clone()), Some(*colour)),
+                Some(value) => match palette.shown(value) {
+                    Some(light) => (light.name.clone().into(), Some(light.colour.0)),
                     None => (value.to_string().into(), None),
                 },
             };
@@ -335,9 +361,9 @@ impl Console {
 
     fn lights(&self, state: usize, now: Option<u8>, cx: &mut Context<Self>) -> Div {
         let show = self.session.read(cx).ahead();
-        let known = palette(&show, &self.editing.selected).map(|profile| &profile.colours);
-        let lights = known.into_iter().flatten().map(|(&value, (name, colour))| {
-            light_square(value, name, *colour, now == Some(value), cx).test_support().on_click(
+        let known = palette(&show, &self.editing.selected).map(|palette| palette.lights);
+        let lights = known.into_iter().flatten().map(|KeyLight { value, name, colour }| {
+            light_square(value, &name, colour.0, now == Some(value), cx).test_support().on_click(
                 cx.listener(move |this, _, _, cx| {
                     this.many.open = None;
                     this.set_light(state, value, cx);
@@ -360,5 +386,80 @@ impl Console {
             }
         };
         self.change_all(tr!("Pad lights"), &ids, set, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qlcrs_core::{
+        Area, Button, ButtonAction, Control, ControlGrid, ControlShape, ControllerCase,
+        ControllerLayout, Feedback, InputProfile, KeyLight, Paint, Show, Style, Trigger, Universe,
+        Widget, WidgetId, WidgetKind,
+    };
+
+    use super::palette;
+
+    fn pad(channel: u32) -> Widget {
+        let control = Control { universe: 0, channel, feedback: Feedback::default() };
+        Widget {
+            parent: None,
+            page: 0,
+            layer: 0,
+            caption: String::new(),
+            area: Area { x: 0, y: 0, width: 50, height: 50 },
+            style: Style::default(),
+            kind: WidgetKind::Button(Button {
+                action: ButtonAction::Toggle { function: None, level: None },
+                trigger: Trigger { key: None, control: Some(control) },
+                icon: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn only_lights_that_all_pads_have_are_offered() {
+        let profile = InputProfile {
+            model: "Pads".into(),
+            colours: [(5, ("Red".into(), 0xff_0000)), (21, ("Green".into(), 0x00_ff00))].into(),
+            ..InputProfile::default()
+        };
+        // The last two can only be green.
+        let green = KeyLight { value: 1, name: "Green".into(), colour: Paint(0x00_ff00) };
+        let layout = ControllerLayout {
+            profile: profile.name(),
+            size: [50.0; 2],
+            case: ControllerCase::default(),
+            text: Vec::new(),
+            parts: Vec::new(),
+            controls: vec![ControlGrid {
+                first: 2,
+                grid: [2, 1],
+                next: [1, 0],
+                at: [10.0; 2],
+                every: [10.0; 2],
+                shape: ControlShape::Round,
+                size: [5.0; 2],
+                colour: None,
+                line: None,
+                rim: None,
+                on: Vec::new(),
+                below: Vec::new(),
+                lights: Some(vec![green]),
+            }],
+        };
+        let mut show = Show::default();
+        let universe = Universe { profile: Some(profile.name()), ..Universe::default() };
+        show.universes.insert(0, universe);
+        show.layouts.insert(profile.name(), layout.into());
+        show.profiles.insert(profile.name(), profile.into());
+        show.console.extend((0..4).map(|channel| (WidgetId(channel), pad(channel))));
+
+        let offered = |ids: [u32; 2]| {
+            let palette = palette(&show, &ids.map(WidgetId))?;
+            Some(palette.lights.iter().map(|light| light.value).collect::<Vec<_>>())
+        };
+        assert_eq!(offered([0, 1]), Some(vec![5, 21]));
+        assert_eq!(offered([2, 3]), Some(vec![1, 0]));
+        assert_eq!(offered([1, 2]), None);
     }
 }

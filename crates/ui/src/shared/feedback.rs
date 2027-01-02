@@ -241,6 +241,20 @@ impl Render for FeedbackForm {
     }
 }
 
+/// What a control can show: its own lights, if it has some, or else all colours of its controller.
+pub fn all_lights(profile: Option<&InputProfile>, own: Option<&[KeyLight]>) -> Vec<KeyLight> {
+    if let Some(own) = own {
+        return own.to_vec();
+    }
+    let colours = profile.into_iter().flat_map(|profile| &profile.colours);
+    let light = |(value, (name, colour)): (&u8, &(String, u32))| KeyLight {
+        value: *value,
+        name: name.clone(),
+        colour: Paint(*colour),
+    };
+    colours.map(light).collect()
+}
+
 /// Asks for the values that the controller gets, and for the kinds of light. Buttons have these in
 /// their own window. With `lights`, the control can show nothing else.
 pub fn ask_for_feedback(
@@ -260,18 +274,7 @@ pub fn ask_for_feedback(
     let kinds = if lights.is_some() { Vec::new() } else { kinds_of_light(profile) };
     let fields_of_lights = (states != States::Button && !kinds.is_empty())
         .then(|| cx.new(|cx| LightFields::new(&kinds, now.lights(), states, window, cx)));
-    let colours = match lights {
-        Some(lights) => lights.to_vec(),
-        None => {
-            let colours = profile.into_iter().flat_map(|profile| &profile.colours);
-            let light = |(value, (name, colour)): (&u8, &(String, u32))| KeyLight {
-                value: *value,
-                name: name.clone(),
-                colour: Paint(*colour),
-            };
-            colours.map(light).collect()
-        }
-    };
+    let colours = all_lights(profile, lights);
     let is_own = lights.is_some();
     let form = cx.new(|cx| {
         for field in &values {
