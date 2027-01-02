@@ -42,7 +42,8 @@ use self::notices::{Listed, Silent};
 use self::preferences::{Chapter, Preferences};
 pub use self::saving::may_close;
 use self::saving::{ask_to_save, save};
-use self::tour::{TOUR, Tour};
+pub(crate) use self::tour::picture;
+use self::tour::{Overview, TOUR, Tour};
 use crate::agents::{are_known, ask_about_agents};
 use crate::arguments::Options;
 use crate::console::{self, Consoles};
@@ -118,6 +119,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(main_key!("q"), Quit, None),
     ];
     all.extend(finder::bindings());
+    all.extend(tour::bindings());
     // There, it minimises the window.
     if !cfg!(target_os = "macos") {
         all.push(KeyBinding::new("ctrl-m", OpenMonitor, everywhere));
@@ -218,6 +220,8 @@ pub struct App {
     /// Of the modern look.
     tour: Option<Tour>,
     tour_focus: FocusHandle,
+    /// Keeps what was searched until somebody asks for the tour again.
+    overview: Option<Entity<Overview>>,
     /// What does not play although it should, and whose notice the user has closed.
     known_silent: Vec<Silent>,
     /// The user has started a new project, and works on it although it is empty.
@@ -316,6 +320,7 @@ impl App {
             is_menu_open: false,
             tour: None,
             tour_focus: cx.focus_handle(),
+            overview: None,
             known_silent: Vec::new(),
             focus,
             left: None,

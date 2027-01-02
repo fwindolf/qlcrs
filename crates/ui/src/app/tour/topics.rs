@@ -19,6 +19,44 @@ pub(super) struct Topic {
     pub place: Place,
 }
 
+impl Topic {
+    /// What somebody from QLC+ may search it by, and its texts do not say.
+    pub fn words(&self) -> &'static [&'static str] {
+        match self.id {
+            "find-new-widget" => &[
+                text!("Button"),
+                text!("Button matrix"),
+                text!("Slider"),
+                text!("Slider matrix"),
+                text!("Knob"),
+                text!("Speed dial"),
+                text!("XY pad"),
+                text!("Cue list"),
+                text!("Animation"),
+                text!("Frame"),
+                text!("Solo frame"),
+                text!("Label"),
+                text!("Audio triggers"),
+                text!("Clock"),
+            ],
+            "find-new-function" => &[
+                text!("Scene"),
+                text!("Chaser"),
+                text!("Sequence"),
+                text!("EFX"),
+                text!("Collection"),
+                text!("RGB Matrix"),
+                text!("Script"),
+                text!("Audio"),
+                text!("Video"),
+            ],
+            "find-console-settings" => &[text!("Grand master")],
+            "green-bar" => &[text!("Design")],
+            _ => &[],
+        }
+    }
+}
+
 /// Where the window has to be for it.
 #[derive(Clone, Copy)]
 pub(super) enum Place {

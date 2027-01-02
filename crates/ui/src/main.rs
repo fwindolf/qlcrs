@@ -11,6 +11,7 @@ use qlcrs_language::{Language, speak};
 use qlcrs_ui::app::languages::start_speaking;
 use qlcrs_ui::app::{App, main_window};
 use qlcrs_ui::arguments::{self, Ended};
+use qlcrs_ui::assets::Assets;
 use qlcrs_ui::session::Session;
 use qlcrs_ui::{init, settings, theme, without_window};
 
@@ -37,7 +38,7 @@ fn main() {
         }
         return;
     }
-    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
+    gpui_kit::application().with_assets(Assets).run(move |cx| {
         init(cx);
         settings::load(own_folder().map(|folder| folder.join("window.json")), cx);
         start_speaking(options.language, cx);

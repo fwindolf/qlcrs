@@ -3,6 +3,7 @@
 mod agents;
 pub mod app;
 pub mod arguments;
+pub mod assets;
 mod console;
 mod desk;
 mod devices;

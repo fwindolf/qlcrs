@@ -1,10 +1,15 @@
 //! Whether the tour finds what it talks about, and stays out of the way.
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext as _, Bounds, TestAppContext, VisualTestContext, point, px, size};
+use gpui_kit::{
+    AppContext as _, AssetSource as _, Bounds, TestAppContext, VisualTestContext, point, px, size,
+};
+use qlcrs_language::{ENGLISH, Language, speak};
 
+use super::pictures::{Age, picture_of};
 use super::{Part, Side, Stop, Tour, beside};
 use crate::app::Page;
+use crate::assets::Assets;
 use crate::settings::settings;
 use crate::testing::{Screen, open};
 
@@ -63,6 +68,7 @@ fn the_tour_puts_no_scene_on_stage(cx: &mut TestAppContext) {
     let (screen, _) = open("tour-blind", cx);
     screen.show_modern(cx);
     screen.click("tour", cx);
+    screen.write("shows its light", cx);
     screen.click("scene-tiles", cx);
     assert!(is_there(&screen, "scene-fixtures", cx));
     let is_on_stage =
@@ -189,6 +195,92 @@ fn the_arrows_lead_on_while_widgets_are_selected(cx: &mut TestAppContext) {
     screen.press(&["main-a", "right"], cx);
     screen.wait_until_taken(cx);
     assert!(console(cx) != before);
+}
+
+#[gpui_kit::test]
+fn the_overview_finds_topics_by_their_words(cx: &mut TestAppContext) {
+    let (screen, _) = open("tour-search", cx);
+    screen.show_modern(cx);
+    screen.click("tour", cx);
+    assert!(is_there(&screen, "one-bar", cx));
+    // The one that is called so is before those that only tell of it.
+    screen.write("blackout", cx);
+    assert!(is_there(&screen, "find-blackout", cx));
+    cx.simulate_keystrokes(screen.window, "enter");
+    cx.run_until_parked();
+    let tour = screen.app.read_with(cx, |app, _| app.tour);
+    assert!(matches!(tour, Some(Tour::At(stop, _)) if stop == topic("find-blackout")));
+    // What was searched is still there on the way back, and not the next time.
+    screen.click("all-topics", cx);
+    assert!(!is_there(&screen, "project-menu", cx));
+    cx.simulate_keystrokes(screen.window, "escape");
+    assert!(!is_there(&screen, "topics", cx));
+    screen.click("tour", cx);
+    assert!(is_there(&screen, "one-bar", cx));
+    // By the name of a tool that is only in the pictures, and by the next one.
+    screen.write("speed dial", cx);
+    assert!(is_there(&screen, "find-new-widget", cx));
+    screen.press(&["main-a"], cx);
+    screen.write("blackout", cx);
+    cx.simulate_keystrokes(screen.window, "down enter");
+    cx.run_until_parked();
+    let tour = screen.app.read_with(cx, |app, _| app.tour);
+    assert!(matches!(tour, Some(Tour::At(stop, _)) if stop == topic("one-bar")));
+}
+
+#[gpui_kit::test]
+fn a_part_of_the_overview_says_if_the_others_have_it(cx: &mut TestAppContext) {
+    let (screen, _) = open("tour-parts", cx);
+    screen.show_modern(cx);
+    screen.click("tour", cx);
+    screen.write("speed dial", cx);
+    let overview = screen.app.read_with(cx, |app, _| app.overview.clone().unwrap());
+    let show = |part, cx: &mut TestAppContext| {
+        cx.update_window(screen.window, |_, window, cx| {
+            overview.update(cx, |it, cx| it.show_part(part, window, cx));
+        })
+        .unwrap();
+    };
+    show(Some(Part::Moved), cx);
+    assert!(is_there(&screen, "find-new-widget", cx));
+    show(Some(Part::Added), cx);
+    assert!(!is_there(&screen, "find-new-widget", cx));
+    screen.click("search-all-topics", cx);
+    assert!(is_there(&screen, "find-new-widget", cx));
+    screen.press(&["main-a"], cx);
+    screen.write("nobody calls anything so", cx);
+    assert!(!is_there(&screen, "search-all-topics", cx));
+}
+
+#[test]
+fn every_topic_has_its_pictures() {
+    for language in [Language::of_locale("de").unwrap(), ENGLISH] {
+        speak(language);
+        for part in Part::ALL {
+            for topic in part.topics() {
+                let new = picture_of(topic.id, Age::New).unwrap_or_else(|| panic!("{}", topic.id));
+                let bytes = Assets.load(new).unwrap().unwrap();
+                assert!(bytes.starts_with(b"RIFF"), "{new}");
+                let is_old = picture_of(topic.id, Age::Old).is_some();
+                let is_known = part != Part::Added && topic.id != "find-look";
+                assert_eq!(is_old, is_known, "{}", topic.id);
+            }
+        }
+    }
+    speak(ENGLISH);
+}
+
+#[gpui_kit::test]
+fn a_dash_leads_to_its_topic(cx: &mut TestAppContext) {
+    let (screen, _) = open("tour-dashes", cx);
+    screen.show_modern(cx);
+    go_to(&screen, topic("one-bar"), cx);
+    screen.click(("tour-dash", 8_usize), cx);
+    cx.run_until_parked();
+    let tour = screen.app.read_with(cx, |app, _| app.tour);
+    assert!(matches!(tour, Some(Tour::At(stop, _)) if stop == topic("address-map")));
+    go_to(&screen, topic("find-monitor"), cx);
+    assert!(!is_there(&screen, "tour-progress", cx));
 }
 
 #[gpui_kit::test]

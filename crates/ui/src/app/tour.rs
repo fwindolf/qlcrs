@@ -1,23 +1,29 @@
 //! The tour of the modern look, for somebody who knows QLC+ 4: a page that lists what has changed, where things are
 //! and what is new, and a card that points at each of them in the window. The window works as usual meanwhile.
 
+mod overview;
+mod pictures;
 #[cfg(test)]
 mod tests;
 mod topics;
 
 use gpui_kit::base::POPUP_PRIORITY;
 
+pub(super) use self::overview::{Overview, bindings};
+pub(crate) use self::pictures::picture;
 use self::topics::{Part, Place as At, Topic};
 use super::*;
 use crate::functions::Example;
 use crate::functions::inspector::has_inspector;
 use crate::settings::change;
-use crate::shared::panel::panel;
 use crate::shared::spot::{Spot, look_for, take_found};
 
 pub(super) const TOUR: &str = text!("Tour of the modern look");
 
 const CARD: Rems = rems(21.0);
+const DASH: Rems = rems(0.1875);
+/// Where a click still counts for it.
+const DASH_ROOM: Rems = rems(1.5);
 /// Between the card and what it is about, and the edge of the window.
 const GAP: Pixels = px(12.0);
 /// Between the line around a place and the place.
@@ -118,7 +124,10 @@ impl App {
             .accessibility_label(translate(TOUR))
             .disabled(!self.can_lead(cx))
             .child(sign)
-            .on_click(cx.listener(|this, _, window, cx| this.list_topics(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.overview = None;
+                this.list_topics(window, cx);
+            }))
     }
 
     fn list_topics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -128,7 +137,10 @@ impl App {
         change(cx, |settings| settings.knows_tour = true);
         look_for(None, cx);
         self.tour = Some(Tour::List);
-        self.tour_focus.focus(window, cx);
+        let app = cx.weak_entity();
+        let overview =
+            self.overview.get_or_insert_with(|| cx.new(|cx| Overview::new(app, window, cx)));
+        overview.update(cx, |overview, cx| overview.focus(window, cx));
         cx.notify();
     }
 
@@ -290,16 +302,8 @@ impl App {
     ) -> impl IntoElement + use<> {
         let look = colours(cx);
         let (title, caption) = match tour {
-            Tour::At(stop, _) => {
-                let (number, all) = (stop.index + 1, stop.part.topics().len());
-                let part = translate(stop.part.title());
-                let caption = match stop.part {
-                    Part::Moved => part.to_owned(),
-                    _ => tr!("{part}, {number} of {all}", part, number, all),
-                };
-                (translate(stop.topic().title), caption)
-            }
-            _ => (tr!("You know QLC+?"), translate(TOUR).to_owned()),
+            Tour::At(stop, _) => (translate(stop.topic().title), translate(stop.part.title())),
+            _ => (tr!("You know QLC+?"), translate(TOUR)),
         };
         let close = Button::new("end-tour")
             .ghost()
@@ -330,6 +334,7 @@ impl App {
             .border_color(look.line)
             .shadow_lg()
             .text_sm()
+            .children(self.progress(tour, cx))
             .child(v_flex().gap_1().child(head).child(div().text_base().font_semibold().child(title)))
             .map(|card| match tour {
                 Tour::At(stop, example) => card
@@ -355,6 +360,60 @@ impl App {
                             )),
                     ),
             })
+    }
+
+    /// One dash for each topic of this part, for the mouse. The keys are the arrows.
+    /// None for the list of places, through which nobody is led.
+    fn progress(&self, tour: Tour, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let Tour::At(Stop { part, index: at }, _) = tour else { return None };
+        if part == Part::Moved {
+            return None;
+        }
+        let look = *colours(cx);
+        let (number, all) = (at + 1, part.topics().len());
+        let dashes = part.topics().iter().enumerate().map(|(index, topic)| {
+            let title = translate(topic.title);
+            let colour = if index <= at {
+                cx.theme().primary
+            } else {
+                Hsla::from(look.ink_muted).opacity(0.65)
+            };
+            div()
+                .id(("tour-dash", index))
+                .test_support()
+                .role(Role::Button)
+                .aria_label(title)
+                .group("dash")
+                .flex_1()
+                .h(DASH_ROOM)
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .tooltip(move |window, cx| Tooltip::new(title).build(window, cx))
+                .child(
+                    div()
+                        .w_full()
+                        .h(DASH)
+                        .rounded_full()
+                        .bg(colour)
+                        .group_hover("dash", |dash| dash.bg(look.ink)),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.go_to(Stop { part, index }, window, cx);
+                }))
+        });
+        let name = tr!("{part}, {number} of {all}", part = translate(part.title()), number, all);
+        Some(
+            h_flex()
+                .id("tour-progress")
+                .test_support()
+                .role(Role::ProgressIndicator)
+                .aria_label(name)
+                .w_full()
+                .gap_1()
+                .my((DASH - DASH_ROOM) / 2.0)
+                .children(dashes),
+        )
     }
 
     fn told(&self, stop: Stop, example: Example, cx: &gpui_kit::App) -> Vec<AnyElement> {
@@ -460,37 +519,9 @@ impl App {
             .child(next.primary())
     }
 
-    /// The page with all topics, in three lists.
+    /// The page with all topics.
     pub(super) fn topics(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let close = Button::new("close-topics")
-            .ghost()
-            .icon(IconName::X)
-            .tooltip(tr!("Close"))
-            .accessibility_label(tr!("Close"))
-            .on_click(cx.listener(|this, _, window, cx| this.end_tour(window, cx)));
-        let start = Button::new("start-tour")
-            .primary()
-            .icon(IconName::Play)
-            .label(tr!("Start the tour"))
-            .on_click(cx.listener(|this, _, window, cx| this.go_to(Stop::FIRST, window, cx)));
-        let head = h_flex()
-            .w_full()
-            .px_4()
-            .py_3()
-            .gap_3()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_lg()
-                    .font_semibold()
-                    .child(translate(TOUR)),
-            )
-            .child(start)
-            .child(close);
-        let gap = sizes(cx).page_gap;
-        v_flex()
+        div()
             .id("topics")
             .test_support()
             .track_focus(&self.tour_focus)
@@ -500,54 +531,6 @@ impl App {
                 }
             }))
             .size_full()
-            .gap(gap)
-            .child(panel(head, cx).h_auto().flex_shrink_0())
-            .child(h_flex().flex_1().min_h_0().items_stretch().gap(gap).children(
-                Part::ALL.map(|part| panel(Self::list_of(part, cx), cx).flex_1().min_w_0()),
-            ))
-    }
-
-    fn list_of(part: Part, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let look = *colours(cx);
-        let title = translate(part.title());
-        let rows = part.topics().iter().enumerate().map(|(index, topic)| {
-            let line = |text: SharedString| div().w_full().whitespace_normal().child(text);
-            let note = translate(topic.note);
-            let note = match part {
-                Part::Changed => tr!("In QLC+ 4: {note}", note).into(),
-                _ => note.into(),
-            };
-            Button::new(topic.id)
-                .ghost()
-                .w_full()
-                .h_auto()
-                .justify_start()
-                .px_2()
-                .py_2()
-                .accessibility_label(translate(topic.title))
-                .child(
-                    v_flex()
-                        .w_full()
-                        .text_left()
-                        .child(line(translate(topic.title).into()).font_medium())
-                        .child(line(note).font_normal().text_color(look.ink_muted)),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.go_to(Stop { part, index }, window, cx);
-                }))
-        });
-        v_flex()
-            .size_full()
-            .child(div().flex_shrink_0().px_4().pt_3().pb_1().font_semibold().child(title))
-            .child(
-                v_flex()
-                    .id(part.title())
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_2()
-                    .pb_2()
-                    .children(rows),
-            )
+            .children(self.overview.clone())
     }
 }
