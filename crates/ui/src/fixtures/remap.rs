@@ -26,11 +26,15 @@ use super::lists::sentence;
 use super::new_fixture::{Filled, Remembered, ask_for_fixture_in};
 use crate::icons::QlcIcon;
 use crate::session::Session;
+use crate::settings::{change, settings};
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::dialog::{ask_and_keep, choose, tell};
 use crate::shared::file::pick_file;
 use crate::shared::parts::{number, tool};
-use crate::shared::tree::{folder_sign, scroll_by, tree_row};
+use crate::shared::steady::steady;
+use crate::shared::tree::{
+    OPENS_AFTER, folder_sign, keep_scrolling, scroll_by, step_at_edge, tree_row,
+};
 use crate::theme::{colours, sizes};
 
 const TITLE: &str = text!("Remap fixtures");
@@ -111,6 +115,33 @@ enum Choice {
     Channels(qlcrs_core::ChannelRef, qlcrs_core::ChannelRef),
 }
 
+/// A row on its way to one of the other list.
+#[derive(Clone, Copy)]
+struct Dragged {
+    side: Side,
+    row: Row,
+}
+
+impl Dragged {
+    fn fits(self, side: Side, row: Row) -> bool {
+        let kinds = (self.row, row);
+        side != self.side
+            && matches!(
+                kinds,
+                (Row::Fixture(_), Row::Fixture(_)) | (Row::Channel(_), Row::Channel(_))
+            )
+    }
+}
+
+/// The line shows what is dragged, so the pointer carries nothing.
+struct Carried;
+
+impl Render for Carried {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
 struct RemapForm {
     session: Entity<Session>,
     /// [`Session::opened`] of the project whose fixtures are exchanged.
@@ -126,6 +157,12 @@ struct RemapForm {
     takes_names: bool,
     /// Of the file that the changed show is saved in.
     name: Entity<InputState>,
+    /// What was dragged last, and where between left and right it was taken. It only counts while something is dragged.
+    dragged: Option<(Dragged, Pixels)>,
+    /// The list that moves because something is dragged near its edge, and how far each time.
+    scrolling: Option<(Side, Pixels, Task<()>)>,
+    /// The closed row that opens if something is held on it for a while.
+    opening: Option<(Side, Row, Task<()>)>,
     /// For the next form for a new fixture.
     remembered: Remembered,
     /// Files are asked about or written, so nothing else starts.
@@ -191,6 +228,9 @@ impl RemapForm {
             target: List::new(Side::Target, cx),
             takes_names: true,
             name: cx.new(|cx| InputState::new(window, cx).default_value(name)),
+            dragged: None,
+            scrolling: None,
+            opening: None,
             remembered: Remembered::default(),
             is_busy: false,
             session,
@@ -236,19 +276,18 @@ impl RemapForm {
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.choice(cx) {
             Some(Choice::Fixtures(old, new)) => {
-                if let (true, Some(from), Some(to)) = (
-                    self.takes_names,
-                    self.show.fixtures.get(&old),
-                    self.remap.rig.fixtures.get_mut(&new),
-                ) {
-                    to.name = from.name.clone();
-                }
                 self.remap.connect_fixtures(&self.show, old, new);
                 if !self.remap.pairs.iter().any(|(from, to)| (from.0, to.0) == (old, new)) {
                     let text = tr!(
                         "They have no channels of the same kind. Connect single channels instead."
                     );
                     tell(tr!("The fixtures were not connected"), vec![text.into()], window, cx);
+                } else if let (true, Some(from), Some(to)) = (
+                    self.takes_names,
+                    self.show.fixtures.get(&old),
+                    self.remap.rig.fixtures.get_mut(&new),
+                ) {
+                    to.name = from.name.clone();
                 }
             }
             Some(Choice::Channels(old, new)) => {
@@ -257,6 +296,100 @@ impl RemapForm {
             None => {}
         }
         self.refill(cx);
+    }
+
+    /// Makes a row something to take a line from and to bring one to.
+    fn draggable(
+        this: &Entity<Self>,
+        line: Stateful<Div>,
+        (side, row): (Side, Row),
+        cx: &App,
+    ) -> Stateful<Div> {
+        if !settings(cx).drags_remap_lines {
+            return line;
+        }
+        let holds = this.clone();
+        let line = line.on_drag_move(move |event: &DragMoveEvent<Dragged>, _, cx| {
+            if event.bounds.contains(&event.event.position) {
+                let dragged = *event.drag(cx);
+                holds.update(cx, |this, cx| this.hold(dragged, (side, row), cx));
+            }
+        });
+        if matches!(row, Row::Universe(_)) {
+            return line;
+        }
+        let ink = colours(cx).edit_ink;
+        let (takes, drops) = (this.clone(), this.clone());
+        line.relative()
+            .child(steady())
+            .on_drag(Dragged { side, row }, move |dragged, _, window, cx| {
+                takes.update(cx, |this, cx| {
+                    this.dragged = Some((*dragged, window.mouse_position().x));
+                    this.scrolling = None;
+                    this.opening = None;
+                    this.list(side).0.select(row, cx);
+                });
+                cx.new(|_| Carried)
+            })
+            .can_drop(move |dragged, _, _| {
+                let dragged = dragged.downcast_ref::<Dragged>();
+                dragged.is_some_and(|dragged| dragged.fits(side, row))
+            })
+            .drag_over::<Dragged>(move |style, _, _, _| style.border_2().border_color(ink))
+            // If nothing fits, it says so, as the button does.
+            .on_drop(move |dragged: &Dragged, window, cx| {
+                drops.update(cx, |this, cx| {
+                    this.list(side).0.select(row, cx);
+                    this.list(dragged.side).0.select(dragged.row, cx);
+                    this.connect(window, cx);
+                });
+            })
+    }
+
+    /// The drag is on this row now. What could take it may be inside.
+    fn hold(&mut self, dragged: Dragged, (side, row): (Side, Row), cx: &mut Context<Self>) {
+        let has_places = match row {
+            Row::Universe(_) => true,
+            Row::Fixture(_) => matches!(dragged.row, Row::Channel(_)),
+            Row::Channel(_) => false,
+        };
+        let item = row.item(side);
+        if dragged.side == side || !has_places || self.list(side).0.open.contains(&item) {
+            self.opening = None;
+            return;
+        }
+        if self.opening.as_ref().is_some_and(|(of, at, _)| (*of, *at) == (side, row)) {
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPENS_AFTER).await;
+            // The window may be closed by now.
+            _ = this.update(cx, |this, cx| {
+                if cx.has_active_drag() {
+                    this.list_mut(side).open.insert(item);
+                    let (list, show) = this.list(side);
+                    list.fill(show, cx);
+                    cx.notify();
+                }
+            });
+        });
+        self.opening = Some((side, row, task));
+    }
+
+    /// Scrolls a list while something is dragged near its edges.
+    fn scroll_for_drag(
+        &mut self,
+        side: Side,
+        event: &DragMoveEvent<Dragged>,
+        window: &Window,
+        cx: &App,
+    ) {
+        let step = step_at_edge(event.bounds, event.event.position, window);
+        let now = self.scrolling.as_ref().filter(|(of, ..)| *of == side).map(|(_, step, _)| *step);
+        if step != now {
+            let tree = &self.list(side).0.tree;
+            self.scrolling = step.map(|step| (side, step, keep_scrolling(tree, step, cx)));
+        }
     }
 
     /// Like QLC+, it takes all connections of a new fixture away, also those with other old ones.
@@ -503,8 +636,11 @@ impl RemapForm {
         .detach();
     }
 
-    /// Whether the window can close without a question.
+    /// Whether the window can close without a question. While something is dragged, Escape only ends that.
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if cx.stop_active_drag(window) {
+            return false;
+        }
         if self.remap.rig.fixtures.is_empty() {
             return true;
         }
@@ -538,7 +674,13 @@ impl RemapForm {
         }
     }
 
-    fn row(&self, side: Side, entry: &TreeEntry, cx: &App) -> impl IntoElement + use<> {
+    fn row(
+        &self,
+        this: &Entity<Self>,
+        side: Side,
+        entry: &TreeEntry,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let look = colours(cx);
         let (list, show) = self.list(side);
         let (tree, item) = (list.tree.clone(), entry.item());
@@ -563,11 +705,11 @@ impl RemapForm {
             Some(word) => format!("{name}\n{word}").into(),
             None => name,
         };
-        let line = h_flex()
-            .id(item.id.clone())
-            .w_full()
-            .gap_2()
-            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
+        // While something is dragged, it would open late and tell what the row was before.
+        let line =
+            h_flex().id(item.id.clone()).w_full().gap_2().when(!cx.has_active_drag(), |line| {
+                line.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+            });
         let line = match row {
             Some(Row::Fixture(id)) => {
                 let fixture = show.fixtures.get(&id);
@@ -609,7 +751,11 @@ impl RemapForm {
             }
             _ => line.child(folder_sign(entry, cx)).child(QlcIcon::InputOutput.image()).child(text),
         };
-        line.test_support()
+        match row {
+            Some(row) => Self::draggable(this, line, (side, row), cx),
+            None => line,
+        }
+        .test_support()
     }
 
     fn list_view(&self, side: Side, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -617,7 +763,7 @@ impl RemapForm {
         let look = colours(cx);
         let (list, show) = self.list(side);
         let rows = tree(&list.tree, move |row, entry, _, _, cx| {
-            tree_row(row, cx).child(this.read(cx).row(side, entry, cx))
+            tree_row(row, cx).child(this.read(cx).row(&this, side, entry, cx))
         });
         let title = match side {
             Side::Source => tr!("Source fixtures"),
@@ -635,6 +781,13 @@ impl RemapForm {
             .child(div().flex_1().min_w_0().truncate().child(title))
             .child(div().w(rems(ADDRESS)).child(tr!("Address")));
         let is_empty = show.fixtures.is_empty();
+        let drags = |list: Div| {
+            list.on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<Dragged>, window, cx| {
+                    this.scroll_for_drag(side, event, window, cx);
+                },
+            ))
+        };
         v_flex()
             .flex_1()
             .min_w_0()
@@ -644,7 +797,7 @@ impl RemapForm {
             .border_1()
             .border_color(look.line)
             .child(head)
-            .child(div().flex_1().min_h_0().when(!is_empty, |list| list.child(rows)).when(
+            .child(drags(div().flex_1().min_h_0()).when(!is_empty, |list| list.child(rows)).when(
                 is_empty,
                 |list| {
                     let text = div().p_3().text_sm().text_color(look.ink_muted);
@@ -713,6 +866,29 @@ impl RemapForm {
                     .child(canvas(|_, _, _| (), paint).size_full())
                     .test_support(),
             )
+    }
+
+    /// From the row that is dragged to the pointer.
+    fn dragged_line(&self, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+        let (Dragged { side, row }, x) = self.dragged.filter(|_| cx.has_active_drag())?;
+        let list = self.list(side).0;
+        let at = *list.places(cx).get(&row)?;
+        let scroll = list.tree.read(cx).scroll_handle().0.borrow().base_handle.clone();
+        let height = sizes(cx).row_sm.to_pixels(window.rem_size());
+        let ink = colours(cx).edit_ink;
+        let paint = move |_, (), window: &mut Window, _: &mut App| {
+            let bounds = scroll.bounds();
+            let y = bounds.top() + scroll.offset().y + height * (at as f32 + 0.5);
+            let mut path = PathBuilder::stroke(px(2.0));
+            // It can be scrolled away.
+            path.move_to(point(x, y.clamp(bounds.top(), bounds.bottom())));
+            path.line_to(window.mouse_position());
+            // A path without an area is not worth an error.
+            if let Ok(path) = path.build() {
+                window.paint_path(path, ink);
+            }
+        };
+        Some(canvas(|_, _, _| (), paint).absolute().size_full())
     }
 
     fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -792,6 +968,13 @@ impl Render for RemapForm {
                 this.takes_names = on;
                 cx.notify();
             }));
+        let drags = Checkbox::new("drag-lines")
+            .label(tr!("Connect by dragging"))
+            .checked(settings(cx).drags_remap_lines)
+            .on_change(cx.listener(|_, &on: &bool, _, cx| {
+                change(cx, |settings| settings.drags_remap_lines = on);
+                cx.notify();
+            }));
         let label = div().flex_shrink_0().text_sm().text_color(look.ink_muted);
         let name = div().id("remapped-name").test_support().flex_1().min_w_0();
         v_flex()
@@ -799,13 +982,15 @@ impl Render for RemapForm {
             .gap_3()
             .child(
                 h_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .items_start()
                     .child(self.list_view(Side::Source, cx))
                     .child(self.connections(window, cx))
                     .child(self.list_view(Side::Target, cx))
-                    .child(div().pl_2().child(self.tools(cx))),
+                    .child(div().pl_2().child(self.tools(cx)))
+                    .children(self.dragged_line(window, cx)),
             )
             .child(
                 h_flex().flex_shrink_0().gap_6().child(names).child(
@@ -819,7 +1004,14 @@ impl Render for RemapForm {
                         )),
                 ),
             )
-            .child(div().h_5().flex_shrink_0().text_sm().children(lost))
+            .child(
+                h_flex()
+                    .h(sizes(cx).row_sm)
+                    .flex_shrink_0()
+                    .gap_6()
+                    .child(div().flex_shrink_0().child(drags))
+                    .child(div().flex_1().min_w_0().text_sm().children(lost)),
+            )
     }
 }
 

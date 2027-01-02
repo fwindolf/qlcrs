@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, ElementId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ScrollDelta, ScrollEvent, SharedString, TestAppContext, VisualTestContext, bounds, point, px,
-    run_test, size,
+    Pixels, Point, ScrollDelta, ScrollEvent, SharedString, TestAppContext, VisualTestContext,
+    bounds, point, px, run_test, size,
 };
 use qlcrs_api::Request;
 use qlcrs_core::{

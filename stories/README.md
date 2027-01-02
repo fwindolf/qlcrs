@@ -45,6 +45,7 @@ show. So a story takes the same steps as in QLC+ 4, unless this table gives a re
 | `profile-edit`, `profile-delete` | a profile is saved over the one in the folder of QLC+, also one that came with it | it goes into the folder of QLCrs, and as a `.qxi` file beside every show that uses it; deleting it brings back the one of QLC+ | the same as for curves |
 | `remap-fixtures`, `remap-channel` | the window closes without a word, and a file of the same name is replaced | it asks before it closes, and wants another name | the connections are a lot of work, and nobody can undo a replaced file |
 | `remap-automatically` | each old fixture that stays is cloned by itself | one button clones all that are not connected yet | many clicks, and a forgotten fixture loses its values |
+| `remap-fixtures`, `remap-channel` | two clicks select the rows, a third one connects them | the same, and with a tick a line can be dragged from one row to the other | a rig with many lamps takes too many clicks |
 | `remap-fixtures` | the buttons explain in a message why they can do nothing | they are off | as everywhere else |
 | `colours-of-interface` | a style sheet in the folder of QLC+ | a button for light and dark, and a menu with two looks; the first one is that of QLC+ | nobody has to write a file, and every mark stays readable |
 | `audio-input` | sample rate and channels can be chosen | the input is used as the computer has set it | all channels are mixed anyway, and QLC+ takes the setting of the computer, too, if the chosen one does not work |
