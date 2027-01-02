@@ -44,7 +44,7 @@ enum Sets {
 pub type Light = [f32; 3];
 
 /// The dimmer of these is no light. The names are those of QLC+.
-const DARK_KINDS: [&str; 3] = ["Fan", "Hazer", "Smoke"];
+pub const DARK_KINDS: [&str; 3] = ["Fan", "Hazer", "Smoke"];
 
 const LAMP: Light = [1.0, 0.93, 0.8];
 const AMBER: Light = [1.0, 0.6, 0.0];
@@ -311,7 +311,7 @@ impl HeadLight {
         self.adds.into_iter().chain(self.takes).chain(mixed)
     }
 
-    fn is_light(&self) -> bool {
+    pub fn is_light(&self) -> bool {
         self.has_colour() || self.dimmers.iter().any(Option::is_some)
     }
 

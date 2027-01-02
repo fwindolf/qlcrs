@@ -3,10 +3,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use qlcrs_core::{
-    Command, ControllerLayout, CueProgress, DefKey, DeskAction, DeskState, FixtureDef, FunctionId,
-    InputProfile, InputProtocol, KnownDevice, Levels, LiveAction, LiveState, Modifier, Node, Part,
-    Position, RdmAnswer, RdmQuestion, Scope, Show, SimpleDeskAction, SimpleDeskState, SoundDevices,
-    SoundInfo, Staged, Values, VideoInfo, Waveform, WidgetId,
+    Command, ControllerLayout, CueProgress, DefKey, DeskAction, DeskState, FixtureDef, FixtureLook,
+    FunctionId, InputProfile, InputProtocol, KnownDevice, Levels, LiveAction, LiveState, Modifier,
+    Node, Part, Position, RdmAnswer, RdmQuestion, Scope, Show, SimpleDeskAction, SimpleDeskState,
+    SoundDevices, SoundInfo, Staged, Values, VideoInfo, Waveform, WidgetId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Changes with every change of the messages that older programs do not understand.
-pub const VERSION: u32 = 57;
+pub const VERSION: u32 = 58;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToEngine {
@@ -331,6 +331,8 @@ pub struct LibraryList {
     pub profiles: Vec<ProfileEntry>,
     /// The names of the profiles whose controllers have a layout.
     pub layouts: BTreeSet<String>,
+    /// The fixture types that somebody described for the 3D view.
+    pub looks: BTreeSet<DefKey>,
     pub midi_templates: Vec<String>,
 }
 
@@ -362,6 +364,7 @@ pub enum LibraryKey {
     Modifier(String),
     Script(String),
     Profile(String),
+    Look(DefKey),
     MidiTemplate(String),
 }
 
@@ -376,6 +379,7 @@ pub enum LibraryItem {
         profile: Arc<InputProfile>,
         layout: Option<Arc<ControllerLayout>>,
     },
+    Look(Arc<FixtureLook>),
     /// The message that it sends.
     MidiTemplate(Vec<u8>),
 }

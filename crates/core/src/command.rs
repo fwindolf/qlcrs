@@ -8,9 +8,9 @@ use crate::channels_group;
 use crate::console::{PadLights, check_console, check_widget};
 use crate::{
     Beats, ChannelsGroup, ChannelsGroupId, ConsoleSize, ControllerLayout, CueStack, CueStackId,
-    DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, Function, FunctionId, FunctionKind,
-    GrandMaster, GroupId, InputProfile, LayoutProblems, Matrix, Modifier, Monitor, Palette,
-    PaletteId, PatternRef, Place, Scene, Scope, Show, SpareConsole, StagePlan, StageView,
+    DefKey, Fixture, FixtureDef, FixtureGroup, FixtureId, FixtureLook, Function, FunctionId,
+    FunctionKind, GrandMaster, GroupId, InputProfile, LayoutProblems, Matrix, Modifier, Monitor,
+    Palette, PaletteId, PatternRef, Place, Scene, Scope, Show, SpareConsole, StagePlan, StageView,
     UNIVERSE_SIZE, Universe, Values, Widget, WidgetId,
 };
 
@@ -103,6 +103,9 @@ pub enum Command {
     PutLayout(Arc<ControllerLayout>),
     /// By the name of its profile.
     RemoveLayout(String),
+    /// Says what a fixture type looks like, in place of another look for it. It can stay without the type.
+    PutLook(Arc<FixtureLook>),
+    RemoveLook(DefKey),
     /// `None` means that the scene no longer controls the channel.
     SetSceneChannel {
         scene: FunctionId,
@@ -170,6 +173,11 @@ pub enum CommandError {
     UnknownMidiTemplate(String),
     UnknownProfile(String),
     UnknownLayout(String),
+    UnknownLook(DefKey),
+    WrongLook {
+        def: DefKey,
+        problem: String,
+    },
     WrongLayout {
         profile: String,
         problems: LayoutProblems,
@@ -256,6 +264,10 @@ impl fmt::Display for CommandError {
                 // Whoever shows it ends the sentence.
                 let problems = problems.to_string();
                 write!(f, "the layout of {profile} is wrong: {}", problems.trim_end_matches('.'))
+            }
+            Self::UnknownLook(DefKey(def)) => write!(f, "{def} has no look in the show"),
+            Self::WrongLook { def: DefKey(def), problem } => {
+                write!(f, "the look of {def} is wrong: {problem}")
             }
             Self::PaletteInUse(id) => write!(f, "palette {} is still in use", id.0),
             Self::ModifierInUse(name) => write!(f, "response curve {name} is still in use"),
@@ -696,6 +708,19 @@ impl Command {
                 let old = show.layouts.remove(name);
                 let old = old.ok_or_else(|| CommandError::UnknownLayout(name.clone()))?;
                 Ok(vec![Self::PutLayout(old)])
+            }
+            Self::PutLook(look) => {
+                let key = look.key();
+                let wrong = |problem| CommandError::WrongLook { def: key.clone(), problem };
+                look.check().map_err(wrong)?;
+                Ok(vec![match show.looks.insert(key.clone(), look.clone()) {
+                    Some(old) => Self::PutLook(old),
+                    None => Self::RemoveLook(key),
+                }])
+            }
+            Self::RemoveLook(key) => {
+                let old = show.looks.remove(key);
+                Ok(vec![Self::PutLook(old.ok_or_else(|| CommandError::UnknownLook(key.clone()))?)])
             }
             Self::SetSceneChannel { scene: scene_id, fixture, channel, value } => {
                 let patched =

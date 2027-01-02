@@ -227,6 +227,7 @@ fn allow_command(rights: &Rights, show: &Show, command: &Command) -> Result<(), 
         }
         Part::Script(_) | Part::Palette(_) | Part::Startup | Part::Beats => Right::EditFunctions,
         Part::Definition(_)
+        | Part::Look(_)
         | Part::Modifier(_)
         | Part::Fixture(_)
         | Part::Stage

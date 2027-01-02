@@ -10,7 +10,7 @@ use qlcrs_language::tr;
 use super::channels::{self, Channel};
 use super::{Fader, SceneEditor, position};
 use crate::shared::parts::focus_ring;
-use crate::shared::position_dialog::{Moved, nudged, turned_at};
+use crate::shared::position_dialog::{Moved, aimed, nudged, turned_at};
 use crate::theme::{colours, sizes};
 
 /// In rems.
@@ -113,7 +113,7 @@ impl SceneEditor {
     }
 
     fn aimed(&self, at: Moved, cx: &App) -> Vec<(Channel, u8)> {
-        position::aimed(self.show(cx), &self.turning(cx), at)
+        aimed(self.show(cx), &self.turning(cx), at)
     }
 
     fn take_pad(&mut self, pad: Pad, at: Point<Pixels>, cx: &mut Context<Self>) {

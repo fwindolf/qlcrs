@@ -1,10 +1,12 @@
-//! The window with what goes out to the fixtures, as values or as light on a plan of the stage. It stays open
+//! The window with what goes out to the fixtures, as values, as light on a plan of the stage or as beams. It stays open
 //! beside the main window.
 
 mod backdrop;
 mod draw;
 mod lamp;
+mod places;
 mod plan;
+mod space;
 mod stage;
 
 use std::rc::Rc;
@@ -16,7 +18,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    Icon, IconName, Sizable as _, StyledExt as _, VirtualListScrollHandle, h_flex, v_flex,
+    Icon, IconName, Sizable as _, StyledExt as _, Theme, VirtualListScrollHandle, h_flex, v_flex,
     v_virtual_list,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -29,13 +31,15 @@ use crate::app::{Redo, Undo};
 use crate::icons::QlcIcon;
 use crate::main_key;
 use crate::session::{Session, Status};
+use crate::settings::Skin;
 use crate::shared::channel_mark::channel_mark;
 use crate::shared::choice::{Choice, Choices, choices, show as show_choice};
 use crate::shared::fader;
 use crate::shared::font::{QtFont, in_font};
 use crate::shared::font_dialog::pick_font;
 use crate::shared::parts::{address_of, divider, empty, number, tool, toolbar, universe_name};
-use crate::theme::{colours, sizes};
+use crate::theme::{colours, sizes, skin};
+use space::Space;
 use stage::Stage;
 
 const CONTEXT: &str = "Monitor";
@@ -153,6 +157,9 @@ fn in_rows(widths: impl Iterator<Item = f32>, gap: f32, room: f32) -> Vec<usize>
 pub struct Monitor {
     session: Entity<Session>,
     stage: Entity<Stage>,
+    space: Entity<Space>,
+    /// QLC+ 4 does not know this view, so the project does not say that it is open.
+    shows_space: bool,
     go_back: GoBack,
     /// Nothing is all of them. QLC+ does not save it either.
     universe: Option<u16>,
@@ -163,7 +170,7 @@ pub struct Monitor {
     strips: Rc<Vec<Strip>>,
     scroll: VirtualListScrollHandle,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 5],
 }
 
 /// Undoes or does again what the main window does with the same keys.
@@ -216,13 +223,38 @@ fn dimmed_sign(session: &Entity<Session>, cx: &App) -> Option<impl IntoElement +
     Some(sign.child(text))
 }
 
-/// Goes to the other view, and is named after it.
-fn view_switch(
-    shows_stage: bool,
-    go: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    let name = if shows_stage { tr!("DMX View") } else { tr!("2D View") };
-    Button::new("monitor-view").label(name).small().on_click(go)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Dmx,
+    Plan,
+    Space,
+}
+
+/// Classic stays as QLC+ 4, which has no such view.
+fn offers_space(cx: &App) -> bool {
+    skin(cx) != Skin::Classic
+}
+
+/// Goes to the other views.
+fn view_switches(
+    shown: View,
+    cx: &App,
+    go: impl Fn(&View, &mut Window, &mut App) + 'static,
+) -> Div {
+    let offers_space = offers_space(cx);
+    let go = Rc::new(go);
+    let all = [
+        (View::Dmx, "monitor-dmx", tr!("DMX View")),
+        (View::Plan, "monitor-plan", tr!("2D View")),
+        (View::Space, "monitor-space", tr!("3D View")),
+    ];
+    let others = all
+        .into_iter()
+        .filter(move |(view, ..)| *view != shown && (*view != View::Space || offers_space));
+    h_flex().gap_1().children(others.map(|(view, id, name)| {
+        let go = go.clone();
+        Button::new(id).label(name).small().on_click(move |_, window, cx| go(&view, window, cx))
+    }))
 }
 
 impl Monitor {
@@ -248,8 +280,15 @@ impl Monitor {
             this.follow(window, cx);
             cx.notify();
         });
+        let stage = cx.new(|cx| Stage::new(session.clone(), window, cx));
+        let space = cx.new(|cx| Space::new(session.clone(), window, cx));
+        let left = cx.subscribe(&stage, |this, _, view, cx| this.go(*view, cx));
+        let left_space = cx.subscribe(&space, |this, _, view, cx| this.go(*view, cx));
+        let looks = cx.observe_global::<Theme>(|this, cx| this.follow_look(cx));
         let mut this = Self {
-            stage: cx.new(|cx| Stage::new(session.clone(), window, cx)),
+            stage,
+            space,
+            shows_space: false,
             session,
             go_back,
             universe: None,
@@ -258,7 +297,7 @@ impl Monitor {
             strips: Rc::default(),
             scroll: VirtualListScrollHandle::new(),
             focus,
-            _subscriptions: [chosen, followed],
+            _subscriptions: [chosen, followed, left, left_space, looks],
         };
         this.follow(window, cx);
         this
@@ -311,8 +350,35 @@ impl Monitor {
         change(&self.session, cx, set);
     }
 
-    fn undo(&mut self, request: Request, cx: &mut Context<Self>) {
+    fn go(&mut self, view: View, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
+        self.shows_space = view == View::Space;
+        self.space.update(cx, |space, cx| space.show(view == View::Space, cx));
+        let shows_stage = view == View::Plan;
+        if view != View::Space && self.options(cx).shows_stage != shows_stage {
+            self.set(|options| options.shows_stage = shows_stage, cx);
+        }
+        cx.notify();
+    }
+
+    /// The look may not have the view that is open.
+    fn follow_look(&mut self, cx: &mut Context<Self>) {
+        if self.shows_space && !offers_space(cx) {
+            self.go(self.view_of_project(cx), cx);
+        }
+    }
+
+    fn view_of_project(&self, cx: &App) -> View {
+        if self.options(cx).shows_stage { View::Plan } else { View::Dmx }
+    }
+
+    fn finish_typing(&mut self, cx: &mut Context<Self>) {
         self.stage.update(cx, |stage, cx| stage.finish_typing(cx));
+        self.space.update(cx, |space, cx| space.finish_typing(cx));
+    }
+
+    fn undo(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.finish_typing(cx);
         let go_back = self.go_back.clone();
         // The main window may ask this one for something.
         cx.defer(move |cx| go_back(request, cx));
@@ -355,9 +421,10 @@ impl Monitor {
             .min_h(sizes(cx).row)
             .flex_wrap()
             .gap_x_3()
-            .child(view_switch(
-                false,
-                cx.listener(|this, _, _, cx| this.set(|options| options.shows_stage = true, cx)),
+            .child(view_switches(
+                View::Dmx,
+                cx,
+                cx.listener(|this, view: &View, _, cx| this.go(*view, cx)),
             ))
             .child(divider(cx))
             .child(
@@ -512,7 +579,7 @@ impl Monitor {
 impl Render for Monitor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_connected = self.session.read(cx).status == Status::Connected;
-        let shows_stage = self.options(cx).shows_stage;
+        let view = if self.shows_space { View::Space } else { self.view_of_project(cx) };
         let colours = colours(cx);
         v_flex()
             .key_context(CONTEXT)
@@ -523,15 +590,16 @@ impl Render for Monitor {
             .size_full()
             .bg(colours.ground)
             .text_color(colours.ink)
-            .children((!shows_stage).then(|| self.tools(cx)))
+            .children((view == View::Dmx).then(|| self.tools(cx)))
             .child(
                 v_flex()
                     .flex_1()
                     .min_h_0()
                     .when(!is_connected, |channels| channels.opacity(OLD))
-                    .child(match shows_stage {
-                        true => self.stage.clone().into_any_element(),
-                        false => self.channels(window, cx),
+                    .child(match view {
+                        View::Dmx => self.channels(window, cx),
+                        View::Plan => self.stage.clone().into_any_element(),
+                        View::Space => self.space.clone().into_any_element(),
                     }),
             )
             .children((!is_connected).then(|| {

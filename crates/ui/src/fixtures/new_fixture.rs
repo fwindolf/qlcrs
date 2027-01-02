@@ -17,8 +17,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qlcrs_api::{Answer, FixtureType, LibraryItem, LibraryKey, OnlineState, OnlineType, Request};
 use qlcrs_core::{
-    Command, DefKey, Fixture, FixtureDef, FixtureId, GenericMode, GroupId, NewFixtures, Obstacle,
-    Show, UNIVERSE_SIZE, change_fixture,
+    Command, DefKey, Fixture, FixtureDef, FixtureId, FixtureLook, GenericMode, GroupId,
+    NewFixtures, Obstacle, Show, UNIVERSE_SIZE, change_fixture,
 };
 use qlcrs_language::{count, heard, text, tr};
 
@@ -89,6 +89,10 @@ pub struct FixtureForm {
     types: Vec<(String, Vec<String>)>,
     /// What the library has. The show can have others.
     library: BTreeSet<DefKey>,
+    /// The types that the library has a look for.
+    looks: BTreeSet<DefKey>,
+    /// What the type looks like, as soon as the library has answered.
+    look: Option<Arc<FixtureLook>>,
     search: Entity<InputState>,
     tree: Entity<TreeState>,
     /// The makers that are open without a search.
@@ -268,6 +272,8 @@ impl FixtureForm {
             then,
             types: Vec::new(),
             library: BTreeSet::new(),
+            looks: BTreeSet::new(),
+            look: None,
             search,
             tree,
             open: remembered.makers,
@@ -325,6 +331,8 @@ impl FixtureForm {
                     this.types = by_maker(&library.fixtures, &this.show);
                     let all = library.fixtures.iter();
                     this.library = all.map(|it| DefKey::new(&it.manufacturer, &it.model)).collect();
+                    this.looks = library.looks.clone();
+                    this.ask_for_look(cx);
                     if let Some(new) = new {
                         let is_it =
                             |it: &&FixtureType| DefKey::new(&it.manufacturer, &it.model) == new;
@@ -687,7 +695,26 @@ impl FixtureForm {
             field.set_selected_index(Some(IndexPath::default().row(at)), window, cx);
         });
         self.def = Some(def);
+        self.ask_for_look(cx);
         cx.notify();
+    }
+
+    /// A fixture can be added before the answer is here. It then looks like others of its kind.
+    fn ask_for_look(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.def.as_deref().map(DefKey::of) else { return };
+        let is_known = self.look.as_ref().is_some_and(|look| look.key() == key);
+        if is_known || self.show.looks.contains_key(&key) || !self.looks.contains(&key) {
+            return;
+        }
+        let request = Request::LibraryItem(LibraryKey::Look(key));
+        let answer = self.session.update(cx, |session, cx| session.question(request, cx));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Answer::LibraryItem(LibraryItem::Look(look))) = answer.await {
+                // The window may be closed by now.
+                _ = this.update(cx, |this, _| this.look = Some(look));
+            }
+        })
+        .detach();
     }
 
     /// After another type or universe was chosen. A lamp that hangs already keeps its address if it
@@ -777,7 +804,11 @@ fn accept(form: &Entity<FixtureForm>, cx: &mut App) -> bool {
     let Some(new) = this.fixtures(cx).filter(|_| this.is_ready(cx)) else { return false };
     let (label, id, commands) = match this.purpose {
         Purpose::Add(group) => {
-            let (last, commands) = new.commands(&this.show, group);
+            let (last, mut commands) = new.commands(&this.show, group);
+            let key = DefKey::of(&new.def);
+            let look = this.look.as_ref().filter(|look| look.key() == key);
+            let look = look.filter(|_| !this.show.looks.contains_key(&key));
+            commands.extend(look.cloned().map(Command::PutLook));
             let label = match new.amount {
                 1 => tr!("Add {name}", name = new.name),
                 many => tr!(

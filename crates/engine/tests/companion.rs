@@ -7,13 +7,13 @@ use std::{env, fs};
 
 use qlcrs_core::{
     Bpm, Command, ControlGrid, ControlKind, ControlShape, ControllerCase, ControllerLayout, DefKey,
-    DeviceRef, Fixture, FixtureDef, FixtureId, Function, FunctionId, FunctionKind, InputProfile,
-    InputProtocol, Modifier, Patch, Place, ProfileControl, Show, Timeline, Universe,
+    DeviceRef, Fixture, FixtureDef, FixtureId, FixtureLook, Function, FunctionId, FunctionKind,
+    InputProfile, InputProtocol, Modifier, Patch, Place, ProfileControl, Show, Timeline, Universe,
 };
 use qlcrs_engine::{Engine, Saved, Unsaved, open_project};
 use qlcrs_qlc::{
-    Companion, Import, Library, Original, Skipped, read_fixture, read_modifier, read_profile,
-    read_project, write_profile,
+    Companion, Import, Library, Original, Skipped, read_fixture, read_look, read_modifier,
+    read_profile, read_project, write_profile,
 };
 
 const PROJECT: &str = r#"<Workspace xmlns="http://www.qlcplus.org/Workspace"><Engine>
@@ -678,6 +678,43 @@ fn an_own_profile_goes_along_with_the_show() {
     let told = running.save("new.qxw", &other).unwrap().changed;
     assert!(told.iter().any(|it| it.contains("another one in the library")), "{told:?}");
     assert_eq!(*folder.open("new.qxw", &other).show.profiles["Maker My Pads"], newer);
+}
+
+#[test]
+fn what_a_fixture_looks_like_goes_along_with_the_show() {
+    let folder = Folder::new("look");
+    let own = library("Dimmer", &["Small"]);
+    let mut running = folder.engine("old.qxw", &own);
+    let key = running.engine.show().fixtures.values().next().unwrap().def.clone();
+    let (maker, model) = key.0.split_once('/').unwrap();
+    let look = |width: u16| {
+        let file = format!(
+            r#"{{"maker":"{maker}","model":"{model}","case":[{{"box":[{width},100,100]}}]}}"#
+        );
+        read_look(&file).unwrap()
+    };
+    let wrong = Command::PutLook(FixtureLook { case: Vec::new(), ..look(200) }.into());
+    let error = running.engine.apply("Test", "Describe", vec![wrong]).unwrap_err().to_string();
+    assert!(error.contains("it needs either a case"), "{error}");
+    let put = |width| vec![Command::PutLook(look(width).into())];
+    running.engine.apply("Test", "Describe", put(200)).unwrap();
+    running.save("new.qxw", &own).unwrap();
+
+    // Another computer does not have it. If it has one, that counts.
+    let shown = |library| folder.open("new.qxw", library).show.looks[&key].clone();
+    assert_eq!(*shown(&own), look(200));
+    let mut others = library("Dimmer", &["Small"]);
+    others.add_look(look(300));
+    assert_eq!(*shown(&others), look(300));
+    // One that the library has goes along, too.
+    running.engine.apply("Test", "Describe", put(300)).unwrap();
+    running.save("new.qxw", &others).unwrap();
+    assert_eq!(*shown(&own), look(300));
+    // Here it will be another one when the show is opened again.
+    running.engine.apply("Test", "Describe", put(400)).unwrap();
+    let saved = running.save("new.qxw", &others).unwrap();
+    let name = format!("the look of {}, which is another one in the library", key.0);
+    assert_eq!(saved.changed, [name]);
 }
 
 #[test]

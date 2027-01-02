@@ -1,9 +1,9 @@
 //! The plan of the stage with the light of every fixture on it.
 
-mod hold;
+pub mod hold;
 mod panel;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -14,17 +14,17 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qlcrs_core::{Backdrop, Command, FixtureId, FunctionId, Place, Show, StagePlan};
-use qlcrs_language::{count, text, tr};
+use qlcrs_core::{Backdrop, Command, FixtureId, FunctionId, Show, StagePlan};
+use qlcrs_language::{text, tr};
 
 use super::backdrop::pick_backdrop;
 use super::draw::{Drawn, paint};
 use super::lamp::{Lamp, Seen, parts};
-use super::{change, dimmed_sign, plan, view_switch};
+use super::places::{self, change_places, place_of};
+use super::{View, change, dimmed_sign, plan, view_switches};
 use crate::icons::QlcIcon;
 use crate::session::Session;
 use crate::shared::choice::{Choices, choices, named, show as show_choice};
-use crate::shared::fixture_picker::pick_fixtures;
 use crate::shared::follow::follow_mouse;
 use crate::shared::number_field::{Chosen, NumberField};
 use crate::shared::parts::{divider, switch, tool, toolbar};
@@ -36,7 +36,7 @@ use hold::{
 };
 use panel::Panel;
 
-const CONTEXT: &str = "StagePlan";
+pub const CONTEXT: &str = "StagePlan";
 
 /// How long the light of a strobe is on and off. It is a sign and not the real speed, as in QLC+.
 const STROBE: Duration = Duration::from_millis(500);
@@ -51,9 +51,6 @@ const GROUND: u32 = 0x0b_0b0b;
 const GRID: u32 = 0x28_2828;
 const NAME: u32 = 0x21_2121;
 const EDGE: u32 = 0x80_8080;
-
-/// A change of several places, which is one step for undo.
-type Places<'a> = &'a mut dyn FnMut(&StagePlan, FixtureId, &mut Place);
 
 pub struct Stage {
     session: Entity<Session>,
@@ -82,14 +79,8 @@ pub struct Stage {
     _subscriptions: [Subscription; 4],
 }
 
-/// The place of the fixture itself, and not of a copy or a single head. Only this one is drawn, as in QLC+ 4.
-fn own_place(place: &Place) -> bool {
-    place.head == 0 && place.copy == 0
-}
-
-fn place_of(show: &Show, id: FixtureId) -> Option<&Place> {
-    show.places.get(&id)?.iter().find(|place| own_place(place))
-}
+/// Asks for another view.
+impl EventEmitter<View> for Stage {}
 
 impl Stage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -249,80 +240,10 @@ impl Stage {
         });
     }
 
-    /// `what` becomes the name for undo, together with the fixtures.
-    fn change_places(
-        &mut self,
-        what: &str,
-        ids: &BTreeSet<FixtureId>,
-        cx: &mut Context<Self>,
-        change: Places,
-    ) {
-        self.session.update(cx, |session, cx| {
-            let show = session.ahead();
-            let mut commands = Vec::new();
-            for &id in ids {
-                let Some(mut places) = show.places.get(&id).cloned() else { continue };
-                let Some(place) = places.iter_mut().find(|place| own_place(place)) else {
-                    continue;
-                };
-                change(&show.stage, id, place);
-                commands.push(Command::PutPlaces(id, places));
-            }
-            if !commands.is_empty() {
-                session.edit(
-                    tr!("{what} {name}", what, name = named_all(&show, ids)),
-                    commands,
-                    cx,
-                );
-            }
-        });
-    }
-
-    fn add_fixtures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let show = self.session.read(cx).ahead();
-        let without = show.places.keys().copied().collect();
-        let this = cx.weak_entity();
-        pick_fixtures(show, without, window, cx, move |chosen, cx| {
-            // The window may be closed by now.
-            _ = this.update(cx, |this, cx| this.put_fixtures(&chosen, cx));
-        });
-    }
-
-    /// In QLC+ all of them land on the same spot, where one hides the others.
-    fn put_fixtures(&mut self, chosen: &[FixtureId], cx: &mut Context<Self>) {
-        let show = self.session.read(cx).ahead();
-        let size = |id| {
-            let lamp = Lamp::new(&show, show.fixtures.get(&id)?);
-            Some(plan::seen_size(&show.stage, lamp.size))
-        };
-        let areas = show
-            .places
-            .keys()
-            .filter_map(|id| Some((plan::spot(&show.stage, place_of(&show, *id)?), size(*id)?)));
-        let mut taken: Vec<plan::Area> = areas.collect();
-        let stage = plan::size(&show.stage);
-        let mut commands = Vec::new();
-        for &id in chosen.iter().filter(|id| !show.places.contains_key(id)) {
-            let Some(size) = size(id) else { continue };
-            let spot = plan::free_spot(&taken, size, stage);
-            taken.push((spot, size));
-            let mut place = Place::default();
-            plan::put(&show.stage, &mut place, spot);
-            commands.push(Command::PutPlaces(id, vec![place]));
-        }
-        self.session.update(cx, |session, cx| {
-            session.edit(tr!("Add fixtures to the stage").into(), commands, cx);
-        });
-    }
-
     fn remove_selected(&mut self, cx: &mut Context<Self>) {
-        if self.is_operating || self.selected.is_empty() {
-            return;
+        if !self.is_operating {
+            places::remove(&self.session, &self.selected, cx);
         }
-        let label =
-            tr!("Take {fixtures} off the stage", fixtures = named_all(&self.show, &self.selected));
-        let commands = self.selected.iter().map(|id| Command::PutPlaces(*id, Vec::new())).collect();
-        self.session.update(cx, |session, cx| session.edit(label, commands, cx));
     }
 
     fn find_outside(&self) -> BTreeSet<FixtureId> {
@@ -357,7 +278,7 @@ impl Stage {
             taken.push((spot, size));
             spots.insert(id, spot);
         }
-        self.change_places(tr!("Bring back"), &all, cx, &mut |stage, id, place| {
+        change_places(&self.session, tr!("Bring back"), &all, cx, &mut |stage, id, place| {
             if let Some(spot) = spots.get(&id) {
                 plan::put(stage, place, *spot);
             }
@@ -394,12 +315,10 @@ impl Stage {
             .min_h(sizes(cx).row)
             .flex_wrap()
             .gap_x_2()
-            .child(view_switch(
-                true,
-                cx.listener(|this, _, _, cx| {
-                    this.finish_typing(cx);
-                    change(&this.session, cx, |options| options.shows_stage = false);
-                }),
+            .child(view_switches(
+                View::Plan,
+                cx,
+                cx.listener(|_, view: &View, _, cx| cx.emit(*view)),
             ))
             .child(
                 group().child(width).child(height).child(
@@ -413,11 +332,11 @@ impl Stage {
             )
             .child(
                 group()
-                    .child(
-                        tool("stage-add", QlcIcon::Add, add, edits).on_click(
-                            cx.listener(|this, _, window, cx| this.add_fixtures(window, cx)),
-                        ),
-                    )
+                    .child(tool("stage-add", QlcIcon::Add, add, edits).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            places::add(this.session.clone(), window, cx);
+                        },
+                    )))
                     .child(
                         tool(
                             "stage-remove",
@@ -624,14 +543,6 @@ impl Stage {
         )
         .absolute()
         .size_full()
-    }
-}
-
-/// "Spot 1", or how many there are.
-fn named_all(show: &Show, ids: &BTreeSet<FixtureId>) -> String {
-    match ids.first().filter(|_| ids.len() == 1).and_then(|id| show.fixtures.get(id)) {
-        Some(fixture) => fixture.name.clone(),
-        None => count!(ids.len(), "{count} fixture", "{count} fixtures"),
     }
 }
 

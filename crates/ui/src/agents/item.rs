@@ -83,6 +83,7 @@ pub fn removes(command: &Command) -> bool {
             | Command::RemoveMidiTemplate(_)
             | Command::RemoveProfile(_)
             | Command::RemoveLayout(_)
+            | Command::RemoveLook(_)
             | Command::SetSpare(None)
     )
 }

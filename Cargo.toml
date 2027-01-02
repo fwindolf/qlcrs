@@ -22,6 +22,7 @@ qlcrs-online = { path = "crates/online" }
 qlcrs-patterns = { path = "crates/patterns" }
 qlcrs-qlc = { path = "crates/qlc" }
 qlcrs-script = { path = "crates/script" }
+qlcrs-stage = { path = "crates/stage" }
 qlcrs-ui = { path = "crates/ui" }
 qlcrs-web = { path = "crates/web" }
 serde = { version = "1", features = ["derive", "rc"] }
@@ -44,3 +45,7 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 opt-level = 2
+
+# It calculates every pixel, and a picture takes about twenty times as long without this.
+[profile.dev.package.qlcrs-stage]
+opt-level = 3

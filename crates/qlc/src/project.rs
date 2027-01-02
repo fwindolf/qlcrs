@@ -267,6 +267,7 @@ pub fn read_project_with(
     companion.complete_locks(&mut import.show);
     let misfits = companion.complete_layouts(&mut import.show);
     import.skipped.extend(misfits.into_iter().map(|profile| Skipped::Layout { profile }));
+    companion.complete_looks(&mut import.show);
     Ok(import)
 }
 
@@ -414,6 +415,11 @@ impl Import {
         let own = own_definitions(fixtures(), companion, library);
         for node in fixtures() {
             self.read_fixture(node, library, companion, &own, skip);
+        }
+        for key in self.show.definitions.keys() {
+            if let Some(look) = library.look(key) {
+                self.show.looks.insert(key.clone(), look.clone());
+            }
         }
         for (key, def) in &own {
             let is_other = library.get(key).is_some_and(|other| other != def);

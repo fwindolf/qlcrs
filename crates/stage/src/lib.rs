@@ -1,0 +1,22 @@
+//! Draws the stage in three dimensions, with the beams of the fixtures.
+//!
+//! Lengths are in metres. X goes to the right as the audience sees it, Y goes up, and Z comes towards the
+//! audience, as in QLC+ 5. The corner at the back on the left of the floor is 0.
+
+mod camera;
+mod measure;
+mod model;
+mod picture;
+mod pose;
+mod scan;
+mod solid;
+mod vector;
+
+pub use camera::{Camera, Ray, Side};
+pub use measure::{Aim, ENOUGH, Found, measure};
+pub use model::{Model, Opening, Usual, sane};
+pub use picture::{Beam, Body, Scene, draw};
+pub use pose::{Pose, corner, put_corner, stage_size};
+pub use scan::{Fit, Scan, ScanPicture, crossing};
+pub use solid::{Part, Shape, Solid};
+pub use vector::Vector;

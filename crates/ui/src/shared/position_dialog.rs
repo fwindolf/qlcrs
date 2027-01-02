@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
-use qlcrs_core::{FixtureId, Show};
+use qlcrs_core::{FixtureId, Head, Show};
 use qlcrs_language::tr;
 
 use crate::shared::dialog::ask_and_keep;
@@ -41,6 +41,35 @@ pub type Turned = [u16; 2];
 
 /// The axes that somebody moved. The others stay as they are on each head.
 pub type Moved = [Option<u16>; 2];
+
+/// The heads of a fixture that can turn.
+pub fn heads(show: &Show, id: FixtureId) -> Vec<Head> {
+    let Some(fixture) = show.fixtures.get(&id) else { return Vec::new() };
+    let Some(definition) = show.definitions.get(&fixture.def) else { return Vec::new() };
+    let heads = (0..).map_while(|head| definition.head(&fixture.mode, head));
+    heads.filter(|head| head.pan.or(head.tilt).is_some()).collect()
+}
+
+/// The coarse and the fine channel of pan and tilt.
+pub fn axes(head: &Head) -> [(Option<u16>, Option<u16>); 2] {
+    [(head.pan, head.pan_fine), (head.tilt, head.tilt_fine)]
+}
+
+/// The values that point all heads of these fixtures there, on the axes that are given.
+pub fn aimed(show: &Show, fixtures: &[FixtureId], at: Moved) -> Vec<((FixtureId, u16), u8)> {
+    let mut values = Vec::new();
+    for &id in fixtures {
+        for head in heads(show, id) {
+            for ((coarse, fine), at) in axes(&head).into_iter().zip(at) {
+                let (Some(coarse), Some(at)) = (coarse, at) else { continue };
+                let [high, low] = at.to_be_bytes();
+                values.push(((id, coarse), high));
+                values.extend(fine.map(|fine| ((id, fine), low)));
+            }
+        }
+    }
+    values
+}
 
 /// Where the dialog starts.
 pub struct Start {
@@ -85,9 +114,16 @@ pub fn nudged(at: Turned, key: &Keystroke, cx: &App) -> Option<Moved> {
     Some(moved)
 }
 
-type Tried = Rc<dyn Fn(Option<Moved>, bool, &mut App)>;
+/// Gets what `try_positions` gives to its `show`.
+pub type Tried = Rc<dyn Fn(Option<Moved>, bool, &mut App)>;
 
-struct PositionChoice {
+/// The pad with its two fields.
+pub struct PositionChoice {
+    /// How large the pad may be, in rems.
+    largest: f32,
+    is_narrow: bool,
+    /// What is above and below the pad, in rems.
+    around: f32,
     at: Turned,
     is_moved: [bool; 2],
     degrees: (u16, u16),
@@ -99,7 +135,9 @@ struct PositionChoice {
 }
 
 impl PositionChoice {
-    fn new(
+    /// With a width for the labels, the fields stand below each other.
+    pub fn new(
+        (largest, around, labels): (f32, f32, Option<Rems>),
         Start { at, is_mixed, degrees }: Start,
         tried: Tried,
         window: &mut Window,
@@ -113,6 +151,9 @@ impl PositionChoice {
             let (now, all) = (angle(at[axis], degrees), 0..=u32::from(degrees) * 1000);
             let field = cx.new(|cx| {
                 let mut field = NumberField::decimal(id, name, now, all, window, cx);
+                if let Some(label) = labels {
+                    field = field.aligned_to(label);
+                }
                 field.follow_mixed(is_mixed[axis], window, cx);
                 field
             });
@@ -130,6 +171,9 @@ impl PositionChoice {
             field
         });
         Self {
+            largest,
+            around,
+            is_narrow: labels.is_some(),
             at,
             is_moved: [false; 2],
             degrees,
@@ -171,8 +215,27 @@ impl PositionChoice {
         cx.notify();
     }
 
-    /// Also with a number that is being typed.
-    fn take(&mut self, cx: &mut App) {
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
+    }
+
+    /// Whether the pad itself has the keys, and not one of its fields.
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    /// Goes there without trying it.
+    pub fn set(&mut self, at: Turned, window: &mut Window, cx: &mut Context<Self>) {
+        self.at = at;
+        for (axis, degrees) in [self.degrees.0, self.degrees.1].into_iter().enumerate() {
+            self.fields[axis]
+                .update(cx, |field, cx| field.set(angle(at[axis], degrees), window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Where it points, also with a number that is being typed.
+    pub fn settled(&mut self, cx: &mut App) -> Turned {
         for (axis, degrees) in [self.degrees.0, self.degrees.1].into_iter().enumerate() {
             let typed = self.fields[axis].update(cx, |field, cx| field.take_typed(cx));
             if let Some(angle) = typed {
@@ -180,6 +243,11 @@ impl PositionChoice {
                 self.is_moved[axis] = true;
             }
         }
+        self.at
+    }
+
+    fn take(&mut self, cx: &mut App) {
+        self.settled(cx);
         // What is only looked at changes nothing.
         let chosen = self.moved();
         let tried = self.tried.clone();
@@ -221,7 +289,7 @@ impl Render for PositionChoice {
         let [x, y] = self.at.map(|at| f32::from(at) / 65535.0);
         // The fields and buttons need their room in a low window, too.
         let high = window.viewport_size().height / window.rem_size();
-        let size = (high * 0.9 - AROUND).clamp(SMALLEST_PAD, PAD);
+        let size = (high * 0.9 - self.around).clamp(SMALLEST_PAD, self.largest);
         let line = || div().absolute().bg(look.line);
         let dot = div()
             .absolute()
@@ -267,11 +335,13 @@ impl Render for PositionChoice {
                 }
             }));
         // The dot is half outside at the edges.
-        v_flex()
-            .gap_4()
-            .items_center()
-            .child(div().p_2().child(pad))
-            .child(h_flex().gap_4().children(self.fields.iter().cloned()))
+        v_flex().gap_4().items_center().child(div().p_2().child(pad)).child(
+            match self.is_narrow {
+                true => v_flex().w_full().gap_2(),
+                false => h_flex().gap_4(),
+            }
+            .children(self.fields.iter().cloned()),
+        )
     }
 }
 
@@ -287,7 +357,7 @@ pub fn try_positions(
 ) {
     let show: Tried = Rc::new(show);
     let tried = show.clone();
-    let choice = cx.new(|cx| PositionChoice::new(start, tried, window, cx));
+    let choice = cx.new(|cx| PositionChoice::new((PAD, AROUND, None), start, tried, window, cx));
     let taken = choice.clone();
     let take = move |_: &mut Window, cx: &mut App| {
         taken.update(cx, |choice, cx| choice.take(cx));

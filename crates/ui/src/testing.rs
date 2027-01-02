@@ -20,7 +20,7 @@ use qlcrs_core::{
 use qlcrs_engine::{Engine, Server, serve};
 use qlcrs_language::{ENGLISH, speak};
 use qlcrs_online::Repository;
-use qlcrs_qlc::{Library, read_layout};
+use qlcrs_qlc::{Library, read_layout, read_look};
 
 use crate::app::App;
 use crate::arguments::{self, Options};
@@ -151,6 +151,8 @@ fn library(socket: &str) -> Library {
     let layout = r#"{"profile": "Maker Pads", "size": [50, 50], "controls": [
         {"first": 7, "at": [25, 25], "shape": "round", "size": [20, 20]}]}"#;
     library.add_layout(read_layout(layout).unwrap());
+    let look = r#"{"maker": "Maker", "model": "Spot", "case": [{"box": [200, 200, 100]}]}"#;
+    library.add_look(read_look(look).unwrap());
     library.add_midi_template("Session mode".into(), vec![0xf0, 1, 0xf7]);
     library.keep_own_in(own_library(socket));
     for name in ["Rows", "Stripes"] {

@@ -268,6 +268,8 @@ It keeps the fixture types as they were, so a show still means the same channels
 takes the types of its library. To do the same in QLCrs, save the show in QLC+ and delete the file beside it.
 It also keeps what QLC+ 4 forgets about the places of fixtures on the stage when it saves: the third coordinate, two
 of the three rotations, the fixed zoom and the lock.
+On a flat plan, the third coordinate is the height here if it is not 0, and choosing the view from above keeps it. QLC+ 5
+puts every fixture at a height of 1 m then, because a plan of QLC+ 4 has no height.
 QLC+ has one whole number of beats per minute for a show and one for the project. The file keeps the exact tempo, where
 the beats start, and every change of tempo, and the texts above a timeline. What somebody changes in QLC+ counts more than the file,
 and opening the show says what was lost that way.

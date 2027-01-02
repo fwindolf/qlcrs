@@ -17,6 +17,11 @@ fn with_channels_groups(ids: &[u32]) -> Function {
     function(FunctionKind::Scene(Scene { channels_groups, ..Scene::default() }))
 }
 
+fn look(width: f32) -> FixtureLook {
+    let case = format!(r#"{{"maker": "M", "model": "L", "case": [{{"box": [{width}, 9, 9]}}]}}"#);
+    serde_json::from_str(&case).unwrap()
+}
+
 fn pad_layout(width: f32) -> ControllerLayout {
     let pad = ControlGrid {
         first: 0,
@@ -69,6 +74,9 @@ fn every_edit_can_be_undone_and_repeated() {
         vec![Command::PutLayout(Arc::new(pad_layout(20.0)))],
         vec![Command::PutLayout(Arc::new(pad_layout(30.0)))],
         vec![Command::RemoveLayout("Maker Pads".into())],
+        vec![Command::PutLook(Arc::new(look(20.0)))],
+        vec![Command::PutLook(Arc::new(look(30.0)))],
+        vec![Command::RemoveLook(look(30.0).key())],
         vec![Command::RemoveProfile(" ".into())],
         vec![Command::SetConsoleSize(ConsoleSize { width: 800, height: 600 })],
         vec![Command::SetStagePlan(StagePlan { size: [9, 9, 9], ..StagePlan::default() })],

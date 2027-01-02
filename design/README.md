@@ -46,6 +46,7 @@ The app has two looks, and the button beside the one for light and dark switches
 - The console has thin borders around buttons that are off. One that is on is filled with `live-soft` if it has no colour of its own, and a large one has a small play icon. Frames and widgets other than buttons are cards without a line around them. Blackout, stop and flash are black or white, whichever can be read on the colour of the button, and the sign for flash is smaller on small buttons.
 - The track of a slider on the console takes the colour of the text where the user chose a background. In classic it is grey and blue on any colour, as in QLC+ 4.
 - Panels and cards of the UI kit have a shadow.
+- The monitor window has a 3D view. Classic stays as QLC+ 4, which has none.
 - Controllers are drawn from their layouts, and the feedback of a key only offers what the key can show. `shows_layouts` in `shared/controller.rs` is the one place that decides this.
 - Each icon has one quiet colour for what it is about, or a few. None of them is `live` or `edit`.
 

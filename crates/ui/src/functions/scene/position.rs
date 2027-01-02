@@ -1,43 +1,14 @@
 //! Points the heads of a scene somewhere.
 
 use gpui_kit::*;
-use qlcrs_core::{FixtureId, Head, Show};
+use qlcrs_core::{FixtureId, Show};
 use qlcrs_language::tr;
 
 use super::channels::Channel;
 use super::{Fader, SceneEditor};
 use crate::icons::QlcIcon;
 use crate::shared::parts::tool;
-use crate::shared::position_dialog::{Moved, Start, Turned, degrees, try_positions};
-
-/// The heads of a fixture that can turn.
-pub(super) fn heads(show: &Show, id: FixtureId) -> Vec<Head> {
-    let Some(fixture) = show.fixtures.get(&id) else { return Vec::new() };
-    let Some(definition) = show.definitions.get(&fixture.def) else { return Vec::new() };
-    let heads = (0..).map_while(|head| definition.head(&fixture.mode, head));
-    heads.filter(|head| head.pan.or(head.tilt).is_some()).collect()
-}
-
-/// The coarse and the fine channel of pan and tilt.
-fn axes(head: &Head) -> [(Option<u16>, Option<u16>); 2] {
-    [(head.pan, head.pan_fine), (head.tilt, head.tilt_fine)]
-}
-
-/// The values that point all heads of these fixtures there, on the axes that are given.
-pub(super) fn aimed(show: &Show, fixtures: &[FixtureId], at: Moved) -> Vec<(Channel, u8)> {
-    let mut values = Vec::new();
-    for &id in fixtures {
-        for head in heads(show, id) {
-            for ((coarse, fine), at) in axes(&head).into_iter().zip(at) {
-                let (Some(coarse), Some(at)) = (coarse, at) else { continue };
-                let [high, low] = at.to_be_bytes();
-                values.push(((id, coarse), high));
-                values.extend(fine.map(|fine| ((id, fine), low)));
-            }
-        }
-    }
-    values
-}
+use crate::shared::position_dialog::{Start, Turned, aimed, axes, degrees, heads, try_positions};
 
 /// Where the first head points that has each axis, and whether others point elsewhere.
 pub(super) fn now(

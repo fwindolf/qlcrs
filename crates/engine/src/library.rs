@@ -179,6 +179,7 @@ fn list(library: &Library) -> LibraryList {
         scripts: library.scripts().cloned().collect(),
         profiles: profiles.collect(),
         layouts: library.layouts().cloned().collect(),
+        looks: library.looks().cloned().collect(),
         midi_templates: library.midi_templates().cloned().collect(),
     }
 }
@@ -199,6 +200,7 @@ pub fn item(library: &Library, key: &LibraryKey) -> Result<LibraryItem, String> 
             });
             (item, name)
         }
+        LibraryKey::Look(key) => (library.look(key).cloned().map(LibraryItem::Look), &key.0),
         LibraryKey::MidiTemplate(name) => {
             (library.midi_template(name).cloned().map(LibraryItem::MidiTemplate), name)
         }

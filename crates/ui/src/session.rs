@@ -94,6 +94,8 @@ pub struct Session {
     questions: BTreeMap<u64, Asker>,
     /// Who shows values on stage before they are saved, and which.
     preview: Option<(EntityId, Staged)>,
+    /// Only this view shows something on stage until it gives the stage back.
+    has_stage: Option<EntityId>,
     /// How editors light the heads that they point somewhere.
     pub head_light: HeadLight,
     /// Whether the editors of scenes show the fades, so that one scene after the other can get them.
@@ -224,6 +226,7 @@ impl Session {
             edits: BTreeMap::new(),
             questions: BTreeMap::new(),
             preview: None,
+            has_stage: None,
             head_light: HeadLight::default(),
             shows_fades: false,
             scene_tools: SceneTools::default(),
@@ -459,6 +462,9 @@ impl Session {
     /// Shows values on stage without an edit, instead of what another editor showed. `None` ends
     /// it, but only for the editor that shows something.
     pub fn preview(&mut self, by: EntityId, staged: Option<&Staged>, cx: &mut Context<Self>) {
+        if self.has_stage.is_some_and(|owner| owner != by) {
+            return;
+        }
         let shown = self.preview.as_ref();
         let is_done = match staged {
             Some(staged) => shown.is_some_and(|(owner, shown)| *owner == by && shown == staged),
@@ -469,6 +475,24 @@ impl Session {
             let staged = staged.filter(|_| !(self.is_for_spare() && self.operates()));
             self.preview = staged.map(|staged| (by, staged.clone()));
             self.ask(Request::Preview(staged.cloned()), cx);
+        }
+    }
+
+    /// Keeps the editors in other windows off the stage, for a view that needs all of it for a while.
+    pub fn take_stage(&mut self, by: EntityId) {
+        self.has_stage = Some(by);
+    }
+
+    pub fn has_stage(&self, view: EntityId) -> bool {
+        self.has_stage == Some(view)
+    }
+
+    /// The editors show what they have again.
+    pub fn give_stage_back(&mut self, by: EntityId, cx: &mut Context<Self>) {
+        if self.has_stage == Some(by) {
+            self.preview(by, None, cx);
+            self.has_stage = None;
+            cx.notify();
         }
     }
 
@@ -698,7 +722,7 @@ impl Session {
         if *current != before && current.is_some() {
             self.start_project();
         }
-        self.preview = None;
+        (self.preview, self.has_stage) = (None, None);
         self.head_light.is_on = false;
         self.tell_recovery();
         self.client = Some(client);
@@ -780,7 +804,7 @@ impl Session {
         self.saving = None;
         self.edits.clear();
         self.questions.clear();
-        self.preview = None;
+        (self.preview, self.has_stage) = (None, None);
         self.reopen = self.now().project.clone();
         self.mirror.now.live.active.clear();
         self.follow_spare();
@@ -839,7 +863,7 @@ impl Session {
                             ));
                         }
                         Event::Opened(_) => {
-                            self.preview = None;
+                            (self.preview, self.has_stage) = (None, None);
                             self.list_losses = None;
                             // After a lost engine it is the same project.
                             if !self.opens_again {

@@ -15,7 +15,8 @@ paths:
   and to the limits of a range that is being set, with their light only if "Light on" is ticked, unless "Move the heads
   on stage while trying out" is off. Ctrl and a click in the preview of an effect is a command for the stage, not a
   selection: it points the heads there in design mode only, with their light only if "Light on" is ticked, until
-  Escape, "End", a test or leaving the tab.
+  Escape, "End", a test or leaving the tab. "Find the place…" in the 3D view is a command for the stage, too: it lights
+  one head alone and points it, in design mode only, until "Hang it here", "Cancel" or another view.
 - A selection holds the ids of the show, not rows. It survives sorting, filtering and changes by other clients, and
   drops what no longer exists.
 - Dragging is a second way to do something that a menu or key does too, and both send the same command. The place

@@ -396,6 +396,12 @@ impl Original {
                 names.push(format!("the layout of {name}"));
             }
         }
+        let types: BTreeSet<_> = show.fixtures.values().map(|fixture| &fixture.def).collect();
+        for (key, look) in show.looks.iter().filter(|(key, _)| types.contains(key)) {
+            if again.looks.get(key).is_some_and(|other| other != look) {
+                names.push(format!("the look of {}, which is another one in the library", key.0));
+            }
+        }
         // The file only has the name of a script.
         for (name, source) in &show.scripts {
             if again.scripts.get(name).is_some_and(|other| other != source) {

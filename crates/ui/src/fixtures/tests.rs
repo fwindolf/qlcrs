@@ -255,6 +255,9 @@ fn several_fixtures_are_added_from_the_library(cx: &mut TestAppContext) {
     let [first, second] = &fixtures[fixtures.len() - 2..] else { panic!("two were added") };
     assert_eq!((first.name.as_str(), second.name.as_str()), ("Spot #1", "Spot #2"));
     assert_eq!((first.mode.as_str(), second.address), ("Small", first.address + 7));
+    screen.session.read_with(cx, |session, _| {
+        assert!(session.now().show.looks.contains_key(&first.def), "it looks as in the library");
+    });
     // The last one is selected.
     screen.settle(cx);
     assert!(is_there(&screen, "fixture-details", cx));

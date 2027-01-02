@@ -29,6 +29,7 @@ qlcrs-core.workspace = true
 qlcrs-language.workspace = true
 qlcrs-patterns.workspace = true
 qlcrs-script.workspace = true
+qlcrs-stage.workspace = true
 qlcrs-engine = { workspace = true, optional = true }
 qlcrs-online = { workspace = true, features = ["fake"], optional = true }
 qlcrs-qlc = { workspace = true, optional = true }

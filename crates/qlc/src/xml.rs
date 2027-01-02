@@ -15,6 +15,8 @@ pub enum Error {
     TooDeep,
     /// What is wrong in the layout of a controller.
     Layout(String),
+    /// What is wrong in the look of a fixture.
+    Look(String),
     /// The file could not be opened.
     File(String),
 }
@@ -41,6 +43,7 @@ impl fmt::Display for Error {
                 }
             }
             Self::Missing(what) => write!(f, "{what} is missing"),
+            Self::Look(problem) => write!(f, "{problem}"),
             Self::Layout(problems) => write!(f, "{problems}"),
             Self::File(error) => write!(f, "{error}"),
             Self::TooDeep => write!(f, "more than {MAX_DEPTH} elements are inside each other"),

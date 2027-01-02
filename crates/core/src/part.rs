@@ -42,6 +42,8 @@ pub enum Part {
     Profile(String),
     /// Of a controller, by the name of its profile.
     Layout(String),
+    /// Of a fixture type.
+    Look(DefKey),
     /// What no agent may change.
     Locks,
 }
@@ -72,6 +74,7 @@ impl fmt::Display for Part {
             Self::Universe(id) => write!(f, "universe {}", u32::from(*id) + 1),
             Self::MidiTemplate(name) => write!(f, "MIDI template {name}"),
             Self::Profile(name) => write!(f, "input profile {name}"),
+            Self::Look(DefKey(def)) => write!(f, "the look of {def}"),
             Self::Layout(name) => write!(f, "the layout of {name}"),
             Self::Locks => write!(f, "what is locked"),
         }
@@ -118,6 +121,8 @@ impl Command {
             Self::PutProfile(profile) => Part::Profile(profile.name()),
             Self::RemoveProfile(name) => Part::Profile(name.clone()),
             Self::PutLayout(layout) => Part::Layout(layout.profile.clone()),
+            Self::PutLook(look) => Part::Look(look.key()),
+            Self::RemoveLook(key) => Part::Look(key.clone()),
             Self::RemoveLayout(name) => Part::Layout(name.clone()),
             Self::SetLocks(_) => Part::Locks,
         })
@@ -148,6 +153,7 @@ impl Show {
             Part::MidiTemplate(name) => self.midi_templates.contains_key(name),
             Part::Profile(name) => self.profiles.contains_key(name),
             Part::Layout(name) => self.layouts.contains_key(name),
+            Part::Look(key) => self.looks.contains_key(key),
             Part::Stage
             | Part::Monitor
             | Part::Startup

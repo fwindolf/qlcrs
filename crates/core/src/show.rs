@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::duration;
 use crate::{
     Beats, ChannelDef, ChannelsGroup, ChannelsGroupId, Colour, Console, ConsoleSize,
-    ControllerLayout, CueStack, CueStackId, Efx, FixtureDef, FixtureGroup, GrandMaster, GroupId,
-    InputProfile, Level, Matrix, Merge, Modifier, Monitor, Palette, PaletteId, Place, Scope,
-    Script, SpareConsole, StagePlan, Timeline, Universe, Widget, WidgetId,
+    ControllerLayout, CueStack, CueStackId, Efx, FixtureDef, FixtureGroup, FixtureLook,
+    GrandMaster, GroupId, InputProfile, Level, Matrix, Merge, Modifier, Monitor, Palette,
+    PaletteId, Place, Scope, Script, SpareConsole, StagePlan, Timeline, Universe, Widget, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -609,6 +609,9 @@ pub struct Show {
     /// Where the controls of controllers are, by the names of their profiles. Each fits its profile.
     #[serde(default)]
     pub layouts: BTreeMap<String, Arc<ControllerLayout>>,
+    /// What the fixtures look like in the 3D view. Those without one look like others of their kind.
+    #[serde(default)]
+    pub looks: BTreeMap<DefKey, Arc<FixtureLook>>,
     #[serde(default)]
     pub console: Console,
     #[serde(default)]

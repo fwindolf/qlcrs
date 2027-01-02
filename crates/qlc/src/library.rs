@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
-use qlcrs_core::{ControllerLayout, DefKey, FixtureDef, InputProfile, Modifier};
+use qlcrs_core::{ControllerLayout, DefKey, FixtureDef, FixtureLook, InputProfile, Modifier};
 
 use crate::layout::SHIPPED;
-use crate::{Error, read_fixture, read_layout, read_midi_template, read_modifier, read_profile};
+use crate::{
+    Error, read_fixture, read_layout, read_look, read_midi_template, read_modifier, read_profile,
+};
 
 /// What the folder of the user has below it. Only Linux tells the letters apart.
 const OWN_FOLDERS: [&str; 5] = if cfg!(any(windows, target_os = "macos")) {
@@ -28,6 +30,9 @@ const OWN_PROFILES: &str =
 
 /// Behind the name of the `.qxi` file that the layout is for.
 const LAYOUT: &str = ".layout.json";
+
+/// Behind the name of the `.qxf` file that the look is for.
+const LOOK: &str = ".look.json";
 
 /// Below the folder of QLCrs, for definitions from the repository of QLC+.
 const LOADED: &str = "loaded";
@@ -124,6 +129,7 @@ pub struct Library {
     layouts: BTreeMap<String, Arc<ControllerLayout>>,
     /// The files of those that the user has here.
     own_layouts: BTreeMap<String, PathBuf>,
+    looks: BTreeMap<DefKey, Arc<FixtureLook>>,
 }
 
 /// The files of what the user can change, by its name.
@@ -250,6 +256,7 @@ impl Library {
         self.midi_templates.extend(own.midi_templates);
         self.profiles.extend(own.profiles);
         self.layouts.extend(own.layouts);
+        self.looks.extend(own.looks);
     }
 
     /// Whether this is a curve of the user, or a new one.
@@ -322,6 +329,9 @@ impl Library {
         let text = || Ok::<_, io::Error>(String::from_utf8_lossy(&fs::read(path)?).into_owned());
         if path.to_string_lossy().ends_with(LAYOUT) {
             return Ok(read_layout(&text()?).map(|layout| self.add_layout(layout)));
+        }
+        if path.to_string_lossy().ends_with(LOOK) {
+            return Ok(read_look(&text()?).map(|look| self.add_look(look)));
         }
         Ok(match path.extension().and_then(|extension| extension.to_str()) {
             Some("qxf") => read_fixture(&text()?).map(|def| {
@@ -461,6 +471,20 @@ impl Library {
     pub fn put_own_layout(&mut self, layout: Arc<ControllerLayout>, file: PathBuf) {
         self.own_layouts.insert(layout.profile.clone(), file);
         self.layouts.insert(layout.profile.clone(), layout);
+    }
+
+    pub fn add_look(&mut self, look: FixtureLook) {
+        self.looks.entry(look.key()).or_insert_with(|| Arc::new(look));
+    }
+
+    /// What a fixture type looks like, if anybody described it.
+    pub fn look(&self, key: &DefKey) -> Option<&Arc<FixtureLook>> {
+        self.looks.get(key)
+    }
+
+    /// Sorted by the fixture types.
+    pub fn looks(&self) -> impl Iterator<Item = &DefKey> {
+        self.looks.keys()
     }
 
     pub fn profile(&self, name: &str) -> Option<&Arc<InputProfile>> {

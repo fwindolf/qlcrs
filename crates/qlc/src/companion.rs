@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use qlcrs_core::{
-    BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, Function,
-    FunctionId, FunctionKind, InputProfile, Modifier, Part, Place, Scope, Show, SpareConsole,
-    TempoMap, Timeline,
+    BeatSource, Beats, Bpm, ControllerLayout, DefKey, Fixture, FixtureDef, FixtureId, FixtureLook,
+    Function, FunctionId, FunctionKind, InputProfile, Modifier, Part, Place, Scope, Show,
+    SpareConsole, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +19,7 @@ use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_pro
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -40,6 +40,8 @@ pub struct Companion {
     pub profiles: Vec<Arc<InputProfile>>,
     /// Where the controls of their controllers are.
     layouts: Vec<Arc<ControllerLayout>>,
+    /// What the fixtures look like in the 3D view.
+    looks: Vec<Arc<FixtureLook>>,
     /// What QLC+ 4 forgets about places when it saves, if there is anything.
     places: Vec<PlaceRest>,
     /// The tempos of timelines that are more than a whole number of beats per minute.
@@ -144,6 +146,8 @@ struct File {
     #[serde(default)]
     layouts: Vec<Arc<ControllerLayout>>,
     #[serde(default)]
+    looks: Vec<Arc<FixtureLook>>,
+    #[serde(default)]
     places: Vec<PlaceRest>,
     #[serde(default)]
     tempos: Vec<TempoRest>,
@@ -205,6 +209,8 @@ impl Companion {
         let layouts = profiles.iter().filter_map(|name| show.layouts.get(*name));
         // What comes with QLCrs stays out, so that the show gets its next version, too.
         let layouts = layouts.filter(|layout| !SHIPPED.contains(layout)).cloned().collect();
+        let types = show.fixtures.values().map(|fixture| &fixture.def).collect::<BTreeSet<_>>();
+        let looks = types.into_iter().filter_map(|key| show.looks.get(key).cloned()).collect();
         let profiles = profiles.into_iter().filter_map(|name| show.profiles.get(name).cloned());
         let (modifiers, profiles) = (modifiers.collect(), profiles.collect());
         let locks = show.locks.iter().map(|lock| match lock {
@@ -218,6 +224,7 @@ impl Companion {
             modifiers,
             profiles,
             layouts,
+            looks,
             places,
             tempos,
             notes,
@@ -293,6 +300,7 @@ impl Companion {
             profiles: _,
             // QLC+ has no use for them.
             layouts: _,
+            looks: _,
             places,
             tempos,
             notes,
@@ -424,6 +432,14 @@ impl Companion {
         misfits
     }
 
+    /// Gives fixtures the looks that the library does not have. That of the library counts more, because it
+    /// describes the fixture and not the show. Damaged ones are left out.
+    pub(crate) fn complete_looks(&self, show: &mut Show) {
+        for look in self.looks.iter().filter(|look| look.check().is_ok()) {
+            show.looks.entry(look.key()).or_insert_with(|| look.clone());
+        }
+    }
+
     /// Where the companion of a project is.
     pub fn path(project: &Path) -> PathBuf {
         let mut path = OsString::from(project);
@@ -445,6 +461,7 @@ impl Companion {
         let mut companion = Self {
             modifiers: file.modifiers,
             layouts: file.layouts,
+            looks: file.looks,
             places: file.places,
             tempos: file.tempos,
             notes: file.notes,
@@ -477,6 +494,7 @@ impl Companion {
             modifiers: self.modifiers.clone(),
             profiles: self.profiles.iter().map(|profile| write_profile(profile)).collect(),
             layouts: self.layouts.clone(),
+            looks: self.looks.clone(),
             places: self.places.clone(),
             tempos: self.tempos.clone(),
             notes: self.notes.clone(),
@@ -495,6 +513,7 @@ impl Companion {
             && self.modifiers.is_empty()
             && self.profiles.is_empty()
             && self.layouts.is_empty()
+            && self.looks.is_empty()
             && self.places.is_empty()
             && self.tempos.is_empty()
             && self.notes.is_empty()

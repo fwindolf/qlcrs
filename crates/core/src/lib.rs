@@ -25,6 +25,7 @@ mod history;
 mod java_script;
 mod join;
 mod layout;
+mod look;
 mod matrix;
 mod matrix_widget;
 mod meaning;
@@ -90,6 +91,7 @@ pub use layout::{
     ControlGrid, ControlShape, ControllerCase, ControllerLayout, DeadPart, KeyLight, LayoutProblem,
     LayoutProblems, Paint, PlacedControl, PrintedText, TextSide, TextWeight,
 };
+pub use look::{FixtureLook, LookLenses, LookPart};
 pub use matrix::{
     Matrix, MatrixDrives, MatrixPicture, MatrixPreview, MatrixText, NoSteps, Pattern, PatternRef,
     PatternSource, PictureMotion, Pixels, TextMotion, inks, matrix_steps,
