@@ -6,8 +6,8 @@ use std::sync::Arc;
 use qlcrs_core::{
     BeatSource, Beats, Bpm, CentralColour, CentralColourId, ControllerLayout, DefKey, Fixture,
     FixtureDef, FixtureId, FixtureLook, Followers, Function, FunctionId, FunctionKind,
-    InputProfile, Modifier, Note, NoteTrack, Part, Place, RoomScan, Scope, SelectionGroup, Show,
-    SpareConsole, TempoMap, Timeline,
+    InputProfile, MOST_SURFACES, Modifier, Note, NoteTrack, Part, Place, RoomScan, Scope,
+    SelectionGroup, Show, SpareConsole, Surface, TempoMap, Timeline,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +20,7 @@ use crate::{Error, Library, read_fixture, read_profile, write_fixture, write_pro
 
 /// Goes up with everything that is added, so that an older QLCrs does not overwrite what it does
 /// not know.
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 
 /// The name of the processing instruction that holds it in a project.
 const INSIDE: &str = "qlcrs";
@@ -45,6 +45,8 @@ pub struct Companion {
     looks: Vec<Arc<FixtureLook>>,
     /// See [`Show::scan`].
     pub(crate) scan: Option<RoomScan>,
+    /// See [`Show::surfaces`].
+    surfaces: BTreeMap<String, Surface>,
     /// What QLC+ 4 forgets about places when it saves, if there is anything.
     places: Vec<PlaceRest>,
     /// The tempos of timelines that are more than a whole number of beats per minute.
@@ -241,6 +243,8 @@ struct File {
     looks: Vec<Arc<FixtureLook>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scan: Option<RoomScan>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    surfaces: BTreeMap<String, Surface>,
     #[serde(default)]
     places: Vec<PlaceRest>,
     #[serde(default)]
@@ -346,6 +350,7 @@ impl Companion {
             layouts,
             looks,
             scan: show.scan.clone(),
+            surfaces: show.surfaces.clone(),
             places,
             tempos,
             notes,
@@ -426,6 +431,7 @@ impl Companion {
             layouts: _,
             looks: _,
             scan,
+            surfaces,
             places,
             tempos,
             notes,
@@ -451,6 +457,7 @@ impl Companion {
         places
             .into_iter()
             .chain(scan.iter().map(|_| SCAN.to_owned()))
+            .chain((!surfaces.is_empty()).then(|| SURFACES.to_owned()))
             .chain(tempos)
             .chain(notes)
             .chain(step_colours)
@@ -649,6 +656,19 @@ impl Companion {
         show.scan.is_some() == self.scan.is_some()
     }
 
+    /// Puts the surfaces into the scanned room again. Returns the names of those that are damaged,
+    /// too many or have no room.
+    pub(crate) fn complete_surfaces(&self, show: &mut Show) -> Vec<String> {
+        let mut left = MOST_SURFACES;
+        let (fine, damaged) = self.surfaces.clone().into_iter().partition(|(name, it)| {
+            let is_fine = show.scan.is_some() && !name.is_empty() && it.is_valid() && left > 0;
+            left -= usize::from(is_fine);
+            is_fine
+        });
+        show.surfaces = fine;
+        BTreeMap::into_keys(damaged).collect()
+    }
+
     /// Gives fixtures the looks that the library does not have. That of the library counts more, because it
     /// describes the fixture and not the show. Damaged ones are left out.
     pub(crate) fn complete_looks(&self, show: &mut Show) {
@@ -680,6 +700,7 @@ impl Companion {
             layouts: file.layouts,
             looks: file.looks,
             scan: file.scan,
+            surfaces: file.surfaces,
             places: file.places,
             tempos: file.tempos,
             notes: file.notes,
@@ -723,6 +744,7 @@ impl Companion {
             layouts: self.layouts.clone(),
             looks: self.looks.clone(),
             scan: self.scan.clone(),
+            surfaces: self.surfaces.clone(),
             places: self.places.clone(),
             tempos: self.tempos.clone(),
             notes: self.notes.clone(),
@@ -746,6 +768,7 @@ impl Companion {
             && self.layouts.is_empty()
             && self.looks.is_empty()
             && self.scan.is_none()
+            && self.surfaces.is_empty()
             && self.places.is_empty()
             && self.tempos.is_empty()
             && self.notes.is_empty()
@@ -766,6 +789,8 @@ const COLOURS: &str = "the central colors";
 const SPARE: &str = "the second console";
 
 const SCAN: &str = "the scan of the room";
+
+const SURFACES: &str = "the surfaces of the room";
 
 const LOCKS: &str = "what is locked";
 

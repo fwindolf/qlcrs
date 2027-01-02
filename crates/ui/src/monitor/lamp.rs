@@ -1,16 +1,11 @@
 //! What can be seen of a fixture: its light, and where its heads point.
 
-use std::collections::BTreeSet;
-
 use qlcrs_core::{ChannelDef, ChannelGroup, Fixture, Show, Shows};
 
-use qlcrs_stage::{Model, Usual, body_size, told_size};
+use qlcrs_stage::{Model, Moves, Points, body_size, model_of, ranges, told_size};
 
 use crate::shared::look::{DARK_KINDS, HeadLight, Light};
 
-/// What QLC+ assumes if the fixture type does not say it, in degrees.
-const PAN: f32 = 360.0;
-const TILT: f32 = 270.0;
 const BEAM: (f32, f32) = (10.0, 30.0);
 /// Lamps that do not move mostly light an area.
 const FLOOD: (f32, f32) = (25.0, 25.0);
@@ -29,14 +24,6 @@ pub struct Lamp {
     /// The narrowest and the widest beam in degrees.
     beam: (f32, f32),
     zoom: Option<Zoom>,
-}
-
-/// How a fixture turns its light.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Moves {
-    Not,
-    Head,
-    Mirror,
 }
 
 struct Zoom {
@@ -69,13 +56,6 @@ struct Turn {
     degrees: f32,
 }
 
-/// Where a head points, in degrees from the middle, and how far it can turn in all.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Points {
-    pub at: f32,
-    pub of: f32,
-}
-
 /// A head with the values that go out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seen {
@@ -99,8 +79,9 @@ impl Lamp {
             let others = of_heads.iter().enumerate().filter(|(it, _)| *it != usize::from(index));
             let others: Vec<u16> = others.flat_map(|(_, channels)| channels).copied().collect();
             let own = (0..).zip(&channels).filter(|(at, _)| !others.contains(at));
-            let turn = |channel: Option<u16>, fine, degrees: Option<u16>, usual| {
-                let degrees = degrees.filter(|degrees| *degrees > 0).map_or(usual, f32::from);
+            let [pan, tilt] =
+                ranges(physical.map(|it| it.pan_degrees), physical.map(|it| it.tilt_degrees));
+            let turn = |channel: Option<u16>, fine, degrees| {
                 channel.map(|channel| Turn { channel, fine, degrees })
             };
             let light = HeadLight::new(&head);
@@ -112,45 +93,14 @@ impl Lamp {
                     .collect(),
                 light,
                 shutters: own.filter_map(|(at, it)| Some((at, gates(it)?))).collect(),
-                pan: turn(head.pan, head.pan_fine, physical.map(|it| it.pan_degrees), PAN),
-                tilt: turn(head.tilt, head.tilt_fine, physical.map(|it| it.tilt_degrees), TILT),
+                pan: turn(head.pan, head.pan_fine, pan),
+                tilt: turn(head.tilt, head.tilt_fine, tilt),
             })
         };
         let heads: Vec<Head> = (0..u16::MAX).map_while(head).collect();
-        let moves = match def.map(|def| def.kind.as_str()) {
-            Some("Scanner") => Moves::Mirror,
-            _ if heads.iter().any(|head| head.pan.is_some() || head.tilt.is_some()) => Moves::Head,
-            _ => Moves::Not,
-        };
-        let kind = def.map_or("", |def| def.kind.as_str());
+        let shining = heads.iter().filter(|head| head.shines).count();
+        let (moves, model) = model_of(show, fixture, shining);
         let body_size = body_size(def.map(|def| &**def), &fixture.mode);
-        let [width, height, depth] = body_size;
-        let number = heads.iter().filter(|head| head.shines).count();
-        let own = physical.and_then(|it| it.layout).map(|(columns, rows)| [columns, rows]);
-        let own =
-            own.filter(|[columns, rows]| usize::from(*columns) * usize::from(*rows) == number);
-        let heads_of_model = match number {
-            0 => [0; 2],
-            _ => own.unwrap_or_else(|| {
-                let front = if moves == Moves::Not { [width, height] } else { [width, depth] };
-                // Lenses that are left over at the end stay dark.
-                layout(number, front).map(|side| side as u16)
-            }),
-        };
-        let tilts = heads.iter().filter_map(|head| Some(head.tilt.as_ref()?.channel));
-        let tilts: BTreeSet<_> = tilts.collect();
-        let is_apart = number > 1 && tilts.len() == number;
-        let look = Usual {
-            kind,
-            size: body_size,
-            turns: moves == Moves::Head,
-            is_apart,
-            heads: heads_of_model,
-        };
-        let model = match show.looks.get(&fixture.def) {
-            Some(look) => Model::new(look, heads.len()),
-            None => Model::new(&look.look(), heads.len()),
-        };
         let usual = if moves == Moves::Not { FLOOD } else { BEAM };
         let beam = physical.map_or((0.0, 0.0), |it| it.beam_degrees);
         let angle = |degrees: f64, usual| if degrees > 0.0 { degrees as f32 } else { usual };
@@ -193,10 +143,7 @@ impl Lamp {
     /// Where its first head points with pan and tilt at these 16-bit values, without light.
     pub fn turned(&self, [pan, tilt]: [u16; 2]) -> Option<Seen> {
         let head = self.heads.first()?;
-        let points = |turn: &Turn, at: u16| {
-            let at = f32::from(at) / 65536.0 * turn.degrees - turn.degrees / 2.0;
-            Points { at, of: turn.degrees }
-        };
+        let points = |turn: &Turn, at: u16| Points::new(f32::from(at) / 65536.0, turn.degrees);
         Some(Seen {
             light: [0.0; 3],
             strobes: false,
@@ -245,8 +192,7 @@ impl Head {
         let points = |turn: Turn| {
             let fine = turn.fine.map_or(0.0, |fine| f32::from(value(fine)) / 256.0);
             let part = (f32::from(value(turn.channel)) + fine) / 256.0;
-            let at = part * turn.degrees - turn.degrees / 2.0;
-            Points { at, of: turn.degrees }
+            Points::new(part, turn.degrees)
         };
         Seen {
             light: if is_closed { [0.0; 3] } else { light },
@@ -310,22 +256,6 @@ fn gates(channel: &ChannelDef) -> Option<Vec<Gate>> {
 pub fn parts(colour: u32) -> Light {
     let [_, rgb @ ..] = colour.to_be_bytes();
     rgb.map(|part| f32::from(part) / 255.0)
-}
-
-/// Columns and rows of the heads in a fixture of this size, so that they are as large as they can be.
-pub fn layout(heads: usize, [width, height]: [f32; 2]) -> [usize; 2] {
-    let heads = heads.max(1);
-    let side = (width * height / heads as f32).sqrt().max(f32::EPSILON);
-    let [mut columns, mut rows] = [width, height].map(|it| (it / side + 0.5) as usize);
-    if rows <= 1 {
-        columns = heads;
-    }
-    if columns <= 1 {
-        rows = heads;
-    }
-    let columns = columns.clamp(1, heads);
-    // QLC+ leaves heads out that do not fit.
-    [columns, rows.max(heads.div_ceil(columns))]
 }
 
 #[cfg(test)]
@@ -501,17 +431,5 @@ mod tests {
         let now = seen(&lamp, &[128, 0], None);
         assert_eq!(now.pan, Some(Points { at: 0.0, of: 540.0 }));
         assert_eq!(now.tilt, Some(Points { at: -135.0, of: 270.0 }));
-    }
-
-    #[test]
-    fn every_head_has_a_cell() {
-        assert_eq!(layout(1, [300.0, 300.0]), [1, 1]);
-        assert_eq!(layout(8, [1000.0, 60.0]), [8, 1]);
-        assert_eq!(layout(8, [60.0, 1000.0]), [1, 8]);
-        assert_eq!(layout(16, [500.0, 500.0]), [4, 4]);
-        for heads in 1..40 {
-            let [columns, rows] = layout(heads, [500.0, 300.0]);
-            assert!(columns * rows >= heads);
-        }
     }
 }

@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext as _, Bounds, ElementId, TestAppContext, point, px, size};
+use gpui_kit::{AppContext as _, Bounds, ElementId, Entity, TestAppContext, point, px, size};
 use qlcrs_core::{
     ChannelDef, ChannelGroup, Command, DefKey, Fixture, FixtureDef, FixtureId, FixtureMode,
     Function, FunctionId, FunctionKind, History, LiveAction, Look, Palette, PaletteId, Physical,
-    Place, RoomScan, Scene, Show, StagePlan, StageView,
+    Place, RoomScan, Scene, Show, StagePlan, StageView, Surface,
 };
-use qlcrs_stage::{Fit, Vector};
+use qlcrs_stage::{Fit, Pose, Vector, aim, corner, pivot};
 
 use super::Space;
 use super::rig::rig;
@@ -132,10 +132,60 @@ fn beams_go_where_palettes_of_qlc_aim() {
             // QLC+ 5 cannot tilt further than half of the range, and these are all nearer.
             let off = way.dot(wanted.unit()).min(1.0).acos().to_degrees();
             assert!(off < 0.1, "{off} degrees off with {place:?} to {target:?}");
+            // Aiming finds a way there, too, from where the lamp hangs.
+            let found = aim(&show, LAMP, 0, [0.5; 2], target.into());
+            let found = found.expect("it turns there").map(|part| (part * 65535.0) as u16);
+            let light = super::rig::way_of_light(&place, lamp.moves, &lamp.turned(found).unwrap());
+            let size = super::rig::size(&lamp);
+            let middle = corner(plan, &place, size) + size * 0.5;
+            let from = middle + Pose::of(&place).turn(pivot(&lamp.model, size.y));
+            assert!((light - (Vector::from(target) - from).unit()).length() < 0.002);
             let beams = rig(plan, &place, &lamp, &seen, 10.0, Vector::default()).beams;
             assert!(beams.iter().all(|beam| beam.light == [0.0; 3]));
         }
     }
+}
+
+/// Each head of a bar is beside the middle, and pan takes it along.
+#[test]
+fn every_head_of_a_bar_is_aimed_from_where_it_is() {
+    let (mut def, fixture) = moving_head();
+    let channel = |group| ChannelDef { group, ..ChannelDef::default() };
+    def.channels = [ChannelGroup::Pan]
+        .into_iter()
+        .chain([ChannelGroup::Tilt; 3])
+        .chain([ChannelGroup::Intensity; 3])
+        .map(channel)
+        .collect();
+    def.modes[0].channels = (0..7).collect();
+    def.modes[0].heads = vec![vec![1, 4], vec![2, 5], vec![3, 6]];
+    def.physical.width_mm = 1000;
+    let place = Place {
+        position: [2000.0, 4000.0, 1000.0],
+        rotation: [0.0, 20.0, 0.0],
+        ..Place::default()
+    };
+    let mut show = Show::default();
+    let commands = [
+        Command::PutDefinition(Arc::new(def)),
+        Command::PutFixture(LAMP, fixture),
+        Command::SetStagePlan(StagePlan { view: StageView::Top, ..StagePlan::default() }),
+        Command::PutPlaces(LAMP, vec![place.clone()]),
+    ];
+    show.apply(&commands).unwrap();
+    let lamp = Lamp::new(&show, &show.fixtures[&LAMP]);
+    let target = Vector::from([3.5, 0.0, 4.0]);
+    for head in 0..3_u16 {
+        let found = aim(&show, LAMP, head, [0.5; 2], target).expect("it turns there");
+        let [pan, tilt] = found.map(|part| (part * 65535.0) as u16);
+        let turned = lamp.turned([pan, tilt]).unwrap();
+        let beams = rig(&show.stage, &place, &lamp, &vec![turned; 3], 9.0, Vector::default()).beams;
+        let beam = &beams[usize::from(head)];
+        let way = (target - beam.from).unit();
+        assert!((beam.way - way).length() < 0.005, "head {head}: {:?} {way:?}", beam.way);
+    }
+    let at = |head| aim(&show, LAMP, head, [0.5; 2], target).unwrap();
+    assert!((at(0)[0] - at(2)[0]).abs() > 0.01, "they are not at the same place");
 }
 
 /// Only the modern look offers it.
@@ -504,11 +554,8 @@ fn a_scanned_room_is_opened_and_fitted_to_the_stage(cx: &mut TestAppContext) {
     std::fs::remove_file(path).unwrap();
 }
 
-/// While the camera moves the room is only sketched, and the light must not wait for more.
-#[gpui_kit::test]
-fn the_room_is_drawn_in_full_when_the_camera_stands_still(cx: &mut TestAppContext) {
-    let (_, monitor) = staged("space-fine", cx);
-    let path = write_room("fine");
+/// A view of the same show, to look at what it draws.
+fn other_space(monitor: &Screen, cx: &mut TestAppContext) -> Entity<Space> {
     let session = monitor.session.clone();
     let space = cx.update_window(monitor.window, |_, window, cx| {
         let space = cx.new(|cx| Space::new(session, window, cx));
@@ -518,7 +565,15 @@ fn the_room_is_drawn_in_full_when_the_camera_stands_still(cx: &mut TestAppContex
         });
         space
     });
-    let space = space.unwrap();
+    space.unwrap()
+}
+
+/// While the camera moves the room is only sketched, and the light must not wait for more.
+#[gpui_kit::test]
+fn the_room_is_drawn_in_full_when_the_camera_stands_still(cx: &mut TestAppContext) {
+    let (_, monitor) = staged("space-fine", cx);
+    let path = write_room("fine");
+    let space = other_space(&monitor, cx);
     let turn = [1.0, 0.0, 0.0, 0.0];
     let file = path.display().to_string();
     let scan = RoomScan { file, scale: 2.0, turn, at: [0.0; 3] };
@@ -559,6 +614,18 @@ fn a_scan_that_is_missing_or_damaged_says_so(cx: &mut TestAppContext) {
         session.edit("Scan".into(), vec![Command::SetScan(Some(gone))], cx);
     });
     assert!(is_there(&monitor, "space-no-scan", cx));
+    let wall = Surface { corners: vec![[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]] };
+    monitor.session.update(cx, |session, cx| {
+        session.edit(
+            "Wall".into(),
+            vec![Command::PutSurface {
+                name: "wall".into(),
+                scan: "gone.ply".into(),
+                surface: wall,
+            }],
+            cx,
+        );
+    });
     // Somebody finds it in another folder. It is still the same room.
     let path = write_room("found");
     let chosen = path.clone();
@@ -568,11 +635,70 @@ fn a_scan_that_is_missing_or_damaged_says_so(cx: &mut TestAppContext) {
     let found = scan(&monitor, cx).unwrap();
     assert_eq!((found.scale, found.at), (before.scale, before.at));
     assert!(found.file != before.file && !is_there(&monitor, "fit-title", cx));
+    assert!(is_there(&monitor, "surface wall", cx));
     assert!(!is_there(&monitor, "space-no-scan", cx) && is_there(&monitor, "scan-fit", cx));
     monitor.press(&["main-z"], cx);
     monitor.settle(cx);
     std::fs::remove_file(path).unwrap();
     assert!(!is_there(&monitor, "scan-fit", cx) && is_there(&monitor, lamp(FRONT), cx));
+}
+
+#[gpui_kit::test]
+fn surfaces_of_the_room_are_shown_and_removed(cx: &mut TestAppContext) {
+    let (_, monitor) = staged("space-surfaces", cx);
+    open_space(&monitor, cx);
+    let path = write_room("surfaces");
+    let file = path.to_string_lossy().into_owned();
+    let room =
+        RoomScan { file: file.clone(), scale: 2.0, turn: [1.0, 0.0, 0.0, 0.0], at: [0.0; 3] };
+    let wall =
+        |far: f32| Surface { corners: vec![[0.0, 0.0, far], [1.0, 0.0, far], [1.0, 1.0, far]] };
+    monitor.session.update(cx, |session, cx| {
+        let walls = [("back", 0.0), ("front", 1.0)];
+        let walls = walls.map(|(name, far)| Command::PutSurface {
+            name: name.into(),
+            scan: file.clone(),
+            surface: wall(far),
+        });
+        let commands = [Command::SetScan(Some(room))].into_iter().chain(walls);
+        session.edit("Room".into(), commands.collect(), cx);
+    });
+    cx.run_until_parked();
+    let space = other_space(&monitor, cx);
+    let drawn = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        space.read_with(cx, |space, _| space.wanted.as_ref().unwrap().scene.walls.len())
+    };
+    assert_eq!(drawn(cx), 2);
+    monitor.click("surfaces-show", cx);
+    monitor.click("surface-remove back", cx);
+    assert!(!is_there(&monitor, "surface back", cx) && is_there(&monitor, "surface front", cx));
+    assert_eq!(drawn(cx), 1);
+    monitor.press(&["main-z"], cx);
+    monitor.settle(cx);
+    assert!(is_there(&monitor, "surface back", cx));
+    assert_eq!(drawn(cx), 2);
+    // Nobody could hide the outlines during a show.
+    space.update(cx, |space, _| {
+        space.scanned.has_edges = true;
+        space.scanned.marked = Some("front".into());
+        let (_, has_edges, marked) = space.walls();
+        assert_eq!((has_edges, marked), (true, Some(1)));
+        space.is_operating = true;
+        let (walls, has_edges, marked) = space.walls();
+        assert_eq!((walls.len(), has_edges, marked), (2, false, None));
+    });
+    // Another room comes without them, and says so.
+    let other = write_room("other-room");
+    let chosen = other.clone();
+    monitor.click("scan-replace", cx);
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    cx.run_until_parked();
+    monitor.settle(cx);
+    assert!(monitor.session.read_with(cx, |session, _| session.ahead().surfaces.is_empty()));
+    assert!(is_there(&monitor, "told", cx));
+    std::fs::remove_file(other).unwrap();
+    std::fs::remove_file(path).unwrap();
 }
 
 #[gpui_kit::test]

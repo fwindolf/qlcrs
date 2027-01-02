@@ -9,7 +9,7 @@ use crate::{
     Console, ConsoleSize, ControllerLayout, CueStack, CueStackId, Efx, FixtureDef, FixtureGroup,
     FixtureLook, Followers, GrandMaster, GroupId, InputProfile, Level, Matrix, Merge, Modifier,
     Monitor, Palette, PaletteId, Place, RoomScan, Scope, Script, SelectionGroup, SpareConsole,
-    StagePlan, Timeline, Universe, Widget, WidgetId,
+    StagePlan, Surface, Timeline, Universe, Widget, WidgetId,
 };
 
 pub const UNIVERSE_SIZE: usize = 512;
@@ -650,6 +650,9 @@ pub struct Show {
     /// The room around the stage. Without one, nobody knows what it looks like.
     #[serde(default)]
     pub scan: Option<RoomScan>,
+    /// Where light ends in the scanned room, by name.
+    #[serde(default)]
+    pub surfaces: BTreeMap<String, Surface>,
     #[serde(default)]
     pub monitor: Monitor,
     /// In the order of heads and copies. Fixtures without a place are not on the stage.

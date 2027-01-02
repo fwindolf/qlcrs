@@ -2,7 +2,9 @@
 
 use gpui_kit::*;
 
-use super::lamp::{Points, Seen, layout};
+use qlcrs_stage::{Points, layout};
+
+use super::lamp::Seen;
 
 const BODY: u32 = 0x21_2121;
 /// Lighter than the purple of QLC+, which can hardly be seen on the body.

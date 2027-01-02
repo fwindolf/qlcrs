@@ -95,6 +95,7 @@ pub fn removes(command: &Command) -> bool {
             | Command::RemoveProfile(_)
             | Command::RemoveLayout(_)
             | Command::RemoveLook(_)
+            | Command::RemoveSurface(_)
             | Command::SetSpare(None)
     )
 }

@@ -41,6 +41,69 @@ fn a_scan_needs_a_file_a_size_and_a_direction() {
     }
 }
 
+fn wall(far: f32) -> Surface {
+    Surface { corners: vec![[0.0, 0.0, far], [4.0, 0.0, far], [4.0, 3.0, far]] }
+}
+
+fn put_surface(name: &str, surface: Surface) -> Command {
+    Command::PutSurface { name: name.into(), scan: "room.ply".into(), surface }
+}
+
+#[test]
+fn surfaces_belong_to_their_scan() {
+    let mut history = rig();
+    let put = |name: &str, it| vec![put_surface(name, it)];
+    let error = |history: &mut History, edit| history.apply("test", "Room", edit).err();
+    let is_there = |history: &History| history.show().surfaces.contains_key("back");
+    assert_eq!(error(&mut history, put("back", wall(0.0))), Some(CommandError::NoScan));
+    assert_eq!(error(&mut history, vec![Command::SetScan(Some(scan(1.0)))]), None);
+    let wrong = [("", wall(0.0)), ("back", Surface { corners: vec![[0.0; 3]; 4] })];
+    for (name, surface) in wrong {
+        let wanted = Some(CommandError::InvalidSurface(name.into()));
+        assert_eq!(error(&mut history, put(name, surface)), wanted);
+    }
+    let gone = vec![Command::RemoveSurface("back".into())];
+    assert_eq!(error(&mut history, gone), Some(CommandError::UnknownSurface("back".into())));
+
+    assert_eq!(error(&mut history, put("back", wall(0.0))), None);
+    // The same room, only fitted better.
+    assert_eq!(error(&mut history, vec![Command::SetScan(Some(scan(2.0)))]), None);
+    assert!(is_there(&history));
+    let other = RoomScan { file: "other.ply".into(), ..scan(1.0) };
+    assert_eq!(error(&mut history, vec![Command::SetScan(Some(other))]), None);
+    assert!(!is_there(&history));
+    let elsewhere = Some(CommandError::OtherScan("back".into()));
+    assert_eq!(error(&mut history, put("back", wall(0.0))), elsewhere);
+}
+
+#[test]
+fn a_surface_does_not_come_back_into_another_room() {
+    let mut history = rig();
+    let edit = |history: &mut History, command| {
+        history.apply("test", "Room", vec![command]).unwrap();
+        history.done().last().unwrap().id
+    };
+    edit(&mut history, Command::SetScan(Some(scan(1.0))));
+    edit(&mut history, put_surface("back", wall(0.0)));
+    let removed = edit(&mut history, Command::RemoveSurface("back".into()));
+    edit(&mut history, Command::SetScan(Some(scan(2.0))));
+    assert!(history.undo_alone(removed).is_ok(), "it is the same room");
+    let other = RoomScan { file: "other.ply".into(), ..scan(1.0) };
+    edit(&mut history, Command::SetScan(Some(other)));
+    assert!(matches!(history.undo_alone(removed), Err(UndoError::Refused(_))));
+}
+
+#[test]
+fn a_room_has_only_so_many_surfaces() {
+    let mut history = rig();
+    let all = (0..MOST_SURFACES).map(|at| put_surface(&at.to_string(), wall(0.0)));
+    let edit = [Command::SetScan(Some(scan(1.0)))].into_iter().chain(all).collect();
+    history.apply("test", "Room", edit).unwrap();
+    let mut put = |name: &str| history.apply("test", "Room", vec![put_surface(name, wall(1.0))]);
+    assert!(put("0").is_ok());
+    assert_eq!(put("more").unwrap_err(), CommandError::TooManySurfaces);
+}
+
 fn pad_layout(width: f32) -> ControllerLayout {
     let pad = ControlGrid {
         first: 0,
@@ -98,6 +161,11 @@ fn every_edit_can_be_undone_and_repeated() {
         vec![Command::RemoveLook(look(30.0).key())],
         vec![Command::SetScan(Some(scan(1.5)))],
         vec![Command::SetScan(Some(scan(2.0)))],
+        vec![put_surface("back", wall(0.0))],
+        vec![put_surface("back", wall(1.0))],
+        vec![put_surface("front", wall(5.0))],
+        vec![Command::RemoveSurface("front".into())],
+        // The surface at the back goes with it.
         vec![Command::SetScan(None)],
         vec![Command::RemoveProfile(" ".into())],
         vec![Command::SetConsoleSize(ConsoleSize { width: 800, height: 600 })],

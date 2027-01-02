@@ -17,6 +17,8 @@ pub enum Part {
     Stage,
     /// The scan of the room around the stage.
     Scan,
+    /// A flat piece of the scanned room.
+    Surface(String),
     /// How values and the plan of the stage are shown.
     Monitor,
     /// Where a fixture is on the stage.
@@ -61,6 +63,7 @@ impl fmt::Display for Part {
             Self::Fixture(id) => write!(f, "fixture {}", id.0),
             Self::Stage => write!(f, "the stage"),
             Self::Scan => write!(f, "the scan of the room"),
+            Self::Surface(name) => write!(f, "surface {name}"),
             Self::Monitor => write!(f, "the settings of the monitor"),
             Self::Places(id) => write!(f, "the place of fixture {}", id.0),
             Self::Script(name) => write!(f, "script {name}"),
@@ -90,6 +93,12 @@ impl fmt::Display for Part {
 }
 
 impl Command {
+    /// Whether it is about a place in another scan than that of the show.
+    pub fn is_of_other_scan(&self, show: &Show) -> bool {
+        let file = show.scan.as_ref().map(|scan| &scan.file);
+        matches!(self, Self::PutSurface { scan, .. } if Some(scan) != file)
+    }
+
     /// What the command replaces, adds or removes itself. What goes with it, such as a fixture that
     /// leaves its scenes, is in the commands that undo it.
     pub fn part(&self) -> Option<Part> {
@@ -101,6 +110,9 @@ impl Command {
             Self::PutFixture(id, _) | Self::RemoveFixture(id) => Part::Fixture(*id),
             Self::SetStagePlan(_) => Part::Stage,
             Self::SetScan(_) => Part::Scan,
+            Self::PutSurface { name, .. } | Self::RemoveSurface(name) => {
+                Part::Surface(name.clone())
+            }
             Self::SetMonitor(_) => Part::Monitor,
             Self::PutPlaces(id, _) => Part::Places(*id),
             Self::PutScript(name, _) | Self::RemoveScript(name) => Part::Script(name.clone()),
@@ -169,6 +181,7 @@ impl Show {
             Part::Layout(name) => self.layouts.contains_key(name),
             Part::Look(key) => self.looks.contains_key(key),
             Part::Scan => self.scan.is_some(),
+            Part::Surface(name) => self.surfaces.contains_key(name),
             Part::Stage
             | Part::Monitor
             | Part::Startup

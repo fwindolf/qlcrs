@@ -56,6 +56,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         room: 1.0,
         haze: 0.0,
         has_grid: false,
+        ..Scene::default()
     };
     let mut bytes = format!("P6 {} {} 255\n", SIZE[0], SIZE[1]).into_bytes();
     for pixel in draw(&scene, None, &camera, SIZE).chunks(4) {

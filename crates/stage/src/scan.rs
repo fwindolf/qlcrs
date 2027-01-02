@@ -19,6 +19,8 @@ const MOST: usize = 20_000_000;
 pub const TOO_NEAR: f32 = 0.4;
 /// Farther away than this part of the longest side of a scan, a soft spot can be a piece of a wall.
 const FOG: f32 = 0.15;
+/// So much still shines through where a thing ends.
+const REST: f32 = 0.15;
 /// Spots that hide more than this are things.
 const SOLID: f32 = 0.95;
 /// A wall is not thicker than this in a scan, in metres, with what hangs on it.
@@ -50,6 +52,19 @@ pub struct Scan {
     spots: Vec<Spot>,
 }
 
+/// A place in the file, and three directions there that are as long as a metre of the stage.
+pub(crate) struct Around {
+    pub from: Vector,
+    pub axes: [Vector; 3],
+}
+
+/// A spot as it is seen from there.
+pub(crate) struct Piece {
+    pub at: [f32; 3],
+    pub spread: [[f32; 3]; 3],
+    pub hides: f32,
+}
+
 /// A spot as it is in a picture.
 struct Seen {
     far: f32,
@@ -66,11 +81,13 @@ struct Seen {
 struct Far {
     /// From where on other things are hidden. A veil in the air hides nothing.
     hides: f32,
+    /// Where hardly anything shines through any more. Behind a veil that is far from `hides`, and in a thing it is not.
+    ends: f32,
     /// Where most of that is what somebody sees there.
     shows: f32,
 }
 
-const NOTHING: Far = Far { hides: f32::INFINITY, shows: f32::INFINITY };
+const NOTHING: Far = Far { hides: f32::INFINITY, ends: f32::INFINITY, shows: f32::INFINITY };
 
 /// What a camera sees of a scan.
 pub struct ScanPicture {
@@ -232,6 +249,23 @@ impl Scan {
         sides.collect()
     }
 
+    /// Its spots around a place, without those that hide less.
+    pub(crate) fn pieces<'a>(
+        &'a self,
+        around: &'a Around,
+        hides: f32,
+    ) -> impl Iterator<Item = Piece> + 'a {
+        self.spots.iter().filter(move |spot| spot.hides >= hides).map(|spot| {
+            let Around { from, axes } = around;
+            let spread = axes.map(|axis| {
+                let through = spot.through(axis);
+                axes.map(|other| other.dot(through))
+            });
+            let at = axes.map(|axis| (spot.at - *from).dot(axis));
+            Piece { at, spread, hides: spot.hides }
+        })
+    }
+
     /// Whether it reaches farther to this side of a flat surface than to the other.
     pub(crate) fn is_mostly(&self, side: Vector, point: Vector) -> bool {
         let at = point.dot(side);
@@ -321,6 +355,16 @@ impl Spot {
         })
     }
 
+    /// The product of how it spreads with a direction.
+    fn through(&self, way: Vector) -> Vector {
+        let [xx, xy, xz, yy, yz, zz] = self.spread;
+        Vector::new(
+            xx * way.x + xy * way.y + xz * way.z,
+            xy * way.x + yy * way.y + yz * way.z,
+            xz * way.x + yz * way.y + zz * way.z,
+        )
+    }
+
     /// Large soft spots hang in the air of every scan. Close to the camera, they lie over the picture like fog.
     fn is_fog(&self, far: f32, scale: f32, fog: f32) -> bool {
         let [xx, _, _, yy, _, zz] = self.spread;
@@ -345,18 +389,10 @@ impl Spot {
         let [x, y] = [middle[0] - view.middle[0], middle[1] - view.middle[1]];
         let across = view.right * scale - view.forward * (x / far);
         let down = view.up * -scale - view.forward * (y / far);
-        let [xx, xy, xz, yy, yz, zz] = self.spread;
-        let through = |way: Vector| {
-            Vector::new(
-                xx * way.x + xy * way.y + xz * way.z,
-                xy * way.x + yy * way.y + yz * way.z,
-                xz * way.x + yz * way.y + zz * way.z,
-            )
-        };
         // At least about one pixel, so that what is small does not flicker.
-        let wide = across.dot(through(across)) * for_all + 0.3;
-        let high = down.dot(through(down)) * for_all + 0.3;
-        let skew = across.dot(through(down)) * for_all;
+        let wide = across.dot(self.through(across)) * for_all + 0.3;
+        let high = down.dot(self.through(down)) * for_all + 0.3;
+        let skew = across.dot(self.through(down)) * for_all;
         let area = wide * high - skew * skew;
         let half = [EDGE * wide.sqrt(), EDGE * high.sqrt()];
         let is_inside =
@@ -410,6 +446,9 @@ fn draw_rows(seen: &[Seen], rows: Range<usize>, width: usize, band: &mut [([u8; 
                 if before > 0.5 && *through <= 0.5 {
                     band[start + column].1.hides = spot.far;
                 }
+                if before > REST && *through <= REST {
+                    band[start + column].1.ends = spot.far;
+                }
             }
         }
     }
@@ -432,15 +471,19 @@ impl ScanPicture {
         Self { size, colours, far, camera: *camera }
     }
 
-    /// What this pixel shows, as light from 0 to 1, and how far away it is along the line of sight. `way` is the
-    /// direction of that line, and `part` is the place in the picture from 0 to 1, whatever its size is.
-    pub(crate) fn at(&self, part: [f32; 2], along: f32) -> Option<([f32; 3], f32)> {
+    /// What this pixel shows, as light from 0 to 1, and from where to where along the line of sight that is.
+    /// `along` is how much a metre of that line leads away from the camera, and `part` is the place in the
+    /// picture from 0 to 1, whatever its size is.
+    pub(crate) fn at(&self, part: [f32; 2], along: f32) -> Option<([f32; 3], [f32; 2])> {
         let [width, height] = self.size;
         let pixel =
             |part: f32, all: usize| ((part * all as f32) as usize).min(all.saturating_sub(1));
         let at = pixel(part[1], height) * width + pixel(part[0], width);
-        let far = self.far.get(at)?.hides;
-        Some((self.colours[at].map(|it| (f32::from(it) / 255.0).powf(2.2)), far / along))
+        let Far { hides, ends, .. } = *self.far.get(at)?;
+        // Where a lot shines through to the end, it ends where it hides.
+        let ends = if ends.is_finite() { ends } else { hides };
+        let light = self.colours[at].map(|it| (f32::from(it) / 255.0).powf(2.2));
+        Some((light, [hides / along, ends / along]))
     }
 
     /// Where in the room the surface is that this pixel shows. Nothing where there is none.
@@ -639,7 +682,7 @@ mod tests {
             RoomScan { file: "a".into(), scale: 1.0, turn: [0.0, 0.0, 0.0, 1.0], at: [0.0; 3] };
         let (from, at) = (Vector::new(2.0, 2.0, 9.0), Vector::new(2.0, 2.0, 0.0));
         let picture = scan.draw(&Fit::new(&fit).unwrap(), &Camera::between(from, at), SIZE);
-        let far = picture.at([0.5; 2], 1.0).unwrap().1;
+        let [far, _] = picture.at([0.5; 2], 1.0).unwrap().1;
         assert!((far - 9.0).abs() < 0.1, "{far}");
     }
 

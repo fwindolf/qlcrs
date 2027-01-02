@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::camera::{Camera, Ray, View};
 use crate::solid::{Hit, Shape, Solid};
-use crate::{ScanPicture, Vector, stage_size};
+use crate::{ScanPicture, Vector, Wall, stage_size};
 use qlcrs_core::StagePlan;
 
 type Light = [f32; 3];
@@ -29,6 +29,15 @@ const HAZE: f32 = 0.16;
 const SCANNED: f32 = 1.3;
 /// A scan is not exact. A fixture that is not farther behind it than this is still in front, in metres.
 const FUZZY: f32 = 0.5;
+/// So far from a surface, something still is on it, in metres. Nobody measures more exactly.
+const ON: f32 = 0.05;
+/// A surface so close to a lamp is what the lamp hangs on.
+const MOUNT: f32 = 0.3;
+/// How many pixels wide the edge of a surface is, and how bright what is inside.
+const EDGE: f32 = 1.5;
+const INSIDE: f32 = 0.06;
+/// The same for the one that somebody points at.
+const MARKED: f32 = 0.35;
 const GRID: Light = [0.1, 0.28, 0.4];
 const UP: Vector = Vector::new(0.0, 1.0, 0.0);
 /// Where the light comes from that is seen in smooth surfaces.
@@ -67,12 +76,18 @@ pub struct Scene {
     pub room: f32,
     /// How much of the beams is seen in the air, from 0 to 1.
     pub haze: f32,
+    /// Where light ends in the scanned room.
+    pub walls: Vec<Wall>,
+    /// Whether the edges of the walls are seen.
+    pub has_edges: bool,
+    /// The wall that somebody points at in a list. It is seen in any case, and more than the others.
+    pub marked: Option<usize>,
     /// Whether the grid of the floor is seen through a scanned room, to put that in its place.
     pub has_grid: bool,
 }
 
 /// A beam as an endless cone.
-struct Cone {
+struct Cone<'a> {
     tip: Vector,
     way: Vector,
     /// The tangent of half the angle.
@@ -81,6 +96,8 @@ struct Cone {
     near: f32,
     far: f32,
     light: Light,
+    /// What can be in its way, and how far its tip is from each.
+    walls: Vec<(&'a Wall, f32)>,
 }
 
 /// What is seen at a pixel without the haze.
@@ -144,8 +161,8 @@ impl Body {
     }
 }
 
-impl Cone {
-    fn new(beam: &Beam) -> Self {
+impl<'a> Cone<'a> {
+    fn new(beam: &Beam, walls: &'a [Wall]) -> Self {
         let slope = (beam.angle.clamp(1.0, 170.0) / 2.0).to_radians().tan();
         let near = beam.lens.max(0.01) / slope;
         // To where even its highest edge has reached the floor.
@@ -158,7 +175,27 @@ impl Cone {
         let tip = beam.from - beam.way * near;
         let floor = if falls < 0.0 { tip.y / -falls } else { f32::MAX };
         let far = floor.clamp(near + 0.01, near + REACH);
-        Self { tip, way: beam.way, slope, near, far, light: beam.light }
+        let walls = walls.iter().filter(|wall| wall.is_in_cone(tip, beam.way, slope));
+        let walls = walls.map(|wall| (wall, wall.off(tip))).collect();
+        Self { tip, way: beam.way, slope, near, far, light: beam.light, walls }
+    }
+
+    /// Whether a wall is between the lamp and the point. Nothing counts that is nearer to the point than `but`.
+    fn is_hidden(&self, point: Vector, but: f32) -> bool {
+        let way = point - self.tip;
+        // As parts of the way.
+        let first = (self.near + MOUNT) / way.dot(self.way);
+        let last = 1.0 - but / way.length();
+        self.walls.iter().any(|(wall, off)| {
+            let part = off / (off - wall.off(point));
+            part > first && part < last && wall.has(wall.place(self.tip + way * part))
+        })
+    }
+
+    /// The light that falls on a flat piece there, and not on what is behind something.
+    fn falls(&self, point: Vector, side: Vector, but: f32) -> f32 {
+        let share = self.at(point) * -self.way.dot(side);
+        if share > 0.0 && !self.is_hidden(point, but) { share } else { 0.0 }
     }
 
     /// The share of its light that falls on a piece of its round there.
@@ -221,7 +258,11 @@ impl Cone {
             return 0.0;
         }
         let step = (end - start) / STEPS as f32;
-        let all = (0..STEPS).map(|it| self.at(ray.at(start + (it as f32 + 0.5) * step)));
+        let all = (0..STEPS).map(|it| {
+            let point = ray.at(start + (it as f32 + 0.5) * step);
+            let share = self.at(point);
+            if share > 0.0 && !self.is_hidden(point, 0.0) { share } else { 0.0 }
+        });
         all.sum::<f32>() * step
     }
 
@@ -282,16 +323,29 @@ impl Scene {
         &self,
         cones: &[Cone],
         ray: &Ray,
-        seen: Option<(Light, f32)>,
+        seen: Option<(Light, [f32; 2])>,
         pixel: f32,
     ) -> Surface {
-        let (colour, far) = seen.unwrap_or(([0.0; 3], f32::INFINITY));
+        let (colour, [far, ends]) = seen.unwrap_or(([0.0; 3], [f32::INFINITY; 2]));
+        // The scan looks soft where the surface is flat, and often a veil hangs in front of it.
+        let on = self.walls.iter().filter_map(|wall| Some((wall.hit(ray)?, wall.side)));
+        let on = on.filter(|(at, _)| far - FUZZY < *at && *at < ends + FUZZY);
+        let wall = on.min_by(|(a, _), (b, _)| (a - ends).abs().total_cmp(&(b - ends).abs()));
+        let far = wall.map_or(far, |(at, _)| at);
         let mut light = [NIGHT + self.room * SCANNED; 3];
         if far.is_finite() {
             let point = ray.at(far);
             for cone in cones {
-                // Which way the surface looks is not known.
-                add(&mut light, cone.light, cone.at(point) * SPOT);
+                let share = match wall {
+                    // Towards the camera.
+                    Some((_, side)) => {
+                        cone.falls(point, if side.dot(ray.way) > 0.0 { -side } else { side }, ON)
+                    }
+                    // Which way it looks is not known, and only roughly where it is.
+                    None if cone.at(point) > 0.0 && cone.is_hidden(point, FUZZY) => 0.0,
+                    None => cone.at(point),
+                };
+                add(&mut light, cone.light, share * SPOT);
             }
         }
         for (light, colour) in light.iter_mut().zip(colour) {
@@ -300,6 +354,17 @@ impl Scene {
         let floor = ray.meets(Vector::default(), UP).filter(|_| self.has_grid && ray.way.y < 0.0);
         if let Some(point) = floor.map(|far| ray.at(far)) {
             add(&mut light, GRID, self.line(ray, point, self.off(point), pixel));
+        }
+        if self.has_edges || self.marked.is_some() {
+            for (at, wall) in self.walls.iter().enumerate() {
+                let is_marked = self.marked == Some(at);
+                let Some(far) = wall.hit(ray).filter(|_| self.has_edges || is_marked) else {
+                    continue;
+                };
+                let wide = pixel * far / wall.side.dot(ray.way).abs().max(0.15);
+                let edge = (EDGE - wall.to_edge(wall.place(ray.at(far))) / wide).clamp(0.0, 1.0);
+                add(&mut light, GRID, edge.max(if is_marked { MARKED } else { INSIDE }));
+            }
         }
         Surface { far, light }
     }
@@ -337,9 +402,9 @@ impl Scene {
         let colour = body.solid.colour(hit).map(|part| 0.2 + part * 1.6);
         let mut light = colour.map(|part| part * around);
         for cone in cones {
-            let falls = -cone.way.dot(side);
+            let falls = cone.falls(point, side, ON);
             if falls > 0.0 {
-                let shines = (cone.at(point) * falls * SPOT).min(4.0) * 0.3;
+                let shines = (falls * SPOT).min(4.0) * 0.3;
                 for (light, (cone, colour)) in light.iter_mut().zip(cone.light.iter().zip(colour)) {
                     *light += cone * colour * shines;
                 }
@@ -415,7 +480,8 @@ pub fn draw(
     let sides = [width as f32, height as f32];
     let view = camera.view(sides);
     let is_lit = |beam: &&Beam| beam.light.iter().any(|part| *part > 0.002);
-    let cones: Vec<Cone> = scene.beams.iter().filter(is_lit).map(Cone::new).collect();
+    let cones: Vec<Cone> =
+        scene.beams.iter().filter(is_lit).map(|beam| Cone::new(beam, &scene.walls)).collect();
     let pixel = (view.way([0.5, 0.5]) - view.way([1.5, 0.5])).length();
     let bodies: Vec<_> = scene
         .bodies
@@ -444,7 +510,8 @@ pub fn draw(
                     let part = [(column as f32 + 0.5) / sides[0], (row as f32 + 0.5) / sides[1]];
                     room.at(part, way.dot(view.forward))
                 });
-                let is_hidden = |far: f32| seen.is_some_and(|(_, before)| before + FUZZY < far);
+                let is_hidden =
+                    |far: f32| seen.is_some_and(|(_, [before, _])| before + FUZZY < far);
                 *surface = match first.filter(|(_, hit)| !is_hidden(hit.far)) {
                     Some((body, hit)) => {
                         Surface { far: hit.far, light: scene.body(&cones, body, &ray, &hit) }
@@ -599,6 +666,75 @@ mod tests {
     #[test]
     fn an_empty_window_has_no_picture() {
         assert!(draw(&Scene::default(), None, &camera(Side::Top), [0, 10]).is_empty());
+    }
+
+    /// The scan is a wall behind the stage and its floor.
+    #[test]
+    fn light_ends_at_the_surfaces_of_the_room() {
+        let wall = (0..8000_u16)
+            .map(|it| Vector::new(f32::from(it % 100) * 0.08, f32::from(it / 100) * 0.05, 0.0));
+        let floor = (0..9600_u16)
+            .map(|it| Vector::new(f32::from(it % 120) * 0.07, 0.0, f32::from(it / 120) * 0.07));
+        let own = RoomScan {
+            file: "room.ply".into(),
+            scale: 1.0,
+            turn: [0.0, 0.0, 0.0, 1.0],
+            at: [0.0; 3],
+        };
+        let (scan, fit) = (Scan::of_points(wall.chain(floor)), Fit::new(&own).unwrap());
+        let camera = camera(Side::Audience);
+        let room = scan.draw(&fit, &camera, SIZE);
+        let at = |scene: &Scene, point: [f32; 3]| {
+            let [x, y] = camera.project(point.into(), STAGE).unwrap().map(|it| it as usize);
+            draw(scene, Some(&room), &camera, SIZE)[(y * SIZE[0] + x) * 4 + 1]
+        };
+        let surface = |corners: [[f32; 3]; 4]| {
+            Wall::new(&qlcrs_core::Surface { corners: corners.to_vec() }, &fit).unwrap()
+        };
+        // From the left to the right, 1 m above the floor.
+        let beam = shining([1.0, 1.0, 3.0], [1.0, -0.15, 0.0], [0.0, 1.0, 0.0]);
+        let (before, behind) = ([3.0, 0.9, 3.0], [5.5, 0.6, 3.0]);
+        let (open, shadow) = (at(&beam, behind), [6.5, 0.0, 3.0]);
+        assert!(at(&beam, before) > 60 && open > 50 && at(&beam, shadow) > 60, "{open}");
+        // A wall across, which nobody sees.
+        let across = surface([[4.0, 0.0, 1.0], [4.0, 0.0, 5.0], [4.0, 3.0, 5.0], [4.0, 3.0, 1.0]]);
+        let walled = Scene { walls: vec![across], ..beam.clone() };
+        assert!(at(&walled, before) > 60, "on its way");
+        assert!(at(&walled, behind) < 40 && at(&walled, shadow) < 40, "behind the wall");
+        // The one that the lamp hangs on does not hide its light.
+        let mount = surface([[1.1, 0.0, 1.0], [1.1, 0.0, 5.0], [1.1, 3.0, 5.0], [1.1, 3.0, 1.0]]);
+        assert!(at(&Scene { walls: vec![mount], ..beam.clone() }, before) > 60);
+
+        // Light from behind does not come through a wall, and light from the front stays on it.
+        let back = surface([[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 4.0, 0.0], [0.0, 4.0, 0.0]]);
+        let clear = |from: [f32; 3], way: [f32; 3]| Scene {
+            haze: 0.0,
+            walls: vec![back.clone()],
+            ..shining(from, way, [0.0, 1.0, 0.0])
+        };
+        let point = [4.0, 2.0, 0.0];
+        let front = clear([4.0, 2.0, 4.0], [0.0, 0.0, -1.0]);
+        let lit = at(&front, point);
+        assert!(lit > 100);
+        // A fixture behind a wall is not lit through it, either.
+        let between = surface([[3.0, 0.0, 2.0], [5.0, 0.0, 2.0], [5.0, 3.0, 2.0], [3.0, 3.0, 2.0]]);
+        let body = |walls| {
+            let bodies = vec![block([4.0, 2.0, 1.0].into(), [1.0; 3])];
+            at(&Scene { bodies, walls, ..front.clone() }, [4.0, 2.0, 1.1])
+        };
+        let (open, hidden) = (body(Vec::new()), body(vec![between]));
+        assert!(open > hidden + 20, "{open} {hidden}");
+        // Its corners can go around it either way.
+        let other = surface([[0.0, 4.0, 0.0], [8.0, 4.0, 0.0], [8.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+        assert_eq!(at(&Scene { walls: vec![other], ..front }, point), lit);
+        assert!(at(&clear([4.0, 2.0, -4.0], [0.0, 0.0, 1.0]), point) < 40);
+        let seen = Scene { has_edges: true, ..clear([4.0, 9.0, 4.0], [0.0, 1.0, 0.0]) };
+        let marked = Scene { has_edges: false, marked: Some(0), ..seen.clone() };
+        assert!(at(&marked, point) > at(&seen, point) + 5);
+        assert!(
+            at(&seen, [0.03, 2.0, 0.0])
+                > at(&Scene { has_edges: false, ..seen.clone() }, [0.03, 2.0, 0.0])
+        );
     }
 
     #[test]

@@ -50,6 +50,7 @@ mod show;
 mod simple_desk;
 mod sound;
 mod stage;
+mod surface;
 mod swap;
 mod timeline;
 mod triggers;
@@ -141,6 +142,7 @@ pub use sound::{
     half_decibels, power_of,
 };
 pub use stage::{Place, StagePlan, StageView};
+pub use surface::{MOST_SURFACES, Surface};
 pub use swap::{Halves, Swap};
 pub use timeline::{Anchor, GridBeat, Note, NoteTrack, TempoMap, Timeline, TimelineItem, Track};
 pub use triggers::{BandScale, Levels, Listener, ListenerId, MOST_BANDS, TriggersState};

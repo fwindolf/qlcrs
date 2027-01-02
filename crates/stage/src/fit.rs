@@ -3,6 +3,7 @@
 use qlcrs_core::RoomScan;
 
 use crate::camera::View;
+use crate::scan::Around;
 use crate::{Scan, Vector};
 
 /// From the lengths and directions of the file of a scan to those of the stage, and back.
@@ -98,6 +99,14 @@ impl Fit {
 
     fn turned_back(&self, way: Vector) -> Vector {
         self.axes[0] * way.x + self.axes[1] * way.y + self.axes[2] * way.z
+    }
+
+    /// The axes are directions of the stage with a length of 1.
+    pub(crate) fn around(&self, from: Vector, axes: [Vector; 3]) -> Around {
+        Around {
+            from: self.to_scan(from),
+            axes: axes.map(|axis| self.turned_back(axis) * self.scale),
+        }
     }
 
     /// The same camera in the file. Its directions are so long that everything it tells is still in metres.

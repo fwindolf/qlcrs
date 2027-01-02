@@ -78,10 +78,14 @@ impl Agents {
         if parts.contains(&Part::Consoles) {
             self.consoles_swapped(edit);
         }
+        // A place in one room says nothing about another.
+        let has_moved = parts.contains(&Part::Scan);
         let is_outdated = |change: &WaitingChange| {
+            let is_of_other = |it: &Command| it.is_of_other_scan(history.show());
             let uses = |id| change.commands.iter().any(|command| command.uses_fixture(id));
             change.parts.iter().any(|part| touches(&parts, part))
                 || edit.changed_layouts().iter().copied().any(uses)
+                || has_moved && change.commands.iter().any(is_of_other)
         };
         let outdated: Vec<_> =
             self.state.waiting.extract_if(.., |change| is_outdated(change)).collect();
@@ -135,6 +139,7 @@ impl Agents {
             let layouts = edit.changed_layouts();
             it.part().is_some_and(|part| touches(parts, &part))
                 || layouts.iter().any(|id| it.uses_fixture(*id))
+                || it.is_of_other_scan(history.show())
                 // What goes along with it. It can need the others, which are checked with it below.
                 || history.check(std::slice::from_ref(it)).is_ok_and(|all| all.iter().any(|part| touches(parts, part)))
         });
