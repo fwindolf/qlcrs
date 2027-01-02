@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use qlcrs_core::{FixtureLook, LookLenses, LookPart, Paint};
+use qlcrs_core::{FixtureDef, FixtureLook, LookLenses, LookPart, Paint};
 
 use crate::Vector;
 use crate::solid::{Part, Shape, Solid};
@@ -44,8 +44,23 @@ pub struct Model {
     pub openings: Vec<Opening>,
 }
 
+/// What QLC+ assumes if the fixture type does not say how large it is.
+const SIDE: f32 = 300.0;
+
+/// Width, height and depth in millimetres, as its type says it.
+pub fn told_size(def: Option<&FixtureDef>, mode: &str) -> [f32; 3] {
+    let size = def.map(|def| def.physical(mode));
+    let size = size.map_or([0; 3], |it| [it.width_mm, it.height_mm, it.depth_mm]);
+    size.map(|side| if side == 0 { SIDE } else { side as f32 })
+}
+
+/// The same as large as the body is drawn.
+pub fn body_size(def: Option<&FixtureDef>, mode: &str) -> [f32; 3] {
+    sane(def.map_or("", |def| def.kind.as_str()), told_size(def, mode))
+}
+
 /// The sides of a fixture in millimetres, without the mistakes that some files of QLC+ have, such as 4980 for 498.
-pub fn sane(kind: &str, size: [f32; 3]) -> [f32; 3] {
+fn sane(kind: &str, size: [f32; 3]) -> [f32; 3] {
     let is_long = kind.starts_with("LED Bar");
     let mut at = 0;
     size.map(|side| {

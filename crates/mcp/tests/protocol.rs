@@ -30,6 +30,8 @@ fn clients_of_all_versions_get_the_tools() {
         "get",
         "check_show",
         "read_output",
+        "look_at_scan",
+        "locate",
         "describe",
         "edit",
         "build_effects",

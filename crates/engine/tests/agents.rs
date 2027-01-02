@@ -628,3 +628,18 @@ fn an_agent_never_starts_a_program() {
     let Answer::AgentEdit { outcome, .. } = answer else { panic!("{answer:?}") };
     change(outcome);
 }
+
+#[test]
+fn the_scan_of_the_room_is_the_users() {
+    let (mut user, mut agent) = user_and_agent("agent-scan");
+    let turn = [0.0, 0.0, 0.0, 1.0];
+    let scan = |file: &str| RoomScan { file: file.into(), scale: 1.0, turn, at: [0.0; 3] };
+    for file in ["first.ply", "second.ply"] {
+        let (_, outcome) = agent.start_task(vec![Command::SetScan(Some(scan(file)))]);
+        let change = change(outcome);
+        user.until(|now| !now.agents.waiting.is_empty());
+        let parts = [Part::Scan].into();
+        user.ask(Request::AcceptChange { change, parts, always: false }).unwrap();
+        agent.until(|now| now.show.scan == Some(scan(file)));
+    }
+}

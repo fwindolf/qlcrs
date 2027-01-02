@@ -561,7 +561,8 @@ fn a_lamp_is_put_on_the_stage_and_moved() {
     let mut library = Library::default();
     library.add(bar());
     let (mut user, mut agent) = start_with("places", library);
-    let place = json!({ "from_left": 1.5, "from_back": 2.0, "height": 3.25, "tilted": 30 });
+    let place =
+        json!({ "from_left": 1.5, "from_back": 2.0, "height": 3.25, "tilted": 30, "rolled": 10 });
     let lamp = json!({ "add": {
         "kind": "fixture", "name": "Hanging", "type": "Maker/Bar", "mode": "One", "place": place,
     }});
@@ -572,7 +573,7 @@ fn a_lamp_is_put_on_the_stage_and_moved() {
         got["items"][0]["fields"]["place"].clone()
     };
     let got = read(&mut agent);
-    for field in ["from_left", "from_back", "height", "tilted"] {
+    for field in ["from_left", "from_back", "height", "tilted", "rolled"] {
         assert_eq!(got[field].as_f64(), place[field].as_f64(), "{got}");
     }
     // What is not named stays.

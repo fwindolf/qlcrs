@@ -4,12 +4,11 @@ use std::collections::BTreeSet;
 
 use qlcrs_core::{ChannelDef, ChannelGroup, Fixture, Show, Shows};
 
-use qlcrs_stage::{Model, Usual, sane};
+use qlcrs_stage::{Model, Usual, body_size, told_size};
 
 use crate::shared::look::{DARK_KINDS, HeadLight, Light};
 
-/// What QLC+ assumes if the fixture type does not say it, in millimetres and degrees.
-const SIDE: f32 = 300.0;
+/// What QLC+ assumes if the fixture type does not say it, in degrees.
 const PAN: f32 = 360.0;
 const TILT: f32 = 270.0;
 const BEAM: (f32, f32) = (10.0, 30.0);
@@ -92,12 +91,6 @@ impl Lamp {
         let channels = show.channels(fixture).unwrap_or_default();
         let def = show.definitions.get(&fixture.def);
         let physical = def.map(|def| def.physical(&fixture.mode));
-        let own = |size: u32| if size == 0 { SIDE } else { size as f32 };
-        let size = match physical {
-            Some(it) => [it.width_mm, it.height_mm, it.depth_mm],
-            None => [0; 3],
-        }
-        .map(own);
         let of_heads = def.and_then(|def| def.mode(&fixture.mode));
         let of_heads = of_heads.map_or(&[][..], |mode| &mode.heads);
         let head = |index: u16| {
@@ -127,7 +120,7 @@ impl Lamp {
             _ => Moves::Not,
         };
         let kind = def.map_or("", |def| def.kind.as_str());
-        let body_size = sane(kind, size);
+        let body_size = body_size(def.map(|def| &**def), &fixture.mode);
         let [width, height, depth] = body_size;
         let number = heads.iter().filter(|head| head.shines).count();
         let own = physical.and_then(|it| it.layout).map(|(columns, rows)| [columns, rows]);
@@ -169,7 +162,7 @@ impl Lamp {
         Self {
             universe: fixture.universe.into(),
             address: fixture.address.into(),
-            size,
+            size: told_size(def.map(|def| &**def), &fixture.mode),
             body_size,
             model,
             heads,

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::items::Fields;
 use crate::link::Link;
-use crate::{changes, check, describe, edit, effects, find, output, overview};
+use crate::{changes, check, describe, edit, effects, find, output, overview, scan};
 
 /// What an agent sees of the tools.
 const TOOLS: &str = include_str!("tools.json");
@@ -19,6 +19,8 @@ pub enum Outcome {
 
 pub struct Report {
     pub content: Value,
+    /// A JPEG in base64.
+    pub picture: Option<String>,
     pub is_error: bool,
 }
 
@@ -32,12 +34,18 @@ pub fn has(name: &str) -> bool {
 
 /// Uses a tool. Returns nothing yet if it waits.
 pub fn call(link: &mut Link, name: &str, arguments: Fields) -> Result<Report, Instant> {
+    let mut picture = None;
     let result = match name {
         "show_overview" => overview::show_overview(link, arguments),
         "find" => find::find(link, arguments),
         "get" => find::get(link, arguments),
         "check_show" => check::check_show(link, arguments),
         "read_output" => output::read_output(link, arguments),
+        "look_at_scan" => scan::look_at_scan(link, arguments).map(|(answer, drawn)| {
+            picture = Some(drawn);
+            answer
+        }),
+        "locate" => scan::locate(link, arguments),
         "describe" => describe::describe(arguments),
         "edit" => edit::edit(link, arguments),
         "build_effects" => effects::build_effects(link, arguments),
@@ -50,7 +58,7 @@ pub fn call(link: &mut Link, name: &str, arguments: Fields) -> Result<Report, In
     let is_error = result.is_err();
     let key = if matches!(name, "edit" | "build_effects") { "refused" } else { "error" };
     let content = result.unwrap_or_else(|error| json!({ key: error }));
-    Ok(Report { content: with_news(link, content), is_error })
+    Ok(Report { content: with_news(link, content), picture, is_error })
 }
 
 /// Adds what the agent does not know yet.

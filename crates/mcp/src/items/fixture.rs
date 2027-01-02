@@ -31,6 +31,7 @@ struct PlaceFields {
     height: Option<f64>,
     turned: Option<f64>,
     tilted: Option<f64>,
+    rolled: Option<f64>,
 }
 
 pub fn put(draft: &mut Draft, old: Option<FixtureId>, fields: Fields) -> Result<Part, String> {
@@ -139,6 +140,7 @@ fn put_place(draft: &mut Draft, id: FixtureId, place: Value) -> Result<bool, Str
             }
             place.rotation[1] = of(fields.turned, place.rotation[1]);
             place.rotation[0] = of(fields.tilted, place.rotation[0]);
+            place.rotation[2] = of(fields.rolled, place.rotation[2]);
         }
         _ => return Err("`place` has fields, or is an empty text to take it off the stage.".into()),
     }
@@ -162,6 +164,7 @@ fn read_place(show: &Show, id: FixtureId) -> Option<Value> {
         height: rounded(at.y).filter(|_| !is_height_unknown(&show.stage, place)),
         turned: rounded(place.rotation[1]),
         tilted: rounded(place.rotation[0]),
+        rolled: rounded(place.rotation[2]),
     }))
 }
 

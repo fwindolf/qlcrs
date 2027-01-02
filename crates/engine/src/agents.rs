@@ -264,9 +264,9 @@ impl Agents {
             Part::Places(id) if !show.has(part) => &Part::Fixture(*id),
             _ => part,
         };
-        show.has(owner)
-            && !self.made.contains(owner)
-            && !self.state.released.iter().any(|scope| scope.contains(show, part))
+        // A scan names a file on the computer, so it is never the agent's own.
+        let is_users = *part == Part::Scan || show.has(owner) && !self.made.contains(owner);
+        is_users && !self.state.released.iter().any(|scope| scope.contains(show, part))
     }
 
     fn position(&self, id: ChangeRef) -> Result<usize, String> {

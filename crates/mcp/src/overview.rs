@@ -42,6 +42,7 @@ pub fn show_overview(link: &mut Link, arguments: Fields) -> Result<Value, String
             "depth": to_thousandth(stage.z),
             "height": to_thousandth(stage.y),
         },
+        "has_scan_of_the_room": show.scan.is_some(),
         "startup": show.startup.map(label),
         "second_console": show.spare.as_ref().map(|_| {
             "It is not in use. You see its widgets as users of other items, but cannot change them."
