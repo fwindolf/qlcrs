@@ -9,10 +9,14 @@ use qlcrs_core::{Command, FixtureId, Part, Scope, Show};
 use super::compare::{Lookup, Side, capital, compare, name_in_frame, name_of_part};
 use super::item::{Item, after, coming_functions};
 use super::ledger::{Does, Ledger, own_parts};
+use qlcrs_language::{count, tr};
+
 use crate::console::names;
 use crate::icons::QlcIcon;
 use crate::shared::function_tree::kind_of;
 use crate::shared::look::Look;
+
+const MOST_NAMES: usize = 6;
 
 /// A part of a waiting change.
 pub type Key = (u64, Part);
@@ -31,6 +35,8 @@ pub struct TaskRow {
     pub waiting: Option<BTreeSet<Key>>,
     /// How many things it has changed, for what is made.
     pub made: usize,
+    /// How much of each kind, such as `2 new, 1 deleted`.
+    pub sum: SharedString,
 }
 
 pub struct ItemRow {
@@ -95,13 +101,32 @@ fn item_row(
     }
 }
 
+/// What goes comes first, because nobody finds it among a hundred others.
+fn in_order(mut items: Vec<ItemRow>) -> impl Iterator<Item = Row> {
+    items.sort_by_key(|item| item.does != Does::Remove);
+    items.into_iter().map(|item| Row::Item(Box::new(item)))
+}
+
+fn sum_of(items: &[ItemRow]) -> String {
+    let count = |does| items.iter().filter(|item| item.does == does).count();
+    let [new, changed, deleted] = [Does::Add, Does::Change, Does::Remove].map(count);
+    let all = [
+        (new, tr!("{count} new", count = new)),
+        (changed, tr!("{count} changed", count = changed)),
+        (deleted, tr!("{count} deleted", count = deleted)),
+    ];
+    let all = all.into_iter().filter(|(count, _)| *count > 0);
+    all.map(|(_, text)| text).collect::<Vec<_>>().join(", ")
+}
+
 /// What waits, by task, and then what is made, the latest task first.
 pub fn rows(now: &Snapshot, ledger: &Ledger, looks: &BTreeMap<FixtureId, Look>) -> Vec<Row> {
     let mut lookup = Lookup { show: &now.show, looks, coming: BTreeMap::new() };
     let mut rows = Vec::new();
-    let title = |number: u64, waiting, made| {
+    let title = |number: u64, waiting, made, items: &[ItemRow]| {
         let name = now.agents.tasks.get(&number).map(|info| info.name.clone());
-        Row::Task(TaskRow { number, name: name.unwrap_or_default().into(), waiting, made })
+        let (name, sum) = (name.unwrap_or_default().into(), sum_of(items).into());
+        Row::Task(TaskRow { number, name, waiting, made, sum })
     };
     let tasks: BTreeSet<u64> = now.agents.waiting.iter().map(|change| change.task).collect();
     if !tasks.is_empty() {
@@ -127,16 +152,16 @@ pub fn rows(now: &Snapshot, ledger: &Ledger, looks: &BTreeMap<FixtureId, Look>) 
                 let mut row = item_row(&lookup, (task, part, true), does, known, after);
                 row.key = own.contains(part).then(|| (change.id.number, part.clone()));
                 keys.extend(row.key.clone());
-                items.push(Row::Item(Box::new(row)));
+                items.push(row);
             }
         }
-        rows.push(title(task, Some(keys), 0));
-        rows.extend(items);
+        rows.push(title(task, Some(keys), 0, &items));
+        rows.extend(in_order(items));
     }
     lookup.coming.clear();
     let mut made = Vec::new();
     for (&task, info) in now.agents.tasks.iter().rev() {
-        if info.is_undone || info.edits == 0 {
+        if !info.can_undo() {
             continue;
         }
         let done = info.parts.iter().filter_map(|part| Some((part, ledger.made(now, task, part)?)));
@@ -144,21 +169,15 @@ pub fn rows(now: &Snapshot, ledger: &Ledger, looks: &BTreeMap<FixtureId, Look>) 
             .map(|(part, does)| {
                 let after = Item::of(&now.show, part);
                 let before = ledger.before(task, part);
-                Row::Item(Box::new(item_row(
-                    &lookup,
-                    (task, part, false),
-                    does,
-                    before,
-                    after.as_ref(),
-                )))
+                item_row(&lookup, (task, part, false), does, before, after.as_ref())
             })
             .collect();
         // The user has undone all of it, step by step.
         if items.is_empty() {
             continue;
         }
-        made.push(title(task, None, items.len()));
-        made.extend(items);
+        made.push(title(task, None, items.len(), &items));
+        made.extend(in_order(items));
     }
     if !made.is_empty() {
         rows.push(Row::Made);
@@ -201,7 +220,15 @@ pub fn name_of_scope(show: &Show, scope: &Scope) -> String {
         Scope::Folder(path) => return path.clone(),
         // A page is the whole console for somebody who has only one.
         Scope::Frame(id) if show.console.contains_key(id) => {
-            return capital(&names(show, &[*id]));
+            let name = capital(&names(show, &[*id]));
+            let has_caption = !show.console[id].caption.trim().is_empty();
+            // Without a caption only the size tells how much that is.
+            return match show.widgets_inside(*id).len() {
+                count if !has_caption && show.console[id].parent.is_some() => {
+                    count!(count, "{name} with {count} widget", "{name} with {count} widgets", name)
+                }
+                _ => name,
+            };
         }
         Scope::Frame(id) => &Part::InSpare(Box::new(Part::Widget(*id))),
         Scope::Item(part) => part,
@@ -212,7 +239,13 @@ pub fn name_of_scope(show: &Show, scope: &Scope) -> String {
 
 pub fn names_of_scopes<'a>(show: &Show, scopes: impl IntoIterator<Item = &'a Scope>) -> String {
     let names: Vec<_> = scopes.into_iter().map(|scope| name_of_scope(show, scope)).collect();
-    names.join(", ")
+    // A line with more would not fit.
+    match names.len().checked_sub(MOST_NAMES) {
+        Some(more @ 1..) => {
+            tr!("{names} and {more} more", names = names[..MOST_NAMES].join(", "), more)
+        }
+        _ => names.join(", "),
+    }
 }
 
 pub fn names_of_parts(show: &Show, parts: &BTreeSet<Part>) -> String {

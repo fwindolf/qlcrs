@@ -213,6 +213,7 @@ fn two_rows_of_pads_are_swapped_in_one_step() {
     };
     let pads = (0..2).flat_map(|row| (0..8).map(move |column| (row, column)));
     user.edit(pads.map(|(row, column)| pad(row, column)).collect());
+    agent.catch_up();
     let before = user.now().show.clone();
 
     let row = |agent: &mut Agent, text: &str| {

@@ -191,6 +191,11 @@ impl Agent {
         text.and_then(Value::as_str).unwrap_or_else(|| panic!("{content}")).into()
     }
 
+    /// Waits until the program knows of everything that was done before. It hears of that in the order of its answers.
+    pub fn catch_up(&mut self) {
+        self.call("read_output", json!({}));
+    }
+
     /// Ends its input and returns whether the program ended well.
     pub fn leave(mut self) -> bool {
         self.input = None;

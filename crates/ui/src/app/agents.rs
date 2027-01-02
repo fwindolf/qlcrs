@@ -7,6 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use qlcrs_api::TaskInfo;
 use qlcrs_core::Part;
 use qlcrs_language::{count, tr};
 
@@ -31,7 +32,7 @@ impl App {
         let now = session.now();
         let is_wanted = session.mirror.clients.values().any(|client| client.is_agent)
             || !now.agents.waiting.is_empty()
-            || now.agents.tasks.values().any(|task| task.edits > 0 && !task.is_undone);
+            || now.agents.tasks.values().any(TaskInfo::can_undo);
         self.agent_bar = match (now.live.operating, self.agent_bar, is_wanted) {
             (true, AgentBar::Top, _) | (false, _, true) => AgentBar::Top,
             (true, _, true) => AgentBar::Bottom,
@@ -59,6 +60,7 @@ impl App {
         let muted = |text: String| div().flex_shrink_0().text_color(colours.ink_muted).child(text);
         let made = (made > 0).then(|| muted(tr!("{made} already made", made)));
         let mode = name_of_mode(now.agents.mode).map(|mode| muted(mode.to_owned()));
+        let calls = waiting > 0 && !operating;
         let has_changes = waiting > 0 || made.is_some();
         let is_bottom = self.agent_bar == AgentBar::Bottom;
         h_flex()
@@ -73,12 +75,13 @@ impl App {
             .text_sm()
             .border_color(colours.line)
             .map(|bar| if is_bottom { bar.border_t_1() } else { bar.border_b_1() })
-            .bg(if waiting > 0 { colours.edit_soft } else { colours.surface })
+            // During a show nothing can be decided, so it does not call for attention.
+            .bg(if calls { colours.edit_soft } else { colours.surface })
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .when(waiting > 0, |text| text.font_weight(FontWeight::SEMIBOLD))
+                    .when(calls, |text| text.font_weight(FontWeight::SEMIBOLD))
                     .child(text),
             )
             .children(made)

@@ -103,6 +103,7 @@ fn items_are_found_by_what_uses_them() {
     let (mut user, mut agent) = start("uses");
     let copy = SpareConsole { widgets: user.now().show.console.clone(), ..SpareConsole::default() };
     user.edit(vec![Command::SetSpare(Some(Box::new(copy)))]);
+    agent.catch_up();
     let users = agent.call("find", json!({ "uses": "function:3" }));
     let users: Vec<_> = users["found"].as_array().unwrap().iter().map(|it| &it["item"]).collect();
     assert!(users.contains(&&json!("function:6 (Loop)")), "{users:?}");
@@ -138,6 +139,7 @@ fn the_check_finds_what_is_dead() {
     let widgets = [(WidgetId(4), Widget { parent: None, ..button })].into();
     let spare = SpareConsole { widgets, ..SpareConsole::default() };
     user.edit(vec![Command::SetSpare(Some(Box::new(spare)))]);
+    agent.catch_up();
     let check = agent.call("check_show", json!({}));
     assert!(texts(&check["dead_widgets"]).iter().any(|it| it.ends_with("(Dead)")), "{check}");
     assert!(texts(&check["empty_functions"]).iter().any(|it| it.ends_with("(Empty)")), "{check}");
@@ -184,6 +186,7 @@ fn long_answers_are_cut_and_lists_have_pages() {
         Command::PutFunction(FunctionId(id), function)
     });
     user.edit(scenes.collect());
+    agent.catch_up();
     let page = agent.call("find", json!({ "text": "scene ", "skip": 2450 }));
     assert_eq!((&page["total"], page["found"].as_array().unwrap().len()), (&json!(2500), 50));
     let first = agent.call("find", json!({ "text": "scene " }));

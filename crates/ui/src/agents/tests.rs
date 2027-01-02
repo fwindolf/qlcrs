@@ -10,9 +10,11 @@ use qlcrs_api::{
 };
 use qlcrs_core::{
     Command, FixtureId, Function, FunctionId, LiveAction, Part, Scope, SpareConsole, Universe,
-    Widget, WidgetId,
+    Widget, WidgetId, WidgetKind,
 };
 
+use super::compare::looks_of;
+use super::rows::{Row, name_of_scope, rows};
 use crate::session::Session;
 use crate::testing::{Screen, open};
 
@@ -216,7 +218,6 @@ fn only_what_is_ticked_is_accepted(cx: &mut TestAppContext) {
     changes.click("tick-1-function 6", cx);
     changes.click("reject", cx);
     screen.wait(cx, |session| session.now().agents.waiting.is_empty());
-    assert!(!is_there(&changes, "accept", cx));
     assert_eq!(name(&screen, LOOP, cx), "Loop");
 }
 
@@ -289,6 +290,95 @@ fn a_task_is_undone_and_what_stays_is_named(cx: &mut TestAppContext) {
     let told = label_of(&changes, "told", cx).unwrap();
     assert!(told.ends_with(": Mine"), "{told}");
     assert!(!is_marked(&screen, NEW, "New, by an agent", cx));
+}
+
+/// Everything in one window update, as a hand does it.
+fn double_click(screen: &Screen, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+    cx.update_window(screen.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.double_click(id, cx);
+    })
+    .unwrap();
+}
+
+fn undo_button(task: u64) -> ElementId {
+    ElementId::Name(format!("undo-task-{task}").into())
+}
+
+#[gpui_kit::test]
+fn a_double_click_undoes_one_task(cx: &mut TestAppContext) {
+    let (screen, mut agent) = with_agent("agent-double", cx);
+    let new = |agent: &Agent, id, name: &str| {
+        let scene = agent.mirror.now.show.functions[&SCENE].clone();
+        Command::PutFunction(FunctionId(id), Function { name: name.into(), ..scene })
+    };
+    let first = agent.start(vec![new(&agent, 901, "First")]);
+    let second = agent.start(vec![new(&agent, 902, "Second")]);
+    screen.wait(cx, |session| session.now().show.functions.contains_key(&FunctionId(902)));
+    let changes = review(&screen, cx);
+    double_click(&changes, undo_button(second), cx);
+    screen.wait(cx, |session| !session.now().show.functions.contains_key(&FunctionId(902)));
+    // The button of the next task is where that one was.
+    double_click(&changes, undo_button(first), cx);
+    screen.wait(cx, |session| !session.now().show.functions.contains_key(&FunctionId(901)));
+
+    let task = agent.start(vec![agent.named(SCENE, "Moon")]);
+    agent.start(vec![new(&agent, 903, "Third")]);
+    screen.wait(cx, |session| session.now().show.functions.contains_key(&FunctionId(903)));
+    double_click(&changes, "accept", cx);
+    screen.wait(cx, |session| session.now().show.functions[&SCENE].name == "Moon");
+    screen.settle(cx);
+    assert!(is_there(&changes, row("made", task, Part::Function(SCENE)), cx));
+    assert!(is_there(&changes, "accept", cx), "nothing moves below the pointer");
+}
+
+#[gpui_kit::test]
+fn a_task_comes_back_when_what_was_built_on_it_is_gone(cx: &mut TestAppContext) {
+    let (screen, mut agent) = with_agent("agent-two-tasks", cx);
+    cx.update(|cx| {
+        screen.session.update(cx, |session, cx| {
+            session.ask(Request::SetAgentMode(AgentMode::HandsOff), cx);
+        });
+    });
+    screen.wait(cx, |session| session.now().agents.mode == AgentMode::HandsOff);
+    let before = name(&screen, SCENE, cx);
+    let first = agent.start(vec![agent.named(SCENE, "Moon"), agent.new_scene()]);
+    let second = agent.start(vec![agent.named(SCENE, "Sun")]);
+    screen.wait(cx, |session| session.now().show.functions[&SCENE].name == "Sun");
+    let changes = review(&screen, cx);
+    changes.click(undo_button(first), cx);
+    screen.wait(cx, |session| !session.now().show.functions.contains_key(&NEW));
+    screen.settle(cx);
+    assert!(is_there(&changes, "told", cx));
+    assert!(!is_there(&changes, undo_button(first), cx));
+    changes.click(undo_button(second), cx);
+    screen.wait(cx, |session| session.now().show.functions[&SCENE].name == "Moon");
+    screen.settle(cx);
+    assert!(!is_there(&changes, "told", cx), "it is no news any more");
+    changes.click(undo_button(first), cx);
+    screen.wait(cx, move |session| session.now().show.functions[&SCENE].name == before);
+    screen.settle(cx);
+    assert!(!is_there(&changes, row("made", first, Part::Function(SCENE)), cx));
+}
+
+#[gpui_kit::test]
+fn that_nothing_could_be_undone_stays_told_while_the_agent_works(cx: &mut TestAppContext) {
+    let (screen, mut agent) = with_agent("agent-all-stays", cx);
+    screen.session.update(cx, |session, cx| {
+        session.ask(Request::SetAgentMode(AgentMode::HandsOff), cx);
+    });
+    screen.wait(cx, |session| session.now().agents.mode == AgentMode::HandsOff);
+    let first = agent.start(vec![agent.named(SCENE, "Moon")]);
+    agent.start(vec![agent.named(SCENE, "Sun")]);
+    screen.wait(cx, |session| session.now().show.functions[&SCENE].name == "Sun");
+    let changes = review(&screen, cx);
+    changes.click(undo_button(first), cx);
+    screen.settle(cx);
+    assert!(is_there(&changes, "told", cx));
+    agent.start(vec![agent.new_scene()]);
+    screen.wait(cx, |session| session.now().show.functions.contains_key(&NEW));
+    screen.settle(cx);
+    assert!(is_there(&changes, "told", cx));
 }
 
 #[gpui_kit::test]
@@ -490,4 +580,47 @@ fn what_an_agent_changed_stays_marked_when_the_consoles_change_over(cx: &mut Tes
         session.edit("Change over".into(), vec![Command::SwapConsoles], cx);
     });
     screen.wait(cx, |session| marks(session) == [true, false]);
+}
+
+#[gpui_kit::test]
+fn what_is_deleted_stands_first_and_all_is_counted(cx: &mut TestAppContext) {
+    let lines = |session: &Session| {
+        let now = session.now();
+        let lines = rows(now, &session.agents, &looks_of(&now.show)).into_iter();
+        let lines = lines.filter_map(|row| match row {
+            Row::Task(task) => Some(task.sum.to_string()),
+            Row::Item(item) => Some(item.name.to_string()),
+            _ => None,
+        });
+        lines.collect::<Vec<_>>()
+    };
+    // As the list of functions calls it now.
+    let modes = [
+        ("agents-rows-wait", AgentMode::AskAlways, "Loop"),
+        ("agents-rows-made", AgentMode::HandsOff, "Circle"),
+    ];
+    for (test, mode, changed) in modes {
+        let (screen, mut agent) = with_agent(test, cx);
+        screen.session.update(cx, |session, cx| session.ask(Request::SetAgentMode(mode), cx));
+        screen.wait(cx, |session| session.now().agents.mode == mode);
+        let edit = [agent.named(LOOP, "Circle"), agent.new_scene(), Command::RemoveFunction(OTHER)];
+        agent.start(edit.into());
+        let expected = ["1 new, 1 changed, 1 deleted", "Palettes", changed, "New"];
+        screen.wait(cx, |session| lines(session) == expected);
+    }
+}
+
+#[gpui_kit::test]
+fn a_frame_without_a_caption_is_named_by_its_size(cx: &mut TestAppContext) {
+    let (screen, _) = with_agent("agents-frames", cx);
+    let mut show = screen.session.read_with(cx, |session, _| (*session.now().show).clone());
+    let is_frame = |widget: &Widget| matches!(widget.kind, WidgetKind::Frame(_));
+    let (&page, frame) = show.console.iter().find(|(_, it)| is_frame(it)).unwrap();
+    let inner = Widget { parent: Some(page), caption: String::new(), ..frame.clone() };
+    let (frame, button) = (WidgetId(800), WidgetId(801));
+    show.console.insert(button, Widget { parent: Some(frame), ..inner.clone() });
+    show.console.insert(frame, inner);
+    assert_eq!(name_of_scope(&show, &Scope::Frame(frame)), "Frame with 1 widget");
+    show.console.get_mut(&frame).unwrap().caption = "Left".into();
+    assert!(!name_of_scope(&show, &Scope::Frame(frame)).contains("with"));
 }

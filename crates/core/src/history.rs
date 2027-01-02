@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,8 @@ pub struct TaskUndo {
     pub commands: Vec<Command>,
     /// What stays as it is, because somebody else has changed or used it since.
     pub kept: BTreeSet<Part>,
+    /// Whether the show does not allow some of it now.
+    is_refused: bool,
 }
 
 /// One edit, made of commands that belong together.
@@ -300,15 +302,28 @@ impl History {
         let mut later = Vec::new();
         // What nobody may lose: changed by others, or kept because of them.
         let mut needed = BTreeSet::new();
+        let mut undone = Undone::default();
         for revision in self.done.iter().rev() {
-            if revision.purpose.task.as_ref().is_none_or(|task| task.number != number) {
-                needed.extend(revision.parts());
-                needed.extend(revision.redo.iter().flat_map(Command::names));
-                later.push(revision);
+            if undone.note(revision) {
                 continue;
             }
-            for command in &revision.undo {
-                if undo_if_free(&mut show, command, &needed, &later) {
+            if revision.purpose.task.as_ref().is_none_or(|task| task.number != number) {
+                let gone = undone.parts_of(revision);
+                let stays =
+                    |command: &&Command| command.part().is_none_or(|part| !gone.contains(&part));
+                let (redo, undo) = (revision.redo.iter(), revision.undo.iter());
+                needed.extend(parts(redo.clone().chain(undo).filter(stays)));
+                needed.extend(redo.clone().filter(stays).flat_map(Command::names));
+                later.extend(redo.filter(stays));
+                continue;
+            }
+            for command in revision.undo.iter() {
+                if undone.take(number, command) {
+                    continue;
+                }
+                let tried = undo_if_free(&mut show, command, &needed, &later);
+                undo.is_refused |= tried == Tried::Refused;
+                if tried == Tried::Undone {
                     undo.commands.push(command.clone());
                 } else if let Some(part) = command.part() {
                     needed.insert(part.clone());
@@ -319,6 +334,75 @@ impl History {
         undo.kept.retain(|part| show.has(part));
         undo
     }
+
+    /// What an undone task has left.
+    pub fn left_of(&self, number: u64) -> Left {
+        let mut undone = Undone::default();
+        let stays = self.done.iter().rev().any(|revision| {
+            !undone.note(revision)
+                && revision.purpose.task.as_ref().is_some_and(|task| task.number == number)
+                && revision.undo.iter().any(|command| !undone.take(number, command))
+        });
+        // Most are undone completely, and the answer for the others takes longer.
+        if !stays {
+            return Left::Nothing;
+        }
+        let undo = self.undo_task(number);
+        match (undo.commands.is_empty(), undo.is_refused) {
+            (false, _) => Left::Free,
+            (true, true) => Left::Refused,
+            (true, false) => Left::Needed,
+        }
+    }
+}
+
+/// What could not be undone of a task then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+    Nothing,
+    /// Others have built on it. This lasts until they undo that.
+    Needed,
+    /// The show does not allow to undo it, for example while a function is in use. Each edit can change that.
+    Refused,
+    /// It can be undone now.
+    Free,
+}
+
+#[derive(PartialEq)]
+enum Tried {
+    Undone,
+    Needed,
+    Refused,
+}
+
+/// What was undone of each task already, while the history is read backwards.
+#[derive(Default)]
+struct Undone<'a>(BTreeMap<u64, Vec<VecDeque<&'a Command>>>);
+
+impl<'a> Undone<'a> {
+    /// Returns whether this edit undid a task.
+    fn note(&mut self, revision: &'a Revision) -> bool {
+        let Some(number) = revision.purpose.undoes else { return false };
+        self.0.entry(number).or_default().push(revision.redo.iter().collect());
+        true
+    }
+
+    /// Whether this command, which undoes a part of an edit for the task, was run already. An undo takes them in the
+    /// order in which they are read here.
+    fn take(&mut self, number: u64, command: &Command) -> bool {
+        // The first undo took the latest edits.
+        let mut undos = self.0.get_mut(&number).into_iter().flatten().rev();
+        undos.any(|undo| undo.pop_front_if(|next| *next == command).is_some())
+    }
+
+    /// The parts that are as if the edit had never been made.
+    fn parts_of(&mut self, revision: &Revision) -> BTreeSet<Part> {
+        let Some(task) = &revision.purpose.task else { return BTreeSet::new() };
+        let (gone, stays): (Vec<_>, Vec<_>) =
+            revision.undo.iter().partition(|command| self.take(task.number, command));
+        let stays = parts(stays);
+        parts(gone).into_iter().filter(|part| !stays.contains(part)).collect()
+    }
 }
 
 /// Runs the command, unless it changes something that is needed or fixtures that later edits set.
@@ -326,22 +410,24 @@ fn undo_if_free(
     show: &mut Show,
     command: &Command,
     needed: &BTreeSet<Part>,
-    later: &[&Revision],
-) -> bool {
+    later: &[&Command],
+) -> Tried {
     let own = parts([command]);
     if own.is_empty() || Part::in_both(&own, needed).is_some() {
-        return false;
+        return Tried::Needed;
     }
     let layouts = Layouts::of(show, own);
-    let Ok(redo) = run(show, std::slice::from_ref(command)) else { return false };
+    let Ok(redo) = run(show, std::slice::from_ref(command)) else {
+        return Tried::Refused;
+    };
     let changed = layouts.changed(show);
-    let mut commands = later.iter().flat_map(|revision| &revision.redo);
-    let is_used = commands.any(|later| changed.iter().any(|id| later.uses_fixture(*id)));
+    let is_used = later.iter().any(|later| changed.iter().any(|id| later.uses_fixture(*id)));
     let is_free = !is_used && Part::in_both(&parts(&redo), needed).is_none();
-    if !is_free {
-        run(show, &redo).expect("undo restores a state that was valid");
+    if is_free {
+        return Tried::Undone;
     }
-    is_free
+    run(show, &redo).expect("undo restores a state that was valid");
+    Tried::Needed
 }
 
 /// The channels of the fixtures that an edit can give others.

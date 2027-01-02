@@ -96,7 +96,7 @@ impl Ledger {
     /// After the window has taken it.
     pub fn follow(&mut self, now: &Snapshot) {
         self.marks.clear();
-        for (task, info) in now.agents.tasks.iter().filter(|(_, info)| !info.is_undone) {
+        for (task, info) in now.agents.tasks.iter().filter(|(_, info)| info.can_undo()) {
             for part in &info.parts {
                 if let Some(does) = self.made(now, *task, part) {
                     let mark = self.marks.entry(part.clone());

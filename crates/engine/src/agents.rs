@@ -7,8 +7,8 @@ use qlcrs_api::{
     LONGEST_TASK_NAME, Proposal, TaskInfo, TaskRef, Verdict, WaitReason, WaitingChange,
 };
 use qlcrs_core::{
-    Command, FunctionId, FunctionKind, History, Part, Purpose, Revision, Scope, ScriptLanguage,
-    Show, Task, Widget, WidgetId,
+    Command, FunctionId, FunctionKind, History, Left, Part, Purpose, Revision, Scope,
+    ScriptLanguage, Show, Task, Widget, WidgetId,
 };
 
 use crate::Engine;
@@ -33,6 +33,8 @@ pub struct Agents {
     owners: BTreeMap<u64, u64>,
     /// What agents have added, and nobody else has changed since.
     made: BTreeSet<Part>,
+    /// Undone tasks of which something stays until the show allows to undo it.
+    refused: BTreeSet<u64>,
     last_task: u64,
     last_change: u64,
 }
@@ -52,7 +54,7 @@ impl Agents {
             }
             self.add_to_task(revision);
         }
-        self.find_undone(history);
+        self.find_undone(history, true);
     }
 
     pub fn set_mode(&mut self, mode: AgentMode) {
@@ -91,7 +93,8 @@ impl Agents {
                 self.drop_outdated(change, edit, &parts, &mut history);
             }
         }
-        self.find_undone(history);
+        let is_last = history.done().last().is_some_and(|last| last.id == edit.id);
+        self.find_undone(history, edit.purpose.undoes.is_some() || !is_last);
     }
 
     /// What was in use is in the other console now, and the other way round.
@@ -145,13 +148,25 @@ impl Agents {
         self.keep_rest(change, rest, history, Verdict::Outdated);
     }
 
-    fn find_undone(&mut self, history: &History) {
+    /// What others have built on a task only goes if an edit is undone, so the tasks that wait for that are only looked at
+    /// if `is_less`.
+    fn find_undone(&mut self, history: &History, is_less: bool) {
         let undone = history.done().iter().filter_map(|revision| revision.purpose.undoes);
         let undone: BTreeSet<_> = undone.collect();
         for (number, task) in &mut self.state.tasks {
             let is_undone = undone.contains(number);
-            self.is_changed |= task.is_undone != is_undone;
-            task.is_undone = is_undone;
+            let mut has_left = false;
+            let can_change = is_less || task.has_left || self.refused.contains(number);
+            self.refused.remove(number);
+            if is_undone && can_change {
+                match history.left_of(*number) {
+                    Left::Free => has_left = true,
+                    Left::Refused => _ = self.refused.insert(*number),
+                    Left::Nothing | Left::Needed => {}
+                }
+            }
+            self.is_changed |= (task.is_undone, task.has_left) != (is_undone, has_left);
+            (task.is_undone, task.has_left) = (is_undone, has_left);
         }
     }
 
@@ -658,7 +673,7 @@ impl Engine {
     ) -> Result<BTreeSet<Part>, String> {
         let task = self.agents.state.tasks.get(&number);
         let task = task.ok_or_else(|| format!("There is no task {number} any more."))?;
-        if task.is_undone {
+        if task.is_undone && !task.has_left {
             return Err(format!("Task {number} is undone already."));
         }
         let label = format!("Undo: {}", task.name);

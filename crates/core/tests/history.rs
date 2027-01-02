@@ -361,3 +361,83 @@ fn a_task_is_undone_except_for_what_others_need() {
     assert_eq!(history.show().fixtures, rig().show().fixtures);
     assert!(history.undo_task(1).commands.is_empty());
 }
+
+/// Undoes what can be undone of a task. Returns whether that was anything.
+fn undo_task(history: &mut History, number: u64) -> bool {
+    let undo = history.undo_task(number);
+    let is_any = !undo.commands.is_empty();
+    let purpose = Purpose { undoes: Some(number), ..Purpose::default() };
+    history.edit("User", "Undo", undo.commands, false, 0, purpose).unwrap();
+    is_any
+}
+
+fn work_on(history: &mut History, number: u64, commands: Vec<Command>) {
+    let task = Some(Task { number, name: "Task".into() });
+    let purpose = Purpose { task, ..Purpose::default() };
+    history.edit("Agent", "Work", commands, false, 0, purpose).unwrap();
+}
+
+#[test]
+fn undoing_two_tasks_leaves_nothing_of_them() {
+    let (both, new) = (FunctionId(1), FunctionId(2));
+    let put = |id, value| Command::PutFunction(id, scene(&[(PAR, 0, value)]));
+    // It needs what the first one has made.
+    let used =
+        || Command::PutFunction(FunctionId(3), function(FunctionKind::Collection(vec![new])));
+    let works = [
+        vec![(1, vec![put(both, 2), put(new, 2)]), (2, vec![put(both, 3), used()])],
+        // They take turns.
+        vec![(1, vec![put(both, 2)]), (2, vec![put(both, 3)]), (1, vec![put(both, 4)])],
+        // The first task is undone in two goes, which both delete the scene.
+        vec![
+            (1, vec![put(new, 2)]),
+            (2, vec![put(new, 3)]),
+            (1, vec![Command::RemoveFunction(new)]),
+            (1, vec![put(new, 4)]),
+        ],
+    ];
+    for work in works {
+        let mut start = rig();
+        start.apply("User", "Edit", vec![put(both, 1)]).unwrap();
+        let before = start.show().clone();
+        for (number, commands) in &work {
+            work_on(&mut start, *number, commands.clone());
+        }
+        for order in [[2, 1], [1, 2]] {
+            let mut history = start.clone();
+            // As often as the list would offer it.
+            let mut count = 0;
+            for number in order {
+                _ = undo_task(&mut history, number);
+            }
+            while let Some(number) =
+                order.into_iter().find(|number| history.left_of(*number) == Left::Free)
+            {
+                assert!(undo_task(&mut history, number));
+                count += 1;
+                assert!(count < 5, "{order:?} {work:?}");
+            }
+            assert_eq!(*history.show(), before, "{order:?} {work:?}");
+        }
+    }
+}
+
+#[test]
+fn a_change_over_of_the_consoles_is_undone_once() {
+    let id = FunctionId(1);
+    let put = |value| Command::PutFunction(id, scene(&[(PAR, 0, value)]));
+    let mut history = rig();
+    let widgets = [(WidgetId(1), frame(None))].into();
+    let spare = SpareConsole { widgets, ..SpareConsole::default() };
+    let edit = vec![put(1), Command::SetSpare(Some(Box::new(spare)))];
+    history.apply("User", "Edit", edit).unwrap();
+    let console = history.show().console.clone();
+    work_on(&mut history, 1, vec![put(2), Command::SwapConsoles]);
+    assert_ne!(history.show().console, console);
+    history.apply("User", "Edit", vec![put(3)]).unwrap();
+    assert!(undo_task(&mut history, 1));
+    assert_eq!(history.show().console, console);
+    assert_eq!(history.left_of(1), Left::Needed, "the user still has the scene");
+    assert!(!undo_task(&mut history, 1));
+    assert_eq!(history.show().console, console);
+}

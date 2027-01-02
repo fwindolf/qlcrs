@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -103,7 +104,14 @@ impl Band {
                 .border_color(colours(cx).line)
                 .bg(colours(cx).edit_soft)
                 .child(mark_sign(mark, cx))
-                .child(div().min_w_0().truncate().child(text))
+                .child(
+                    div()
+                        .id("band-text")
+                        .min_w_0()
+                        .truncate()
+                        .child(text)
+                        .tooltip(move |window, cx| Tooltip::new(text).build(window, cx)),
+                )
                 // What changes counts more than the sentence before it.
                 .child(h_flex().flex_1().min_w(rems(18.0)).gap_2().when(
                     wanted.does == Does::Change,

@@ -62,7 +62,7 @@ pub struct Changes {
     rows: Rc<Vec<Row>>,
     ticks: Ticks,
     /// What the last request led to, and whether it failed.
-    told: Option<(bool, String)>,
+    told: Option<Message>,
     scroll: VirtualListScrollHandle,
     focus: FocusHandle,
     _followed: Subscription,
@@ -123,6 +123,11 @@ impl Changes {
         this
     }
 
+    fn is_undone(&self, task: u64, cx: &App) -> bool {
+        let tasks = &self.session.read(cx).now().agents.tasks;
+        tasks.get(&task).is_some_and(|info| info.is_undone)
+    }
+
     fn follow(&mut self, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         let now = session.now();
@@ -136,12 +141,23 @@ impl Changes {
         }
         self.agents = now.agents.clone();
         self.ticks.follow(now);
+        // What stayed of a task is no news any more once the task is back or the rest is gone, too.
+        let is_old = |told: &Message| {
+            told.task.is_some_and(|task| {
+                now.agents.tasks.get(&task).is_none_or(|info| info.has_left || !info.is_undone)
+            })
+        };
+        self.told = self.told.take().filter(|told| !is_old(told));
         self.rows = Rc::new(rows(now, &session.agents, &self.looks));
     }
 
     /// Asks for one thing after the other. The first that is refused is told.
     fn ask(&mut self, requests: Vec<Request>, cx: &mut Context<Self>) {
         self.told = None;
+        let undone = requests.iter().find_map(|request| match request {
+            Request::UndoTask(task) => Some(*task),
+            _ => None,
+        });
         let answers: Vec<_> = self.session.update(cx, |session, cx| {
             requests.into_iter().map(|request| session.question_from_window(request, cx)).collect()
         });
@@ -159,8 +175,13 @@ impl Changes {
             // The window may be closed by now.
             _ = this.update(cx, |this, cx| {
                 this.told = told.map(|told| match told {
-                    Told::Failed(error) => (true, error),
-                    Told::Kept(kept) => (false, this.about_kept(&kept, cx)),
+                    Told::Failed(text) => Message { is_failure: true, text, task: None },
+                    Told::Kept(kept) => Message {
+                        is_failure: false,
+                        text: this.about_kept(&kept, cx),
+                        // If nothing could be undone, the task is not gone from the list either.
+                        task: undone.filter(|task| this.is_undone(*task, cx)),
+                    },
                 });
                 cx.notify();
             });
@@ -264,7 +285,7 @@ impl Changes {
                     false => tr!("In design mode only"),
                 })
                 .disabled(!is_designing)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(once(cx, move |this, cx| {
                     this.ask(vec![Request::UndoTask(number)], cx);
                 }))
         });
@@ -272,7 +293,15 @@ impl Changes {
             .test_support()
             .bg(colours(cx).ground)
             .children(tick)
-            .child(div().flex_1().min_w_0().truncate().font_semibold().child(task.name.clone()))
+            .child(div().min_w_0().truncate().font_semibold().child(task.name.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .flex_shrink_0()
+                    .text_sm()
+                    .text_color(colours(cx).ink_muted)
+                    .child(task.sum.clone()),
+            )
             .children(undo)
             .tooltip(move |window, cx| Tooltip::new(about.clone()).build(window, cx))
     }
@@ -364,7 +393,7 @@ impl Changes {
                 .when(why.is_none(), |button| {
                     button.tooltip(tr!("Agents do not ask again for: {names}", names))
                 })
-                .on_click(cx.listener(|this, _, _, cx| this.accept(true, cx)))
+                .on_click(once(cx, |this, cx| this.accept(true, cx)))
         });
         h_flex()
             .h(sizes(cx).bar)
@@ -382,7 +411,7 @@ impl Changes {
                         _ => tr!("Reject {count}", count),
                     },
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(once(cx, |this, cx| {
                     this.decide(|(change, parts)| Request::RejectChange { change, parts }, cx);
                 })),
             )
@@ -397,15 +426,15 @@ impl Changes {
                     },
                 )
                 .primary()
-                .on_click(cx.listener(|this, _, _, cx| this.accept(false, cx))),
+                .on_click(once(cx, |this, cx| this.accept(false, cx))),
             )
     }
 
     fn told(&self, cx: &mut Context<Self>) -> Option<Div> {
         let is_lost = self.session.read(cx).status != Status::Connected;
-        let (is_failure, text) = match is_lost {
-            true => (true, tr!("No connection to QLCrs. Trying again.").to_owned()),
-            false => self.told.clone()?,
+        let (is_failure, text) = match (is_lost, &self.told) {
+            (true, _) => (true, tr!("No connection to QLCrs. Trying again.").to_owned()),
+            (false, told) => told.as_ref().map(|told| (told.is_failure, told.text.clone()))?,
         };
         let colours = colours(cx);
         let (back, ink) = match is_failure {
@@ -467,6 +496,27 @@ impl Changes {
 
 type Chosen = (qlcrs_api::ChangeRef, BTreeSet<Part>);
 
+/// What stands above the buttons until it is closed.
+struct Message {
+    is_failure: bool,
+    text: String,
+    /// The task that something stayed of.
+    task: Option<u64>,
+}
+
+/// For buttons after which the list moves, so that the second click of a double click would hit something else.
+fn once<A: Fn(&mut Changes, &mut Context<Changes>) + 'static>(
+    cx: &Context<Changes>,
+    act: A,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<A> {
+    let this = cx.weak_entity();
+    move |event, _, cx| {
+        if event.click_count() <= 1 {
+            _ = this.update(cx, |this, cx| act(this, cx));
+        }
+    }
+}
+
 enum Told {
     Failed(String),
     Kept(BTreeSet<Part>),
@@ -496,7 +546,6 @@ pub fn side(id: impl Into<ElementId>, side: &Side, cx: &App) -> Stateful<Div> {
 impl Render for Changes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colours = colours(cx);
-        let waits = !self.agents.waiting.is_empty();
         v_flex()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
@@ -508,6 +557,7 @@ impl Render for Changes {
             .when(!self.rows.is_empty(), |view| view.child(self.titles(cx)))
             .child(self.list(window, cx))
             .children(self.told(cx))
-            .when(waits, |view| view.child(self.footer(cx)))
+            // Without anything to decide it stays, too, or the list would move below the pointer.
+            .when(!self.rows.is_empty(), |view| view.child(self.footer(cx)))
     }
 }

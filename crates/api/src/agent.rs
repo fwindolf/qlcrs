@@ -101,6 +101,16 @@ pub struct TaskInfo {
     pub parts: BTreeSet<Part>,
     /// The agent can add nothing to it any more.
     pub is_undone: bool,
+    /// A part of it stayed when it was undone, because others had built on it. That is gone by now, so the task can be
+    /// undone once more.
+    pub has_left: bool,
+}
+
+impl TaskInfo {
+    /// Whether the user can take back anything of it.
+    pub fn can_undo(&self) -> bool {
+        self.edits > 0 && (!self.is_undone || self.has_left)
+    }
 }
 
 /// What agents do and may do.

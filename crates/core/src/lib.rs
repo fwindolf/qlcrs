@@ -74,7 +74,7 @@ pub use fixture::{
 pub use font::QtFont;
 pub use generic::{GenericMode, PIXEL_ORDERS};
 pub use group::{Cell, Direction, FixtureGroup, GroupHead, GroupId};
-pub use history::{History, Purpose, Revision, Task, TaskUndo, UndoError};
+pub use history::{History, Left, Purpose, Revision, Task, TaskUndo, UndoError};
 pub use java_script::{FunctionAttribute, RunningScript, ScriptAnswer, ScriptRequest, code_of};
 pub use matrix::{
     Matrix, MatrixDrives, MatrixPicture, MatrixPreview, MatrixText, NoSteps, Pattern, PatternRef,

@@ -19,6 +19,9 @@ use crate::shared::trigger::names_of;
 /// More values than this are only counted.
 const MOST_VALUES: usize = 3;
 
+/// The same for the steps of a chaser.
+const MOST_NAMES: usize = 6;
+
 /// One half of a comparison.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Side {
@@ -115,14 +118,53 @@ impl Differences {
         match before.len() == after.len() {
             true => self.changed(what, before != after),
             false => {
-                self.add(what, before.len(), after.len());
                 let (few, many) =
                     if before.len() < after.len() { (before, after) } else { (after, before) };
                 // Some came or went, but the others may be different, too.
                 let mut many = many.iter();
-                self.changed(what, !few.iter().all(|entry| many.any(|other| other == entry)));
+                let count = after.len().to_string();
+                let after = match few.iter().all(|entry| many.any(|other| other == entry)) {
+                    true => count,
+                    false => tr!("{count}, not the same", count),
+                };
+                self.add(what, before.len(), after);
             }
         }
+    }
+
+    /// The same for entries that are functions, by name while there are few.
+    fn functions<T: PartialEq>(
+        &mut self,
+        lookup: &Lookup,
+        what: &str,
+        [before, after]: [&[T]; 2],
+        function: impl Fn(&T) -> FunctionId,
+    ) {
+        let few = before.len().max(after.len()) <= MOST_NAMES;
+        let names = |entries: &[T], is_after| {
+            let names = entries.iter().map(|it| lookup.function(Some(function(it)), is_after));
+            match entries.is_empty() {
+                true => tr!("None").to_owned(),
+                false => names.collect::<Vec<_>>().join(", "),
+            }
+        };
+        if !few || !self.add(what, names(before, false), names(after, true)) {
+            self.entries(what, before, after);
+            return;
+        }
+        // The names do not tell that a step takes longer.
+        let mut gone: Vec<&T> = before.iter().collect();
+        let mut come: Vec<&T> = after.iter().collect();
+        come.retain(|entry| match gone.iter().position(|it| it == entry) {
+            Some(index) => {
+                gone.remove(index);
+                false
+            }
+            None => true,
+        });
+        let is_other =
+            come.iter().any(|it| gone.iter().any(|other| function(it) == function(other)));
+        self.changed(tr!("Settings of the steps"), is_other);
     }
 
     /// Nobody may accept what they are not told.
@@ -145,14 +187,14 @@ impl Differences {
     }
 }
 
-/// Both sides, as short as it can be. Nothing known of the version before is an empty side.
+/// Both sides, as short as it can be. `before` is nothing if nobody knows that version.
 pub fn compare(lookup: &Lookup, before: Option<Option<&Item>>, after: Option<&Item>) -> [Side; 2] {
     match (before, after) {
         (Some(Some(before)), Some(after)) => differences(lookup, before, after),
         (Some(None), Some(after)) => [Side::text(tr!("Not there")), summary(lookup, after)],
         (Some(Some(before)), None) => [summary(lookup, before), Side::text(tr!("Deleted"))],
-        (None, Some(after)) => [Side::default(), summary(lookup, after)],
-        (_, None) => [Side::default(), Side::text(tr!("Deleted"))],
+        (None, Some(after)) => [Side::text(tr!("Not known")), summary(lookup, after)],
+        (_, None) => [Side::text(tr!("Not known")), Side::text(tr!("Deleted"))],
     }
 }
 
@@ -228,7 +270,7 @@ fn of_functions(lookup: &Lookup, before: &Function, after: &Function, all: &mut 
             old.channels_groups.clone_from(&new.channels_groups);
         }
         (FunctionKind::Chaser(old), FunctionKind::Chaser(new)) => {
-            all.entries(tr!("Steps"), &old.steps, &new.steps);
+            all.functions(lookup, tr!("Steps"), [&old.steps, &new.steps], |step| step.function);
             old.steps.clone_from(&new.steps);
             of_timing(&mut old.timing, &new.timing, all);
         }
@@ -238,7 +280,7 @@ fn of_functions(lookup: &Lookup, before: &Function, after: &Function, all: &mut 
             of_timing(&mut old.timing, &new.timing, all);
         }
         (FunctionKind::Collection(old), FunctionKind::Collection(new)) => {
-            all.entries(tr!("Functions"), old, new);
+            all.functions(lookup, tr!("Functions"), [old, new], |function| *function);
             old.clone_from(new);
         }
         (FunctionKind::Efx(old), FunctionKind::Efx(new)) => {
@@ -577,9 +619,9 @@ mod tests {
     use std::sync::Arc;
 
     use qlcrs_core::{
-        Area, Button, ButtonAction, Command, Control, DefKey, Feedback, Fixture, FixtureDef,
-        FixtureId, Function, FunctionId, FunctionKind, GenericMode, Scene, Show, Style, Trigger,
-        Widget, WidgetKind,
+        Area, Button, ButtonAction, Chaser, ChaserStep, Command, Control, DefKey, Feedback,
+        Fixture, FixtureDef, FixtureId, Function, FunctionId, FunctionKind, GenericMode, Scene,
+        Show, Speed, Style, Trigger, Widget, WidgetKind,
     };
 
     use super::{Item, Lookup, compare, looks_of};
@@ -662,6 +704,36 @@ mod tests {
         let both = Function { name: "Cold".into(), ..hidden };
         let after = texts(Some(&scene([0; 3])), Some(&both))[1].1.clone();
         assert_eq!(after, "Name: Cold, Other settings: changed");
+    }
+
+    #[test]
+    fn steps_are_named_while_there_are_few() {
+        let chaser = |steps: &[u32], hold| {
+            let step = |&id: &u32| ChaserStep {
+                function: FunctionId(id),
+                speed: Speed { duration: hold, ..Speed::default() },
+                note: String::new(),
+            };
+            let steps = steps.iter().map(step).collect();
+            let chaser = Chaser { steps, timing: Default::default() };
+            Function { kind: FunctionKind::Chaser(chaser), ..scene([0; 3]) }
+        };
+        let many: Vec<_> = (1..=9).collect();
+        let cases = [
+            (chaser(&[1, 2, 3], 5), chaser(&[2], 5), ["Steps: 1, 2, 3", "Steps: 2"]),
+            (chaser(&[1], 5), chaser(&[1], 6), ["", "Steps: changed"]),
+            (
+                chaser(&[1, 2], 5),
+                chaser(&[1], 6),
+                ["Steps: 1, 2", "Steps: 1, Settings of the steps: changed"],
+            ),
+            (chaser(&[1, 2, 1], 5), chaser(&[1, 1, 1], 5), ["Steps: 1, 2, 1", "Steps: 1, 1, 1"]),
+            (chaser(&many, 5), chaser(&many[1..], 5), ["Steps: 9", "Steps: 8"]),
+            (chaser(&many, 5), chaser(&many[1..], 6), ["Steps: 9", "Steps: 8, not the same"]),
+        ];
+        for (before, after, expected) in cases {
+            assert_eq!(texts(Some(&before), Some(&after)).map(|it| it.1), expected);
+        }
     }
 
     #[test]

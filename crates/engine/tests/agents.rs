@@ -316,6 +316,26 @@ fn a_task_is_undone_as_a_whole() {
 }
 
 #[test]
+fn what_stays_of_a_task_can_be_undone_as_soon_as_nothing_needs_it() {
+    let (mut user, mut agent) = user_and_agent("undo-rest");
+    let [first, second, collection] = [900, 901, 902].map(FunctionId);
+    let (task, _) = agent.start_task(vec![agent.named(first, "One"), agent.named(second, "Two")]);
+    user.follow(&agent);
+    let kind = FunctionKind::Collection(vec![first]);
+    let scene = user.mirror.now.show.functions[&first].clone();
+    user.edit(vec![Command::PutFunction(collection, Function { kind, ..scene })]).unwrap();
+    assert_eq!(user.undo_task(task), function(first));
+    let has_left = |user: &Peer| user.mirror.now.agents.tasks[&task].has_left;
+    assert!(!has_left(&user));
+    user.ask(Request::UndoTask(task)).unwrap_err();
+
+    user.edit(vec![Command::RemoveFunction(collection)]).unwrap();
+    assert!(has_left(&user));
+    assert!(user.undo_task(task).is_empty());
+    assert_eq!((user.name_of(first), has_left(&user)), (None, false));
+}
+
+#[test]
 fn a_folder_can_be_released_or_locked() {
     let (mut user, mut agent) = user_and_agent("folders");
     let folder = |peer: &Peer, id, folder: &str| {
